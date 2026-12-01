@@ -43,6 +43,7 @@ from goblinshift.entrypoints.api.transfers import (
     declared_length,
     is_octet_stream,
     request_body_chunks,
+    required_rate,
     timeouts_of,
     transfer_limit_problem,
 )
@@ -85,6 +86,7 @@ from goblinshift.platform.db import retry_on_pool_timeout
 
 router = APIRouter(tags=["uploads"])
 
+_TIMEOUT_DETAIL = "O envio passou do prazo; o upload falhou. Crie um novo upload e envie de novo."
 # Nomes do serviço que mudam na borda HTTP.
 # O prazo do texto vem da constante: mudar o prazo total muda a frase junto (1.7).
 _TOO_SLOW_DETAIL = (
@@ -232,7 +234,9 @@ async def put_upload_content(
     patience_s: float = request.app.state.settings.db_pool_timeout_s
     slot_id = await anyio.to_thread.run_sync(_acquire_upload_slot, session, owner_id)
     try:
-        chunks = request_body_chunks(request, timeouts_of(request), declared_length(request))
+        timeouts = timeouts_of(request)
+        declared = declared_length(request)
+        chunks = request_body_chunks(request, timeouts, declared)
         receive = partial(receive_content, pool_patience_s=patience_s)
         view = await anyio.to_thread.run_sync(
             receive, session, storage, owner_id, upload_id, chunks
@@ -240,12 +244,14 @@ async def put_upload_content(
     except FilesError as error:
         raise _upload_problem(error) from None
     except TransferTooSlowError:
-        raise ApiProblem(ProblemCode.REQUEST_TIMEOUT, _TOO_SLOW_DETAIL) from None
+        detail = (
+            _TOO_SLOW_DETAIL
+            if required_rate(declared, timeouts) > timeouts.min_rate_bytes_per_s
+            else _TIMEOUT_DETAIL
+        )
+        raise ApiProblem(ProblemCode.REQUEST_TIMEOUT, detail) from None
     except TransferTimeoutError:
-        raise ApiProblem(
-            ProblemCode.REQUEST_TIMEOUT,
-            "O envio passou do prazo; o upload falhou. Crie um novo upload e envie de novo.",
-        ) from None
+        raise ApiProblem(ProblemCode.REQUEST_TIMEOUT, _TIMEOUT_DETAIL) from None
     except ClientDisconnect:
         # Ninguém lerá a resposta; o upload já ficou `failed` no serviço.
         raise ApiProblem(ProblemCode.BAD_REQUEST, "O envio foi interrompido.") from None
