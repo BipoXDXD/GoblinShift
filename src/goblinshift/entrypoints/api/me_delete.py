@@ -25,6 +25,7 @@ from goblinshift.entrypoints.api.dependencies import (
 )
 from goblinshift.entrypoints.api.problems import session_no_longer_valid_problem
 from goblinshift.identity import (
+    AuditActor,
     AuditEventType,
     AuditOutcome,
     UnknownAccountError,
@@ -58,6 +59,7 @@ def delete_me(
                 ip=request.client.host if request.client else None,
                 outcome=AuditOutcome.SUCCESS,
                 now=now,
+                actor=AuditActor.USER,
             )
     except UnknownAccountError:
         raise session_no_longer_valid_problem() from None

@@ -5,10 +5,12 @@ from ipaddress import ip_network
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from goblinshift.identity.audit import (
+    AuditActor,
     AuditEventType,
     AuditOutcome,
     record,
@@ -67,6 +69,9 @@ def test_tipos_de_evento_do_plano() -> None:
         "ACCOUNT_UNBLOCKED",
         "TERMS_ACCEPTED",
         "ACCOUNT_LIMITS_CHANGED",
+        "ACCOUNT_CREATED",
+        "ACCOUNT_LOOKED_UP",
+        "ACCOUNT_APPROVED",
     }
 
 
@@ -83,6 +88,7 @@ def test_record_grava_o_evento_com_o_ip_truncado(factory: sessionmaker[Session])
             ip="203.0.113.7",
             outcome=AuditOutcome.FAILURE,
             now=AGORA,
+            actor=AuditActor.USER,
         )
 
     with unit_of_work(factory) as session:
@@ -92,6 +98,7 @@ def test_record_grava_o_evento_com_o_ip_truncado(factory: sessionmaker[Session])
     assert row.outcome == "failure"
     assert row.ip_prefix == ip_network("203.0.113.0/24")
     assert row.occurred_at == AGORA
+    assert row.actor == "user"
 
 
 @pytest.mark.integration
@@ -104,6 +111,7 @@ def test_record_aceita_evento_sem_conta_e_sem_ip(factory: sessionmaker[Session])
             ip=None,
             outcome=AuditOutcome.FAILURE,
             now=AGORA,
+            actor=AuditActor.USER,
         )
 
     with unit_of_work(factory) as session:
@@ -114,6 +122,20 @@ def test_record_aceita_evento_sem_conta_e_sem_ip(factory: sessionmaker[Session])
         ).all()
 
     assert [(row.user_id, row.ip_prefix) for row in rows] == [(None, None)]
+
+
+@pytest.mark.integration
+def test_actor_fora_da_lista_e_recusado_pelo_banco(factory: sessionmaker[Session]) -> None:
+    with (
+        pytest.raises(IntegrityError, match="audit_event_actor_check"),
+        unit_of_work(factory) as session,
+    ):
+        session.execute(
+            text(
+                "INSERT INTO audit_event (event_type, outcome, actor) "
+                "VALUES ('LOGOUT', 'success', 'root')"
+            )
+        )
 
 
 # --- record_csrf_failure (integração) ---------------------------------------------------------
@@ -173,10 +195,18 @@ def test_csrf_failed_agregado_grava_as_mesmas_colunas_do_record(
     with unit_of_work(factory) as session:
         row = session.execute(select(audit_event).where(audit_event.c.user_id == CONTA)).one()
 
-    assert (row.event_type, row.outcome, row.ip_prefix, row.request_id, row.details) == (
+    assert (
+        row.event_type,
+        row.outcome,
+        row.ip_prefix,
+        row.actor,
+        row.request_id,
+        row.details,
+    ) == (
         "CSRF_FAILED",
         "failure",
         ip_network("203.0.113.0/24"),
+        "user",
         None,
         None,
     )
