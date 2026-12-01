@@ -38,6 +38,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      # init e analyze precisam usar a mesma versão do CodeQL.
+      codeql-action:
+        patterns: ["github/codeql-action/*"]
 
   # Dependências Python declaradas em pyproject.toml e fixadas em uv.lock.
   - package-ecosystem: uv
