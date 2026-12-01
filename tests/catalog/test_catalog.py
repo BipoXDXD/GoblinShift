@@ -379,35 +379,45 @@ def test_detox_recusa_com_preserve_outro_name_prefix() -> None:
 
 
 @pytest.mark.parametrize(
-    ("key", "name", "expected"),
+    ("key", "name"),
+    [
+        ("web-1600", "Web 1600"),
+        ("email-1024", "E-mail 1024"),
+        ("redes-1080", "Redes 1080"),
+    ],
+    ids=["web", "email", "redes"],
+)
+def test_ajuste_pronto_da_v2_preserva_o_nome_do_produto(key: str, name: str) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+    [preset] = [preset for preset in v2.system_presets if preset.key == key]
+
+    assert preset.name == name
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
     [
         (
             "web-1600",
-            "Web 1600",
             {"fit": "contain", "max_width": 1600, "max_height": 1600},
         ),
         (
             "email-1024",
-            "E-mail 1024",
             {"fit": "contain", "max_width": 1024, "max_height": 1024},
         ),
         (
             "redes-1080",
-            "Redes 1080",
             {"fit": "cover", "max_width": 1080, "max_height": 1080},
         ),
     ],
     ids=["web", "email", "redes"],
 )
-def test_ajuste_pronto_da_v2_fixa_ajuste_e_caixa(
-    key: str, name: str, expected: dict[str, object]
-) -> None:
+def test_ajuste_pronto_da_v2_fixa_ajuste_e_caixa(key: str, expected: dict[str, object]) -> None:
     v2 = CATALOG.get_version("image-forge", 2)
     [preset] = [preset for preset in v2.system_presets if preset.key == key]
 
     resolved = v2.resolve(preset.parameters)
 
-    assert preset.name == name
     assert {field: resolved[field] for field in expected} == expected
 
 

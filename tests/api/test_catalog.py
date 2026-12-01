@@ -176,6 +176,67 @@ def test_qualquer_chave_valida_le_o_catalogo(
 
 
 @pytest.mark.integration
+def test_get_catalog_autenticado_publica_ajustes_prontos_da_image_forge_v2_resolvidos(
+    client: TestClient, factory: sessionmaker[Session]
+) -> None:
+    issued = new_key(factory, new_user(factory), scopes=frozenset({Scope.FILES_READ}))
+
+    response = client.get(CATALOG_PATH, headers=bearer(issued.token))
+
+    assert response.status_code == 200
+    assert version_of(response.json(), "image-forge", 2)["system_presets"] == [
+        {
+            "key": "web-1600",
+            "name": "Web 1600",
+            "parameters": {
+                "fit": "contain",
+                "jpeg_background": "#FFFFFF",
+                "jpeg_quality": 85,
+                "make_thumbnails": False,
+                "max_height": 1600,
+                "max_width": 1600,
+                "output_format": "webp",
+                "scale_percent": 100,
+                "webp_lossless": False,
+                "webp_quality": 80,
+            },
+        },
+        {
+            "key": "email-1024",
+            "name": "E-mail 1024",
+            "parameters": {
+                "fit": "contain",
+                "jpeg_background": "#FFFFFF",
+                "jpeg_quality": 80,
+                "make_thumbnails": False,
+                "max_height": 1024,
+                "max_width": 1024,
+                "output_format": "jpeg",
+                "scale_percent": 100,
+                "webp_lossless": False,
+                "webp_quality": 80,
+            },
+        },
+        {
+            "key": "redes-1080",
+            "name": "Redes 1080",
+            "parameters": {
+                "fit": "cover",
+                "jpeg_background": "#FFFFFF",
+                "jpeg_quality": 85,
+                "make_thumbnails": False,
+                "max_height": 1080,
+                "max_width": 1080,
+                "output_format": "jpeg",
+                "scale_percent": 100,
+                "webp_lossless": False,
+                "webp_quality": 80,
+            },
+        },
+    ]
+
+
+@pytest.mark.integration
 def test_sem_credencial_responde_401_sem_o_catalogo(client: TestClient) -> None:
     response = client.get(CATALOG_PATH)
 
