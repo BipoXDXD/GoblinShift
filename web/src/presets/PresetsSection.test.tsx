@@ -19,8 +19,8 @@ const CSRF = "csrf-da-sessao";
 const DELETE_ROUTE = `DELETE /api/v1/presets/${PRESET_ID}`;
 const SECOND_PRESET_ID = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
 
-// O jest-dom 8 compara a descrição acessível só por string exata ou RegExp; texto vindo de
-// variável precisa de escape para casar literalmente.
+// Para comparar um trecho literal da descrição acessível por RegExp,
+// escape os metacaracteres do texto recebido por variável.
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
