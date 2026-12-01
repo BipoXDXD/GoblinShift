@@ -14,6 +14,13 @@ const MIN_RING_CONTRAST = 3;
 // Teto de paradas por tela, só para pegar armadilha de foco: a maior é o Histórico com uma página
 // cheia (25 linhas com o link da execução e o "Reutilizar parâmetros", mais filtros e moldura).
 const MAX_TAB_STOPS = 100;
+const FOOTER_TAB_ORDER = [
+  "Termos de Uso",
+  "Aviso de Privacidade",
+  "Acessibilidade",
+  "Créditos",
+  "Estado do serviço",
+];
 // O bloco de execuções recentes da Oficina, que muda com a conta: com execuções, os links delas;
 // sem nenhuma, o "Primeira vez?" com o arquivo de exemplo.
 const RECENT_RUN_STOP =
@@ -117,9 +124,7 @@ test("Oficina: o Tab segue a leitura, do pular para o conteúdo aos cartões @ke
       // O "Primeira vez?" das execuções recentes, que a API falsa começa vazias.
       "Teste com um arquivo de exemplo.",
       // O rodapé vem depois de todo o conteúdo.
-      "Termos de Uso",
-      "Aviso de Privacidade",
-      "Créditos",
+      ...FOOTER_TAB_ORDER,
     ]),
   );
 });
