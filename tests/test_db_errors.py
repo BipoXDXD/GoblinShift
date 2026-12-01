@@ -62,10 +62,7 @@ def test_as_duas_regras_divergem_onde_ja_divergiam(
 
 def _raw_lock_error() -> psycopg.Error:
     """O erro cru do psycopg, sem o embrulho do SQLAlchemy (sem `orig`)."""
-    try:
-        raise pg_errors.lookup("55P03")("x")
-    except psycopg.Error as error:
-        return error
+    return pg_errors.lookup("55P03")("x")
 
 
 def test_falha_de_passo_com_erro_cru_leva_o_sqlstate(caplog: pytest.LogCaptureFixture) -> None:
