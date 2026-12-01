@@ -20,7 +20,7 @@ from goblinshift.runs.cursor import CursorScopeMismatchError, InvalidCursorError
 from goblinshift.runs.queries import RunFilters, list_runs
 from tests.api.simulated_session import SimulatedSessions
 from tests.api.support import assert_problem
-from tests.runs.test_cursor import b64url, unb64url
+from tests.runs.cursor_support import b64url, unb64url
 
 NOW = datetime(2026, 11, 9, 12, tzinfo=UTC)
 SECRET = b"k" * 32
