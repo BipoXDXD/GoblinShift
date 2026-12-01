@@ -45,6 +45,14 @@ x-least-privilege: &least-privilege
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
 
+# Raiz só leitura (#442, 33a; D1) nos serviços contínuos e no migrate. Medido subindo cada imagem
+# com --read-only (tests/test_container_hardening.py, READ_ONLY_ROOT): a aplicação e o Collector
+# não escrevem fora dos volumes; o /tmp pequeno fica para o `tempfile` de algum caminho não
+# exercitado. O tmpfs conta na memória do contêiner, por isso tem `size`.
+x-read-only-root: &read-only-root
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+
 # Storage privado (docs/GoblinShiftPlan.md, 3.6): local num volume; na VPS, o filesystem de
 # tamanho fixo /srv/goblinshift/storage.
 x-storage: &storage
@@ -81,12 +89,16 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    # 60 s para o checkpoint final do fast shutdown, sem SIGKILL no meio (o padrão é 10 s), e
+    # 128 MiB de /dev/shm para as queries paralelas (o padrão é 64 MiB; conta no teto de memória).
+    stop_grace_period: 60s
+    shm_size: 128m
     networks: [internal]
     restart: unless-stopped
     logging: *logging
 
   migrate:
-    <<: [*app, *least-privilege]
+    <<: [*app, *least-privilege, *read-only-root]
     command: ["alembic", "upgrade", "head"]
     depends_on:
       postgres:
@@ -150,7 +162,7 @@ services:
     restart: "no"
 
   api:
-    <<: [*app, *least-privilege]
+    <<: [*app, *least-privilege, *read-only-root]
     environment:
       <<: *app-env
       GS_STORAGE_ROOT: /var/lib/goblinshift/storage/objects
@@ -176,7 +188,7 @@ services:
   # o local (subprocesso, só desenvolvimento) em compose.override.yaml; o executor-ctl
   # (container gVisor por tentativa, criado pelo serviço do host) em compose.prod.yaml.
   worker:
-    <<: [*app, *least-privilege]
+    <<: [*app, *least-privilege, *read-only-root]
     command: ["gs-worker"]
     environment: &worker-env
       <<: *app-env
@@ -196,7 +208,7 @@ services:
     restart: unless-stopped
 
   maintenance:
-    <<: [*app, *least-privilege]
+    <<: [*app, *least-privilege, *read-only-root]
     command: ["gs-maintenance"]
     environment:
       <<: *worker-env
@@ -239,6 +251,16 @@ services:
       - SETPCAP
       - SYS_CHROOT
     security_opt: [no-new-privileges:true]
+    # Raiz só leitura com o que a imagem escreve, medido com --read-only: o pid em /run, o conf.d
+    # que o entrypoint gera dos templates e as pastas temporárias do proxy. O proxy da API não
+    # grava resposta em arquivo (proxy_max_temp_file_size 0); o envio de conteúdo vai sem buffer,
+    # e nas outras rotas só o corpo entre 8k (client_body_buffer_size padrão, 2 páginas) e 64k (o
+    # teto delas) passa pelo client_temp: 16m sobram.
+    read_only: true
+    tmpfs:
+      - /run:size=1m
+      - /etc/nginx/conf.d:size=1m
+      - /var/cache/nginx:size=16m
     depends_on:
       api:
         condition: service_healthy
@@ -247,7 +269,7 @@ services:
     logging: *logging
 
   otel-collector:
-    <<: *least-privilege
+    <<: [*least-privilege, *read-only-root]
     image: otel/opentelemetry-collector-contrib:0.162.0@sha256:39923a8e431bd1f57be82411999d389fcfe40857492e4365456d97a4c1f74be6
     command: ["--config=/etc/otelcol/config.yaml"]
     secrets: [openobserve_basic_auth, otlp_token]
@@ -256,7 +278,8 @@ services:
     depends_on:
       openobserve:
         condition: service_started
-    # IP fixo (ADR 051, C1): o Nginx manda o access log por syslog para um IP, sem DNS. Igual
+    # IP fixo (ADR 051, C1), reservado para o syslog do access log do Nginx, que ainda não está
+    # ligado: hoje o access log é só local (docker/nginx/templates/default.conf.template). Igual
     # ao de deploy/coolify/infra.json. O IP só fica reservado com o Collector de pé: parado, um
     # container dinâmico pode pegá-lo, e aí o Collector não sobe (Address already in use; o
     # roteiro do deploy manda abortar).

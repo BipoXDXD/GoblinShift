@@ -2,7 +2,13 @@ import { CircleAlert } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ReactElement } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useMatches, useSearchParams } from "react-router";
 
-import { LOGIN_ERROR_PARAM, loginRefFrom, safeReturnTo } from "../account/signIn";
+import {
+  LOGIN_ERROR_PARAM,
+  LOGIN_FAILED,
+  LOGIN_REAUTH_STALE,
+  loginRefFrom,
+  safeReturnTo,
+} from "../account/signIn";
 import { isSignedOut, useMe } from "../account/useMe";
 import type { SiteNotice } from "../notice/notice";
 import { SiteNoticeBanner } from "../notice/SiteNoticeBanner";
@@ -17,27 +23,30 @@ const T = TEXT.layout;
 const MAIN_ID = "conteudo";
 const NAV_LINK =
   "inline-flex min-h-11 items-center font-semibold aria-[current=page]:text-fg aria-[current=page]:no-underline";
-/** Valor exato com que o servidor volta de um login recusado (auth_login.py). */
-const LOGIN_FAILED = "failed";
 /**
- * Telas abertas a quem ainda não aceitou os termos vigentes: ler e aceitar os textos e, como na
- * API (ADR 029), reduzir o próprio acesso pelo Acesso (sair, revogar chaves, excluir a conta).
+ * Telas abertas a quem ainda não aceitou os termos vigentes: ler e aceitar os textos, ler a
+ * declaração de acessibilidade, ver o estado do serviço e, como na API (ADR 029), reduzir o próprio
+ * acesso pelo Acesso (sair, revogar chaves, excluir a conta).
  */
 const TERMS_EXEMPT_PATHS: ReadonlySet<string> = new Set([
   PATHS.acceptTerms,
   PATHS.terms,
   PATHS.privacy,
   PATHS.credits,
+  PATHS.accessibility,
+  PATHS.status,
   PATHS.access,
   PATHS.signIn,
   PATHS.accountDeleted,
 ]);
 
-/** Textos legais e créditos disponíveis em toda tela. */
+/** Textos legais, acessibilidade, créditos e o estado do serviço, disponíveis em toda tela. */
 const FOOTER_LINKS = [
   { to: PATHS.terms, label: TEXT.legal.termsTitle },
   { to: PATHS.privacy, label: TEXT.legal.privacyTitle },
+  { to: PATHS.accessibility, label: TEXT.legal.accessibilityTitle },
   { to: PATHS.credits, label: T.creditsLink },
+  { to: PATHS.status, label: TEXT.status.footerLink },
 ] as const;
 
 /** O id do aviso fechado fica no armazenamento do navegador (ADR 031). */
@@ -96,10 +105,10 @@ export function Layout({ now, notice }: LayoutProps): ReactElement {
         id={MAIN_ID}
         className="mx-auto min-h-svh w-full max-w-5xl flex-1 px-4 py-8 md:px-8 md:py-12"
       >
-        <LoginFailedAlert />
+        <LoginProblemAlert />
         <CanonicalPath />
       </main>
-      {/* Links públicos para textos legais e créditos. */}
+      {/* Links públicos para textos legais, créditos e o estado do serviço. */}
       <footer className="border-t border-line-soft">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-4 text-sm text-fg-muted md:px-8">
           <nav aria-label={T.footerNavLabel} className="flex flex-wrap gap-x-6">
@@ -191,21 +200,27 @@ function TermsGate(): ReactElement {
 
 /**
  * O servidor volta para `/?login_error=failed#ref=<request_id>` em toda recusa, sem dizer o motivo
- * (auth_login.py). O código serve para a pessoa citar no pedido de suporte ou no recurso.
+ * (auth_login.py). O código serve para a pessoa citar no pedido de suporte ou no recurso. A única
+ * exceção é a reautenticação que o Google confirmou sem senha (`login_error=reauth_stale`): aí a
+ * mensagem diz o que fazer, porque só chega lá quem já tem a sessão daquela conta.
  *
  * O alerta fica antes do `h1` da tela e toma o foco inicial, como o resumo de erros: com o foco no
  * título, a leitura seguiria para baixo sem passar pela mensagem, e a mudança de foco pode cortar o
  * anúncio do `role="alert"`. O `h1` respeita a marca e não o rouba depois.
  */
-function LoginFailedAlert(): ReactElement | null {
+function LoginProblemAlert(): ReactElement | null {
   const [params] = useSearchParams();
-  if (params.get(LOGIN_ERROR_PARAM) !== LOGIN_FAILED) {
-    return null;
+  const error = params.get(LOGIN_ERROR_PARAM);
+  if (error === LOGIN_FAILED) {
+    return <LoginProblemMessage message={TEXT.account.signIn.failed} />;
   }
-  return <LoginFailedMessage />;
+  if (error === LOGIN_REAUTH_STALE) {
+    return <LoginProblemMessage message={TEXT.account.signIn.reauthStale} />;
+  }
+  return null;
 }
 
-function LoginFailedMessage(): ReactElement {
+function LoginProblemMessage({ message }: { readonly message: string }): ReactElement {
   const { hash } = useLocation();
   const alert = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -223,7 +238,7 @@ function LoginFailedMessage(): ReactElement {
     >
       <CircleAlert aria-hidden="true" className="mt-1 size-4 flex-none" />
       <div className="flex max-w-prose flex-col gap-1">
-        <p className="font-semibold">{TEXT.account.signIn.failed}</p>
+        <p className="font-semibold">{message}</p>
         {ref !== null && <p className="font-mono text-sm">{TEXT.failure.requestId(ref)}</p>}
       </div>
     </div>

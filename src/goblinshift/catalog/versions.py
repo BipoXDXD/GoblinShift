@@ -12,17 +12,20 @@ valor, o `mapping` aponta cada `recipe_id` para um `oneOf` das versões dela, di
 
 import copy
 import dataclasses
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
 from goblinshift.catalog.csv_janitor_v1 import CsvJanitorV1Parameters
+from goblinshift.catalog.csv_janitor_v2 import CsvJanitorV2Parameters
 from goblinshift.catalog.downloads_detox_v1 import DownloadsDetoxV1Parameters
 from goblinshift.catalog.image_forge_v1 import ImageForgeV1Parameters
+from goblinshift.catalog.image_forge_v2 import ImageForgeV2Parameters
 from goblinshift.catalog.media_mill_v1 import MediaMillV1Parameters
 from goblinshift.catalog.pdf_press_v1 import PdfPressV1Parameters, upload_references
 from goblinshift.catalog.references import UploadReference, no_upload_references
@@ -31,11 +34,11 @@ from goblinshift.processing.csv_janitor import Limits
 from goblinshift.processing.csv_janitor import recipe as csv_janitor
 
 MIB = 1024 * 1024
-# 1.7: "arquivo comum, 32 MiB". Toda versão declara `max_input_bytes` e a aceitação o aplica a cada
-# entrada pelo tamanho guardado, nunca pelo nome: o envio dá 256 MiB a um nome terminado em .mp4,
-# e só a versão que declara esse teto (Media Mill) aceita a entrada maior (ADR 036). O teste do
-# catálogo confere que o valor é o mesmo `MAX_FILE_BYTES` de `files.limits`.
-COMMON_MAX_INPUT_BYTES = 32 * MIB
+# 1.7: teto do arquivo comum (ADR 062). Toda versão declara `max_input_bytes` e a aceitação o
+# aplica a cada entrada pelo tamanho guardado, nunca pelo nome: o envio dá 256 MiB a um nome
+# terminado em .mp4, e só a versão que declara esse teto (Media Mill) aceita a entrada maior
+# (ADR 036). O teste do catálogo confere que o valor é o mesmo `MAX_FILE_BYTES` de `files.limits`.
+COMMON_MAX_INPUT_BYTES = 50 * MIB
 
 
 class VersionStatus(StrEnum):
@@ -74,6 +77,42 @@ class InvalidParametersError(ValueError):
         super().__init__("; ".join(map(str, self.errors)))
 
 
+def _field_errors(error: ValidationError) -> list[FieldError]:
+    return [
+        FieldError(tuple(str(part) for part in detail["loc"]), detail["msg"], detail["type"])
+        for detail in error.errors()
+    ]
+
+
+def _sorted_keys(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _sorted_keys(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_sorted_keys(item) for item in value]
+    return value
+
+
+# Ids do catálogo e chaves de ajuste pronto (`csv-janitor`, `web-1600`); a API usa o mesmo formato
+# no caminho e nos filtros.
+SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+
+
+@dataclass(frozen=True)
+class SystemPreset:
+    """Ajuste pronto de uma versão (D2): dado do produto, só leitura, fora de `/presets`.
+
+    `parameters` é parcial; o resto vem dos defaults da versão ao resolver.
+    """
+
+    key: str
+    name: str
+    parameters: Mapping[str, object]
+
+    def __post_init__(self) -> None:
+        if re.fullmatch(SLUG_PATTERN, self.key) is None:
+            raise ValueError(f"chave de ajuste pronto fora do formato: {self.key!r}")
+
+
 @dataclass(frozen=True)
 class RecipeVersion:
     recipe_id: str
@@ -89,6 +128,8 @@ class RecipeVersion:
     # Data de desligamento (header `Sunset`, RFC 8594): obrigatória em `deprecated`, que continua
     # aceita por pelo menos 90 dias (1.6); a retirada pode guardar a data em que saiu.
     sunset_at: datetime | None = None
+    # Ajustes prontos publicados em `GET /catalog`; validados pelo modelo da versão no import.
+    system_presets: tuple[SystemPreset, ...] = ()
 
     def __post_init__(self) -> None:
         if self.sunset_at is not None and self.sunset_at.tzinfo is None:
@@ -97,6 +138,18 @@ class RecipeVersion:
             raise ValueError("versão deprecated exige sunset_at")
         if self.status is VersionStatus.CURRENT and self.sunset_at is not None:
             raise ValueError("versão current não tem sunset_at")
+        self._check_system_presets()
+
+    def _check_system_presets(self) -> None:
+        keys = [preset.key for preset in self.system_presets]
+        if len(set(keys)) != len(keys):
+            raise ValueError("chave de ajuste pronto repetida")
+        names = [preset.name for preset in self.system_presets]
+        if len(set(names)) != len(names):
+            raise ValueError("nome de ajuste pronto repetido")
+        # `InvalidParametersError` sobe como está: o import do catálogo falha com o erro por campo.
+        for preset in self.system_presets:
+            self.resolve(preset.parameters)
 
     def resolve(self, raw_params: object) -> dict[str, object]:
         """Parâmetros validados com os defaults da versão, em forma canônica.
@@ -130,6 +183,15 @@ class RecipeVersion:
         }
 
 
+def frozen_view(version: RecipeVersion) -> dict[str, object]:
+    """O que não muda dentro de uma versão publicada (1.6): schema e defaults.
+
+    É o conteúdo dos snapshots de `tests/catalog/congeladas/`. `status`, `limits` e `sunset_at`
+    ficam de fora: mudam sem versão nova (os limites de 1.7 são fixados na Run, na aceitação).
+    """
+    return {"variant_schema": version.variant_schema(), "defaults": version.resolve({})}
+
+
 class Catalog:
     def __init__(self, versions: Iterable[RecipeVersion]) -> None:
         self._versions = {(v.recipe_id, v.version): v for v in versions}
@@ -151,16 +213,47 @@ class Catalog:
         return recipe_version.resolve(raw_params)
 
 
+_TABLE_LIMITS = Limits()
+_CSV_JANITOR_LIMITS: Mapping[str, int] = {
+    "max_inputs": csv_janitor.MAX_TABLES,
+    # O teto da tabela, que o executor aplica (D8, ADR 062): limite operacional, fora da
+    # versão. Com o comum, um CSV acima dele subia inteiro para ser rejeitado na execução.
+    "max_input_bytes": _TABLE_LIMITS.table_bytes,
+    **dataclasses.asdict(_TABLE_LIMITS),
+}
+
+_DEPRECATION_NOTICE = timedelta(days=90)
+
+
+def sunset_after_merge(merged_on: date) -> datetime:
+    """Primeiro dia do mês seguinte a (merge + 90 dias), à meia-noite UTC: a regra de 1.6."""
+    last_day = merged_on + _DEPRECATION_NOTICE
+    year, month = (
+        (last_day.year + 1, 1) if last_day.month == 12 else (last_day.year, last_day.month + 1)
+    )
+    return datetime(year, month, 1, tzinfo=UTC)
+
+
+# Último dia de merge da v2 para o qual o Sunset abaixo vale (ADR 067). A data é fixa, sem ler o
+# relógio, para o catálogo e os snapshots não mudarem sozinhos; merge depois disso move o prazo.
+CSV_JANITOR_V2_MERGE_DEADLINE = date(2026, 12, 31)
+CSV_JANITOR_V1_SUNSET = sunset_after_merge(CSV_JANITOR_V2_MERGE_DEADLINE)
+
 CSV_JANITOR_V1 = RecipeVersion(
     recipe_id=csv_janitor.RECIPE_ID,
     version=csv_janitor.VERSION,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
     parameters_model=CsvJanitorV1Parameters,
-    limits={
-        "max_inputs": csv_janitor.MAX_TABLES,
-        "max_input_bytes": COMMON_MAX_INPUT_BYTES,
-        **dataclasses.asdict(Limits()),
-    },
+    limits=_CSV_JANITOR_LIMITS,
+    sunset_at=CSV_JANITOR_V1_SUNSET,
+)
+
+CSV_JANITOR_V2 = RecipeVersion(
+    recipe_id=csv_janitor.RECIPE_ID,
+    version=csv_janitor.VERSION_2,
+    status=VersionStatus.CURRENT,
+    parameters_model=CsvJanitorV2Parameters,
+    limits=_CSV_JANITOR_LIMITS,
 )
 
 _IMAGE_LIMITS = image_forge.Limits()
@@ -179,6 +272,50 @@ IMAGE_FORGE_V1 = RecipeVersion(
     },
 )
 
+# Ao lado da v1, com os mesmos limites (ADR 066): a v1 continua aceita até a Bancada mudar.
+IMAGE_FORGE_V2 = RecipeVersion(
+    recipe_id=image_forge.RECIPE_ID,
+    version=image_forge.VERSION_2,
+    status=VersionStatus.CURRENT,
+    parameters_model=ImageForgeV2Parameters,
+    limits=IMAGE_FORGE_V1.limits,
+    system_presets=(
+        SystemPreset(
+            "web-1600",
+            "Web 1600",
+            {
+                "fit": "contain",
+                "max_width": 1600,
+                "max_height": 1600,
+                "output_format": "webp",
+                "webp_quality": 80,
+            },
+        ),
+        SystemPreset(
+            "email-1024",
+            "E-mail 1024",
+            {
+                "fit": "contain",
+                "max_width": 1024,
+                "max_height": 1024,
+                "output_format": "jpeg",
+                "jpeg_quality": 80,
+            },
+        ),
+        SystemPreset(
+            "redes-1080",
+            "Redes 1080",
+            {
+                "fit": "cover",
+                "max_width": 1080,
+                "max_height": 1080,
+                "output_format": "jpeg",
+                "jpeg_quality": 85,
+            },
+        ),
+    ),
+)
+
 # O teto do lote fica abaixo dos 480 MiB de conteúdo de saída (1.7): o Detox copia cada entrada
 # aceita. A aceitação o impõe (`max_total_input_bytes` → 422) antes de reservar o teto de saída.
 DOWNLOADS_DETOX_V1 = RecipeVersion(
@@ -195,7 +332,7 @@ DOWNLOADS_DETOX_V1 = RecipeVersion(
 
 _MEDIA_LIMITS = media_mill.Limits()
 
-# `max_input_bytes` sobe o teto por arquivo de 32 MiB para os 256 MiB de vídeo (1.7, ADR 036).
+# `max_input_bytes` sobe o teto por arquivo do comum para os 256 MiB de vídeo (1.7, ADR 036).
 MEDIA_MILL_V1 = RecipeVersion(
     recipe_id=media_mill.RECIPE_ID,
     version=media_mill.VERSION,
@@ -224,7 +361,7 @@ PDF_PRESS_V1 = RecipeVersion(
     parameters_model=PdfPressV1Parameters,
     limits={
         "max_inputs": pdf_press.MAX_INPUTS,
-        # PDF é arquivo comum para o envio (32 MiB); o lote soma até 256 MiB.
+        # PDF é arquivo comum para o envio (teto comum); o lote soma até 256 MiB.
         "max_input_bytes": COMMON_MAX_INPUT_BYTES,
         "max_total_input_bytes": pdf_press.MAX_TOTAL_INPUT_BYTES,
         "max_input_pages": pdf_press.MAX_INPUT_PAGES,
@@ -234,22 +371,17 @@ PDF_PRESS_V1 = RecipeVersion(
     upload_references=upload_references,
 )
 
-CATALOG = Catalog([CSV_JANITOR_V1, IMAGE_FORGE_V1, DOWNLOADS_DETOX_V1, PDF_PRESS_V1, MEDIA_MILL_V1])
-
-
-def _field_errors(error: ValidationError) -> list[FieldError]:
-    return [
-        FieldError(tuple(str(part) for part in detail["loc"]), detail["msg"], detail["type"])
-        for detail in error.errors()
+CATALOG = Catalog(
+    [
+        CSV_JANITOR_V1,
+        CSV_JANITOR_V2,
+        IMAGE_FORGE_V1,
+        IMAGE_FORGE_V2,
+        DOWNLOADS_DETOX_V1,
+        PDF_PRESS_V1,
+        MEDIA_MILL_V1,
     ]
-
-
-def _sorted_keys(value: object) -> object:
-    if isinstance(value, dict):
-        return {key: _sorted_keys(value[key]) for key in sorted(value)}
-    if isinstance(value, list):
-        return [_sorted_keys(item) for item in value]
-    return value
+)
 
 
 def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:

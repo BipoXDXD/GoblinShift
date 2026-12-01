@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           # O mesmo uv de docker/app.Dockerfile, em todo setup-uv (tests/test_dependencies.py).
           version: "0.12.15"
@@ -80,7 +80,8 @@ jobs:
         # sob runsc, que depende deste; aqui ficariam minutos acima do orçamento.
         # `--fail-on-skip`: teste pulado reprova (tests/skip_guard.py). O que só roda como root fica
         # fora daqui (`needs_root`) e roda no passo seguinte. Os da arte (`arte`) precisam de Blender
-        # e ImageMagick locais e não rodam na CI.
+        # e ImageMagick locais e não rodam na CI. Os do `oasdiff` rodam aqui mesmo: baixam a imagem
+        # fixada em scripts/openapi-breaking.sh e levam segundos.
         run: uv run pytest --fail-on-skip -m "not openobserve and not executor_image and not needs_root and not real_clock and not arte"
       - name: Testes que exigem root (runner descartável, sudo sem senha)
         # Política nativa de imagens e troca de UID na área de trabalho do executor-ctl. O runner
@@ -146,7 +147,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.12.15"
           enable-cache: true
@@ -177,11 +178,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # O primeiro pai traz a spec anterior para o oasdiff (ADR 061).
+          fetch-depth: 2
+      # No pull_request, HEAD é o merge sintético e HEAD^1 é a ponta da main; no push da main,
+      # HEAD^1 é a main anterior. Quebra aceita só com ADR em docs/api/quebras-aceitas.txt.
+      - name: Contrato /api/v1 só aditivo (oasdiff breaking contra o primeiro pai)
+        run: |
+          git show HEAD^1:web/openapi/openapi.json > "$RUNNER_TEMP/openapi-base.json"
+          ./scripts/openapi-breaking.sh "$RUNNER_TEMP/openapi-base.json" web/openapi/openapi.json
       # Instala exatamente a versão de .python-version, sem depender do catálogo embutido no uv.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.12.15"
           enable-cache: true
@@ -311,9 +320,17 @@ jobs:
         env:
           E2E_PHASE: notice
         run: npm run e2e:notice
+      # Terceiro build, com o incidente de e2e/fixtures/notice-incident.json: a faixa vermelha
+      # medida pelo axe, nos dois temas, sobre tela comum, lista, formulário com erro e tabela.
+      - name: Build com o aviso de incidente
+        run: npm run build:notice-incident-e2e
+      - name: Contraste com o aviso de incidente
+        env:
+          E2E_PHASE: notice-incident
+        run: npm run e2e:notice-incident
       # Caso que não roda num projeto sai dele por tag (grepInvert), não por skip em runtime.
-      - name: Nenhum teste pulado (relatórios json das três fases)
-        run: npm run e2e:check-skips -- e2e-results/ui.json e2e-results/gpu.json e2e-results/notice.json
+      - name: Nenhum teste pulado (relatórios json das quatro fases)
+        run: npm run e2e:check-skips -- e2e-results/ui.json e2e-results/gpu.json e2e-results/notice.json e2e-results/notice-incident.json
       # O relatório e os traces ficam fora do artefato se a chave da conta de teste (formato
       # gsk_...) aparecer em qualquer arquivo ou dentro de um .zip: o repositório é público.
       - name: Canário (chave de API nos artefatos)
@@ -352,6 +369,26 @@ jobs:
           ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
           git /repo --config /repo/.gitleaks.toml --redact --no-banner "--log-opts=--full-history --diff-merges=first-parent HEAD"
 
+  snapshots:
+    name: Snapshots congelados
+    # Snapshot de versão publicada nunca muda nem some (1.6); versão nova só acrescenta arquivo.
+    # Só tem o que conferir em PR. No push da main os passos pulam, mas o job existe e termina
+    # verde, porque o tag-main espera todos os jobs (um job pulado pularia o tag-main junto).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          # O diff contra a base do PR precisa do commit da base.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Nenhum snapshot existente mudou
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/check-snapshots-imutaveis.sh "$BASE"
+
   gvisor:
     name: Executor sob gVisor
     needs: [checks]
@@ -367,7 +404,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.12.15"
           enable-cache: true
@@ -405,6 +442,29 @@ jobs:
         # Sem nenhum teste selecionado o pytest sai com 5 e o job falha de propósito: os testes
         # executor_image sempre existem, então zero testes indica um seletor quebrado.
         run: uv run pytest -m "(executor_ctl or executor_image) and not needs_root" -q --fail-on-skip
+      - name: Tamanho da imagem do executor (amd64)
+        # O job executor-image grava o índice OCI sem carregá-lo no Docker; aqui a imagem que os
+        # testes construíram (amd64, mesmo Dockerfile) está no Docker do runner. Orçamento do
+        # ADR 063: +3 MiB. A base é a imagem publicada do commit de partida (pública no GHCR),
+        # medida no mesmo Docker; sem ela (release pulada) o passo só informa o tamanho absoluto.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mapfile -t imagens < <(docker image ls --filter 'reference=goblinshift-executor:test-*' --format '{{.Repository}}:{{.Tag}}')
+          if [ "${#imagens[@]}" -ne 1 ]; then
+            echo "esperava uma imagem do executor, achei ${#imagens[@]}" >&2
+            exit 1
+          fi
+          tamanho=$(docker image inspect --format '{{.Size}}' "${imagens[0]}")
+          echo "Imagem do executor (amd64, ${imagens[0]}): ${tamanho} bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          base="ghcr.io/bipoxdxd/goblinshift-executor:sha-${BASE_SHA:0:12}"
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && docker pull --quiet --platform linux/amd64 "$base" >/dev/null 2>&1; then
+            anterior=$(docker image inspect --format '{{.Size}}' "$base")
+            echo "Base ($base): ${anterior} bytes; diferença: $((tamanho - anterior)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+            docker image rm --force "$base" >/dev/null
+          else
+            echo "Base ($base) indisponível; só o tamanho absoluto" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
   e2e-gvisor:
     name: Jornadas reais sob gVisor (Playwright)
@@ -487,6 +547,12 @@ jobs:
     name: Imagem
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # OIDC e escrita de atestado no nível do job, não do workflow; o atestado sai só no push
+    # (#442, 68c; D10).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       artifact: ${{ steps.layout.outputs.artifact-id }}
@@ -524,6 +590,16 @@ jobs:
           scripts/ci-oci.sh registry
           scripts/ci-oci.sh stage app "$INDEX_DIGEST" "$RUNNER_TEMP/oci-app"
           scripts/ci-oci.sh scan app "$INDEX_DIGEST"
+      # Proveniência do índice que passou no scan, ligada a este run; o publish-images do
+      # coolify.yml confere o atestado antes de gravar no GHCR. Sem push ao registro: a imagem
+      # só chega ao GHCR pelo publish-images, e o atestado fica na API de atestados do GitHub.
+      - name: Atestar a proveniência do índice
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/bipoxdxd/goblinshift
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
       - id: layout
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -536,6 +612,12 @@ jobs:
     name: Imagem do executor
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # OIDC e escrita de atestado no nível do job, não do workflow; o atestado sai só no push
+    # (#442, 68c; D10).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       artifact: ${{ steps.layout.outputs.artifact-id }}
@@ -570,6 +652,13 @@ jobs:
           scripts/ci-oci.sh registry
           scripts/ci-oci.sh stage executor "$INDEX_DIGEST" "$RUNNER_TEMP/oci-executor"
           scripts/ci-oci.sh scan executor "$INDEX_DIGEST"
+      - name: Atestar a proveniência do índice
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/bipoxdxd/goblinshift-executor
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
       - id: layout
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -582,6 +671,12 @@ jobs:
     name: Imagem do Nginx com a SPA
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # OIDC e escrita de atestado no nível do job, não do workflow; o atestado sai só no push
+    # (#442, 68c; D10).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       artifact: ${{ steps.layout.outputs.artifact-id }}
@@ -616,6 +711,13 @@ jobs:
           scripts/ci-oci.sh registry
           scripts/ci-oci.sh stage web "$INDEX_DIGEST" "$RUNNER_TEMP/oci-web"
           scripts/ci-oci.sh scan web "$INDEX_DIGEST"
+      - name: Atestar a proveniência do índice
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/bipoxdxd/goblinshift-web
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
       - id: layout
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -719,6 +821,7 @@ jobs:
       - web
       - e2e
       - secrets
+      - snapshots
       - gvisor
       - e2e-gvisor
       - image

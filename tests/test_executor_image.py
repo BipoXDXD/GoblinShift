@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -122,6 +123,7 @@ def make_work_dir(
     tables: Sequence[tuple[str, bytes]],
     recipe_id: str = "csv-janitor",
     parameters: Mapping[str, object] | None = None,
+    version: int = 1,
 ) -> Path:
     """Área como o worker a monta, com os parâmetros resolvidos pelo catálogo."""
     work = root / "work"
@@ -143,8 +145,8 @@ def make_work_dir(
         )
     job = {
         "recipe_id": recipe_id,
-        "recipe_version": 1,
-        "parameters": CATALOG.resolve(recipe_id, 1, parameters or {}),
+        "recipe_version": version,
+        "parameters": CATALOG.resolve(recipe_id, version, parameters or {}),
         "inputs": entries,
     }
     (work / "job.json").write_text(json.dumps(job), encoding="utf-8")
@@ -224,7 +226,7 @@ def test_pillow_fixado_e_a_versao_do_lock(image: str) -> None:
     assert result.stdout.strip() == PILLOW_VERSION
 
 
-@pytest.mark.parametrize("feature", ["jpg", "zlib", "littlecms2"])
+@pytest.mark.parametrize("feature", ["jpg", "zlib", "littlecms2", "webp"])
 def test_pillow_traz_as_bibliotecas_nativas_que_o_image_forge_usa(image: str, feature: str) -> None:
     result = run_python(image, f"import PIL.features as f; print(f.check({feature!r}))")
 
@@ -379,6 +381,45 @@ def test_image_forge_converte_orienta_e_recusa_na_imagem(image: str, tmp_path: P
         ]
 
 
+def image_forge_v2_batch() -> list[tuple[str, bytes]]:
+    """GIF estático, WebP e GIF animado (a v2 lê os dois primeiros e recusa o terceiro)."""
+    return [
+        ("icone.gif", media.gif(media.solid("P", (16, 16), 3))),
+        ("foto.webp", media.webp(media.solid("RGB", (40, 20), (200, 30, 30)))),
+        ("animado.gif", media.animated_gif(2)),
+    ]
+
+
+def run_image_forge_v2(image: str, root: Path) -> Path:
+    work = make_work_dir(
+        root, image_forge_v2_batch(), "image-forge", {"output_format": "webp"}, version=2
+    )
+    result = run_executor(image, work)
+    assert result.returncode == SUCCEEDED, result.stderr
+    return work / "out"
+
+
+def test_image_forge_v2_le_webp_e_gif_e_grava_webp_na_imagem(image: str, tmp_path: Path) -> None:
+    out = run_image_forge_v2(image, tmp_path)
+
+    report = read_json(out / "report.json")
+    assert [item["status"] for item in report["items"]] == ["ok", "ok", "rejected"]
+    for name in ("icone.webp", "foto.webp"):
+        with Image.open(out / "images" / name) as written:
+            assert written.format == "WEBP"
+            assert not written.getexif()
+            assert "icc_profile" not in written.info
+
+
+def test_image_forge_v2_gera_o_mesmo_zip_em_duas_execucoes_na_imagem(
+    image: str, tmp_path: Path
+) -> None:
+    first = run_image_forge_v2(image, tmp_path / "1")
+    second = run_image_forge_v2(image, tmp_path / "2")
+
+    assert package_digest(first, "image-forge") == package_digest(second, "image-forge")
+
+
 def test_image_forge_gera_o_mesmo_zip_em_duas_execucoes_na_imagem(
     image: str, tmp_path: Path
 ) -> None:
@@ -450,6 +491,58 @@ def test_ffmpeg_so_tem_os_protocolos_file_e_pipe(image: str) -> None:
     assert result.returncode == 0, result.stderr
     names = [line.strip() for line in result.stdout.splitlines()[1:]]
     assert names == ["Input:", "file", "pipe", "Output:", "file", "pipe"]
+
+
+def _listed(result: subprocess.CompletedProcess[str], *prefixes: str) -> set[str]:
+    """Os nomes de `-encoders` ou `-muxers`: depois da linha de traços que fecha a legenda, uma
+    linha por item, que começa pelas flags (" A....." ou "  E ") seguidas do nome."""
+    assert result.returncode == 0, result.stderr
+    _, listing = re.split(r"^ -+$", result.stdout, maxsplit=1, flags=re.MULTILINE)
+    return {line.split()[1] for line in listing.splitlines() if line.startswith(prefixes)}
+
+
+def test_ffmpeg_so_tem_os_encoders_das_receitas(image: str) -> None:
+    result = run_tool(image, "ffmpeg", "-hide_banner", "-encoders")
+
+    assert _listed(result, " A", " V") == {
+        "aac",
+        "flac",
+        "libmp3lame",
+        "libopus",
+        "mjpeg",
+        "pcm_s16le",
+    }
+
+
+def test_ffmpeg_so_tem_os_muxers_das_receitas(image: str) -> None:
+    result = run_tool(image, "ffmpeg", "-hide_banner", "-muxers")
+
+    # `mov` e `ogg` entram por dependência do próprio configure (ipod_muxer_select="mov_muxer",
+    # opus_muxer_select="ogg_muxer"): o código é o mesmo. Só saída, e o -f de cada chamada é fixo.
+    assert _listed(result, "  E") == {"flac", "image2", "ipod", "mov", "mp3", "ogg", "opus", "wav"}
+
+
+def test_ffmpeg_continua_lgpl(image: str) -> None:
+    result = run_tool(image, "ffmpeg", "-hide_banner", "-L")
+
+    assert result.returncode == 0, result.stderr
+    # O texto da licença quebra linha no meio da frase: compara com os espaços normalizados.
+    assert "GNU Lesser General Public License" in " ".join(result.stdout.split())
+    buildconf = run_tool(image, "ffmpeg", "-hide_banner", "-buildconf")
+    assert buildconf.returncode == 0, buildconf.stderr
+    conf = buildconf.stdout
+    assert "--enable-libmp3lame" in conf
+    assert "--enable-gpl" not in conf
+    assert "--enable-nonfree" not in conf
+
+
+def test_ffmpeg_nao_depende_de_lame_nem_opus_dinamicos(image: str) -> None:
+    result = run_tool(image, "ldd", "/usr/local/bin/ffmpeg")
+
+    assert result.returncode == 0, result.stderr
+    assert "mp3lame" not in result.stdout
+    assert "opus" not in result.stdout
+    assert "not found" not in result.stdout
 
 
 @pytest.mark.parametrize("demuxer", ["hls", "concat", "image2", "lavfi"])

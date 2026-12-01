@@ -373,7 +373,7 @@ describe("Execução: detalhe por arquivo", () => {
       expect(definitions(group)).toEqual([
         ["Dimensões", "2.400 × 1.200 → para 1.600 × 800"],
         ["Formato", "MPO → para JPEG"],
-        ["Tamanho", "5 MiB → para 819,2 KiB"],
+        ["Tamanho", "5 MB → para 819,2 KB"],
       ]);
     });
 
@@ -384,6 +384,12 @@ describe("Execução: detalhe por arquivo", () => {
         ["Dimensões", "2.400 × 1.200 → para 1.600 × 800"],
         ["Formato", "PNG → para JPEG"],
       ]);
+    });
+
+    it("imagem do Image Forge v2: WebP e GIF têm rótulo", async () => {
+      const group = await comparisonOf({ ...image, format_before: "gif", format_after: "webp" });
+
+      expect(definitions(group)).toContainEqual(["Formato", "GIF → para WebP"]);
     });
 
     it("CSV: registros antes e depois, e a linha de contagens só com o que explica a diferença", async () => {
@@ -477,7 +483,7 @@ describe("Execução: detalhe por arquivo", () => {
 
     it.each([
       ["tipo", { kind: "zip" }],
-      ["formato", { ...image, format_after: "webp" }],
+      ["formato", { ...image, format_after: "avif" }],
     ])(
       "comparação com %s que a interface não conhece não derruba a tela",
       async (_, comparison) => {
