@@ -14,7 +14,7 @@ O BuildKit já anexa ao índice a proveniência `mode=min` por padrão, como man
 | Opção | Prós | Contras |
 |---|---|---|
 | (A) `sbom: true` (e `provenance: mode=max`) no `docker/build-push-action` | duas linhas; o BuildKit gera o SBOM; o `ci_oci.py verify` já tolera os manifests `unknown/unknown` | o SBOM vira mais um manifest de atestação dentro do índice que é atestado e publicado: o conteúdo do índice muda junto com o inventário, o SBOM fica fora da API de atestados do GitHub (onde está a proveniência que o `publish-images` confere) e o inventário sai do scanner do BuildKit, não do Trivy que já aprova o índice |
-| (B) Trivy (`--format spdx-json`) no índice já escaneado e `actions/attest-sbom` no mesmo sujeito | não mexe no índice; reaproveita o Trivy fixado por digest, o mesmo do scan; um SBOM por plataforma, na mesma API de atestados da proveniência | seis passos a mais (um gerador e dois atestados por job) |
+| (B) Trivy (`--format spdx-json`) no índice já escaneado e `actions/attest-sbom` no mesmo sujeito | não mexe no índice; reaproveita o Trivy fixado por digest, o mesmo do scan; um SBOM por plataforma, na mesma API de atestados da proveniência | nove passos a mais: três geradores e seis atestados (um gerador e dois atestados por job) |
 
 ## Decisão
 
@@ -31,4 +31,4 @@ Em cada job de imagem, depois do atestado de proveniência e antes do upload do 
 - Falha do Trivy ou SBOM inválido derruba o job de imagem, e sem o layout não há publicação. O release fica preso até o SBOM voltar a sair, o que é intencional: o atestado não sai vazio.
 - Os dois SBOMs ficam ligados ao digest do índice, não ao de cada manifest de plataforma; a plataforma está no nome do arquivo e no conteúdo SPDX.
 - `tests/test_ci_atestado.py` trava a ordem (scan, geração, atestados, upload), os campos dos atestados e as falhas do subcomando, com um `docker` falso.
-- Reverter para (A) faz sentido se o `publish-images` passar a conferir atestações de dentro do índice em vez da API do GitHub, ou se o Trivy deixar de ser o scanner do CI. A troca é remover os seis passos e o subcomando e ligar `sbom: true` no buildx; o `ci_oci.py verify` já aceita os manifests extras.
+- Reverter para (A) faz sentido se o `publish-images` passar a conferir atestações de dentro do índice em vez da API do GitHub, ou se o Trivy deixar de ser o scanner do CI. A troca é remover os nove passos (três geradores e seis atestados) e o subcomando e ligar `sbom: true` no buildx; o `ci_oci.py verify` já aceita os manifests extras.
