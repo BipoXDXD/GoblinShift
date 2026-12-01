@@ -100,7 +100,7 @@ def required_rate(declared: int | None, timeouts: TransferTimeouts) -> int:
     return max(timeouts.min_rate_bytes_per_s, by_size)
 
 
-def is_below_min_rate(received: int, elapsed_s: float, required: int, grace_s: float) -> bool:
+def is_below_required_rate(received: int, elapsed_s: float, required: int, grace_s: float) -> bool:
     """`True` se, passada a carência, a média do envio ficou abaixo da vazão exigida."""
     return elapsed_s > grace_s and received < required * elapsed_s
 
@@ -167,7 +167,7 @@ def request_body_chunks(
         if not chunk:
             continue
         received += len(chunk)
-        if is_below_min_rate(received, elapsed_s, required, grace_s):
+        if is_below_required_rate(received, elapsed_s, required, grace_s):
             raise TransferTooSlowError("o envio ficou abaixo da vazão exigida")
         yield chunk
 
