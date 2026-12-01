@@ -1,4 +1,4 @@
-"""Receita csv-janitor, versão 1: `clean_table` sobre o contrato de 3.2.
+"""Receita csv-janitor: `clean_table` sobre o contrato de 3.2, a mesma classe em toda versão.
 
 Cada tabela aceita vira um CSV com nome derivado do original; cada tabela recusada vira
 `ItemRejected` com o código da biblioteca. Rejeitar todas não é falha da receita: o relatório
@@ -21,7 +21,7 @@ from goblinshift.processing.csv_janitor.results import (
     WarningCode,
 )
 from goblinshift.processing.names import safe_stem
-from goblinshift.processing.previews import PendingPreview, attach_previews, write_previews
+from goblinshift.processing.previews import PendingPreview, process_each, report_with_previews
 from goblinshift.processing.recipe import (
     InputFile,
     ItemOk,
@@ -36,12 +36,13 @@ from goblinshift.processing.recipe import (
 
 RECIPE_ID = "csv-janitor"
 VERSION = 1
+VERSION_2 = 2
 MAX_TABLES = 5
 OUTPUT_EXTENSION = ".csv"
 FALLBACK_STEM = "tabela"
 
 
-class CsvJanitorV1:
+class CsvJanitor:
     def __init__(self, limits: Limits | None = None, max_tables: int = MAX_TABLES) -> None:
         self._limits = limits or Limits()
         self._max_tables = max_tables
@@ -50,12 +51,10 @@ class CsvJanitorV1:
         self, params: Params, inputs: Sequence[InputFile], out: OutputDir, progress: Progress
     ) -> Report:
         require_max_inputs(inputs, self._max_tables, "tabelas")
-        items: list[ItemOk | ItemRejected] = []
-        pending: list[PendingPreview] = []
-        for table in inputs:
-            items.append(self._clean_one(table, params, out, pending))
-            progress.item_done(table.position)
-        return Report(attach_previews(items, write_previews(out, pending)))
+        processed = process_each(
+            inputs, lambda table, pending: self._clean_one(table, params, out, pending), progress
+        )
+        return report_with_previews(processed, out)
 
     def _clean_one(
         self, table: InputFile, params: Params, out: OutputDir, pending: list[PendingPreview]

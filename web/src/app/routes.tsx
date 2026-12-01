@@ -12,7 +12,10 @@ import { RootFailure, RouteFailure } from "./RouteFailure";
 
 export interface AppServices {
   readonly uploadServices: UploadServices;
-  /** Relógio em ms (Date.now no navegador): o período do Histórico e a validade das chaves. */
+  /**
+   * Relógio em ms do servidor (serverClock.ts no navegador): o período do Histórico e a validade
+   * dos resultados e das chaves.
+   */
   readonly now: () => number;
   /** Aviso global deste build (ADR 031), ou `null`. */
   readonly notice: SiteNotice | null;
@@ -106,6 +109,14 @@ export function createRoutes({ uploadServices, now, notice }: AppServices): Rout
           },
         },
         {
+          path: PATHS.accessibility,
+          handle: titled(TEXT.legal.accessibilityTitle),
+          lazy: async () => {
+            const { AccessibilityPage } = await import("../legal/AccessibilityPage");
+            return { Component: AccessibilityPage };
+          },
+        },
+        {
           path: PATHS.credits,
           handle: titled(TEXT.credits.title),
           lazy: async () => {
@@ -114,11 +125,27 @@ export function createRoutes({ uploadServices, now, notice }: AppServices): Rout
           },
         },
         {
+          path: PATHS.status,
+          handle: titled(TEXT.status.title),
+          lazy: async () => {
+            const { StatusPage } = await import("../status/StatusPage");
+            return { Component: StatusPage };
+          },
+        },
+        {
+          path: PATHS.share,
+          handle: titled(TEXT.share.title),
+          lazy: async () => {
+            const { SharePage } = await import("../share/SharePage");
+            return { Component: SharePage };
+          },
+        },
+        {
           path: PATHS.run,
           handle: titled(TEXT.run.title),
           lazy: async () => {
             const { RunPage } = await import("../runs/RunPage");
-            return { Component: RunPage };
+            return { element: <RunPage now={now} /> };
           },
         },
         { path: "*", element: <NotFoundPage />, handle: titled(TEXT.notFound.title) },

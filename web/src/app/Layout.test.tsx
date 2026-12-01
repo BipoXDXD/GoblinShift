@@ -17,6 +17,8 @@ await preloadRoutes(
   "/termos",
   "/privacidade",
   "/creditos",
+  "/acessibilidade",
+  "/estado",
   "/historico",
   "/entrar",
   "/acesso",
@@ -255,6 +257,35 @@ describe("Layout: login recusado", () => {
     expect(screen.queryByText(new RegExp(REF))).toBeNull();
   });
 
+  it("?login_error=reauth_stale mostra como sair do Google", async () => {
+    setup(() => jsonResponse(meBody()), `/?login_error=reauth_stale#ref=${REF}`);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "O Google confirmou sua conta sem pedir a senha, então a confirmação não vale. Saia da conta Google neste navegador e entre de novo.",
+    );
+    expect(within(alert).getByText(`Código do pedido para suporte: ${REF}`)).toBeVisible();
+    expect(alert).not.toHaveTextContent(/Não foi possível entrar/);
+  });
+
+  it("?login_error=failed continua com a mensagem genérica", async () => {
+    setup(() => problemResponse(401, "AUTHENTICATION_REQUIRED"), "/?login_error=failed");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/^Não foi possível entrar\./);
+    expect(alert).not.toHaveTextContent(/Google confirmou/);
+  });
+
+  it("o aviso de reauth_stale também toma o foco inicial", async () => {
+    setup(() => jsonResponse(meBody()), "/?login_error=reauth_stale");
+
+    const alert = await screen.findByRole("alert");
+    await screen.findByRole("heading", { level: 1, name: HOME_TITLE });
+    await act(() => Promise.resolve());
+
+    expect(alert).toHaveFocus();
+  });
+
   it.each(["/?login_error=outro", "/?login_error=", "/"])(
     "%s não mostra erro de login",
     async (path) => {
@@ -349,7 +380,7 @@ describe("Layout: aviso global", () => {
 });
 
 describe("Layout: rodapé", () => {
-  it("leva aos Termos, à Privacidade e aos Créditos, com alvo de 44 px", async () => {
+  it("leva aos textos públicos e ao Estado, com alvo de 44 px", async () => {
     setup(() => jsonResponse(meBody()));
 
     const footer = await screen.findByRole("contentinfo");
@@ -357,7 +388,9 @@ describe("Layout: rodapé", () => {
     expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["Termos de Uso", "/termos"],
       ["Aviso de Privacidade", "/privacidade"],
+      ["Acessibilidade", "/acessibilidade"],
       ["Créditos", "/creditos"],
+      ["Estado do serviço", "/estado"],
     ]);
     for (const link of links) {
       expect(link).toHaveClass("min-h-11");
@@ -365,10 +398,12 @@ describe("Layout: rodapé", () => {
   });
 
   it.each([
-    ["/termos", ["page", null, null]],
-    ["/termos/", ["page", null, null]],
-    ["/privacidade", [null, "page", null]],
-    ["/creditos", [null, null, "page"]],
+    ["/termos", ["page", null, null, null, null]],
+    ["/termos/", ["page", null, null, null, null]],
+    ["/privacidade", [null, "page", null, null, null]],
+    ["/acessibilidade", [null, null, "page", null, null]],
+    ["/creditos", [null, null, null, "page", null]],
+    ["/estado", [null, null, null, null, "page"]],
   ])("em %s, só o link da página atual tem aria-current", async (path, expected) => {
     setup(() => jsonResponse(meBody()), path);
 

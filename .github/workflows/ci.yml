@@ -320,9 +320,17 @@ jobs:
         env:
           E2E_PHASE: notice
         run: npm run e2e:notice
+      # Terceiro build, com o incidente de e2e/fixtures/notice-incident.json: a faixa vermelha
+      # medida pelo axe, nos dois temas, sobre tela comum, lista, formulário com erro e tabela.
+      - name: Build com o aviso de incidente
+        run: npm run build:notice-incident-e2e
+      - name: Contraste com o aviso de incidente
+        env:
+          E2E_PHASE: notice-incident
+        run: npm run e2e:notice-incident
       # Caso que não roda num projeto sai dele por tag (grepInvert), não por skip em runtime.
-      - name: Nenhum teste pulado (relatórios json das três fases)
-        run: npm run e2e:check-skips -- e2e-results/ui.json e2e-results/gpu.json e2e-results/notice.json
+      - name: Nenhum teste pulado (relatórios json das quatro fases)
+        run: npm run e2e:check-skips -- e2e-results/ui.json e2e-results/gpu.json e2e-results/notice.json e2e-results/notice-incident.json
       # O relatório e os traces ficam fora do artefato se a chave da conta de teste (formato
       # gsk_...) aparecer em qualquer arquivo ou dentro de um .zip: o repositório é público.
       - name: Canário (chave de API nos artefatos)
@@ -360,6 +368,26 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro"
           ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
           git /repo --config /repo/.gitleaks.toml --redact --no-banner "--log-opts=--full-history --diff-merges=first-parent HEAD"
+
+  snapshots:
+    name: Snapshots congelados
+    # Snapshot de versão publicada nunca muda nem some (1.6); versão nova só acrescenta arquivo.
+    # Só tem o que conferir em PR. No push da main os passos pulam, mas o job existe e termina
+    # verde, porque o tag-main espera todos os jobs (um job pulado pularia o tag-main junto).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          # O diff contra a base do PR precisa do commit da base.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Nenhum snapshot existente mudou
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/check-snapshots-imutaveis.sh "$BASE"
 
   gvisor:
     name: Executor sob gVisor
@@ -414,6 +442,29 @@ jobs:
         # Sem nenhum teste selecionado o pytest sai com 5 e o job falha de propósito: os testes
         # executor_image sempre existem, então zero testes indica um seletor quebrado.
         run: uv run pytest -m "(executor_ctl or executor_image) and not needs_root" -q --fail-on-skip
+      - name: Tamanho da imagem do executor (amd64)
+        # O job executor-image grava o índice OCI sem carregá-lo no Docker; aqui a imagem que os
+        # testes construíram (amd64, mesmo Dockerfile) está no Docker do runner. Orçamento do
+        # ADR 063: +3 MiB. A base é a imagem publicada do commit de partida (pública no GHCR),
+        # medida no mesmo Docker; sem ela (release pulada) o passo só informa o tamanho absoluto.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mapfile -t imagens < <(docker image ls --filter 'reference=goblinshift-executor:test-*' --format '{{.Repository}}:{{.Tag}}')
+          if [ "${#imagens[@]}" -ne 1 ]; then
+            echo "esperava uma imagem do executor, achei ${#imagens[@]}" >&2
+            exit 1
+          fi
+          tamanho=$(docker image inspect --format '{{.Size}}' "${imagens[0]}")
+          echo "Imagem do executor (amd64, ${imagens[0]}): ${tamanho} bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          base="ghcr.io/bipoxdxd/goblinshift-executor:sha-${BASE_SHA:0:12}"
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && docker pull --quiet --platform linux/amd64 "$base" >/dev/null 2>&1; then
+            anterior=$(docker image inspect --format '{{.Size}}' "$base")
+            echo "Base ($base): ${anterior} bytes; diferença: $((tamanho - anterior)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+            docker image rm --force "$base" >/dev/null
+          else
+            echo "Base ($base) indisponível; só o tamanho absoluto" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
   e2e-gvisor:
     name: Jornadas reais sob gVisor (Playwright)
@@ -770,6 +821,7 @@ jobs:
       - web
       - e2e
       - secrets
+      - snapshots
       - gvisor
       - e2e-gvisor
       - image
