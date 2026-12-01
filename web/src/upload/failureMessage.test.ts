@@ -22,7 +22,7 @@ function validationFailed(code: string): UploadFailure {
 describe("uploadFailureMessage", () => {
   it("diz que o conteúdo não parece vídeo no signature_mismatch", () => {
     expect(uploadFailureMessage(validationFailed("signature_mismatch"))).toBe(
-      "Arquivos grandes só são aceitos se forem vídeo, como MP4, MOV ou WebM.",
+      "Arquivos grandes só são aceitos se forem vídeo MP4, MOV ou WebM.",
     );
   });
 
