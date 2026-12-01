@@ -9,7 +9,7 @@ export const CATALOG_BODY = {
         {
           version: 1,
           status: "deprecated",
-          sunset_at: "2027-03-01T00:00:00Z",
+          sunset_at: "2027-04-01T00:00:00Z",
           limits: {
             max_inputs: 5,
             max_input_bytes: 8388608,

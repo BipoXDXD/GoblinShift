@@ -184,7 +184,7 @@ def sunset_after_merge(merged_on: date) -> datetime:
 
 # Último dia de merge da v2 para o qual o Sunset abaixo vale (ADR 067). A data é fixa, sem ler o
 # relógio, para o catálogo e os snapshots não mudarem sozinhos; merge depois disso move o prazo.
-CSV_JANITOR_V2_MERGE_DEADLINE = date(2026, 11, 30)
+CSV_JANITOR_V2_MERGE_DEADLINE = date(2026, 12, 31)
 CSV_JANITOR_V1_SUNSET = sunset_after_merge(CSV_JANITOR_V2_MERGE_DEADLINE)
 
 CSV_JANITOR_V1 = RecipeVersion(

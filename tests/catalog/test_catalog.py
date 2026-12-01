@@ -423,7 +423,7 @@ def test_csv_janitor_v1_fica_deprecated_com_sunset_e_v2_e_a_atual() -> None:
     v2 = CATALOG.get_version("csv-janitor", 2)
 
     assert v1.status is VersionStatus.DEPRECATED
-    assert v1.sunset_at == datetime(2027, 3, 1, tzinfo=UTC)
+    assert v1.sunset_at == datetime(2027, 4, 1, tzinfo=UTC)
     assert v2.status is VersionStatus.CURRENT
     assert v2.limits == v1.limits
 

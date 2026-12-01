@@ -441,6 +441,6 @@ def test_post_runs_com_o_csv_janitor_v1_do_catalogo_real_traz_o_sunset(
     )
 
     assert deprecated.status_code == 200, deprecated.text
-    assert deprecated.headers["sunset"] == "Mon, 01 Mar 2027 00:00:00 GMT"
+    assert deprecated.headers["sunset"] == "Thu, 01 Apr 2027 00:00:00 GMT"
     assert current.status_code == 200, current.text
     assert "sunset" not in current.headers
