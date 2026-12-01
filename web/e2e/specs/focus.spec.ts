@@ -157,12 +157,8 @@ test("Bancada: arquivos → lista → parâmetros → Executar, e o foco segue o
   expect(positions, `paradas: ${names.join(" | ")}`).not.toContain(-1);
   expect(positions, "[sabotage:run-tab-order]").toEqual([...positions].sort((a, b) => a - b));
   // Executar fecha o conteúdo; depois dele, só os links do rodapé.
-  expect(names.slice(-4), "[sabotage:run-tab-order]").toEqual([
-    "Executar",
-    "Termos de Uso",
-    "Aviso de Privacidade",
-    "Créditos",
-  ]);
+  const expectedEnd = ["Executar", ...FOOTER_TAB_ORDER];
+  expect(names.slice(-expectedEnd.length), "[sabotage:run-tab-order]").toEqual(expectedEnd);
 
   // Mover por teclado: o foco fica no botão do item movido, agora na posição 1.
   await page.getByRole("button", { name: `Mover para cima ${second.name}` }).focus();
