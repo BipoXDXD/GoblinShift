@@ -617,6 +617,15 @@ def test_servico_root_so_tem_as_capabilities_das_sondas() -> None:
         assert service[directive] == "yes", directive
 
 
+def test_servico_ve_aliases_de_bloco_somente_leitura_com_dev_privado() -> None:
+    # As sondas de I/O usam o mesmo resolvedor do executor-ctl: precisam dos links do udev,
+    # sem expor os dispositivos reais nem tirar o /dev privado da aceitação.
+    service = unit(SERVICE)["Service"]
+
+    assert service["PrivateDevices"] == "yes"
+    assert service["BindReadOnlyPaths"] == "-/dev/block"
+
+
 def worst_case_run_s() -> int:
     """Pior caso de uma rodada, das constantes do script e do run.py, fora o pull da imagem.
 
