@@ -44,6 +44,8 @@ from tests.files.support import (
 pytestmark = pytest.mark.integration
 
 MIB = 1024 * 1024
+# Por extenso, nunca pela constante: o teste não acompanha um valor errado (ADR 062).
+EXPECTED_MAX_FILE_BYTES = 50 * MIB
 MAX_BATCH_BYTES = 512 * MIB
 
 
@@ -121,9 +123,16 @@ def test_lote_vazio_e_recusado(factory: sessionmaker[Session]) -> None:
     assert error.value.field == "items"
 
 
+def full_batch() -> list[tuple[str, int]]:
+    """Arquivos cheios (10 de 50 MiB) e o resto (12 MiB) até somar o teto exato do lote."""
+    full, rest = divmod(MAX_BATCH_BYTES, EXPECTED_MAX_FILE_BYTES)
+    items = [(f"f{i}", EXPECTED_MAX_FILE_BYTES) for i in range(full)]
+    return [*items, ("resto", rest)] if rest else items
+
+
 def test_soma_de_exatamente_512_mib_e_aceita(factory: sessionmaker[Session]) -> None:
     owner = create_user(factory, "a")
-    items = [(f"f{i}", MAX_FILE_BYTES) for i in range(MAX_BATCH_BYTES // MAX_FILE_BYTES)]
+    items = full_batch()
 
     with unit_of_work(factory) as session:
         views = create_intents(session, owner, items)
@@ -133,7 +142,7 @@ def test_soma_de_exatamente_512_mib_e_aceita(factory: sessionmaker[Session]) -> 
 
 def test_soma_um_byte_acima_de_512_mib_e_recusada(factory: sessionmaker[Session]) -> None:
     owner = create_user(factory, "a")
-    items = [(f"f{i}", MAX_FILE_BYTES) for i in range(MAX_BATCH_BYTES // MAX_FILE_BYTES)]
+    items = full_batch()
     items.append(("extra", 1))
 
     with pytest.raises(InvalidUploadRequestError) as error, unit_of_work(factory) as session:
@@ -143,14 +152,14 @@ def test_soma_um_byte_acima_de_512_mib_e_recusada(factory: sessionmaker[Session]
     assert count_rows(factory) == (0, 0)
 
 
-@pytest.mark.parametrize("size", [0, MAX_FILE_BYTES])
+@pytest.mark.parametrize("size", [0, EXPECTED_MAX_FILE_BYTES])
 def test_tamanho_nas_bordas_e_aceito(factory: sessionmaker[Session], size: int) -> None:
     view = create_intent(factory, create_user(factory, "a"), size=size)
 
     assert view.expected_size == size
 
 
-@pytest.mark.parametrize("size", [-1, MAX_FILE_BYTES + 1])
+@pytest.mark.parametrize("size", [-1, EXPECTED_MAX_FILE_BYTES + 1])
 def test_tamanho_fora_das_bordas_e_recusado(factory: sessionmaker[Session], size: int) -> None:
     owner = create_user(factory, "a")
 
@@ -176,9 +185,9 @@ def test_video_pelo_nome_aceita_ate_256_mib(factory: sessionmaker[Session], name
     ("name", "size"),
     [
         ("video.mp4", MAX_VIDEO_FILE_BYTES + 1),
-        ("video.mp4.csv", MAX_FILE_BYTES + 1),
-        ("video.mkv", MAX_FILE_BYTES + 1),
-        ("mp4", MAX_FILE_BYTES + 1),
+        ("video.mp4.csv", EXPECTED_MAX_FILE_BYTES + 1),
+        ("video.mkv", EXPECTED_MAX_FILE_BYTES + 1),
+        ("mp4", EXPECTED_MAX_FILE_BYTES + 1),
     ],
 )
 def test_acima_do_teto_do_tipo_pelo_nome_e_recusado(
@@ -290,13 +299,13 @@ def test_conteudo_no_teto_comum_exato_e_aceito(
     factory: sessionmaker[Session], storage: FileStorage
 ) -> None:
     owner = create_user(factory, "a")
-    intent = create_intent(factory, owner, size=MAX_FILE_BYTES)
-    chunks = (b"\x00" * MIB for _ in range(MAX_FILE_BYTES // MIB))
+    intent = create_intent(factory, owner, size=EXPECTED_MAX_FILE_BYTES)
+    chunks = (b"\x00" * MIB for _ in range(EXPECTED_MAX_FILE_BYTES // MIB))
 
     with factory() as session:
         view = receive_content(session, storage, owner, intent.id, chunks)
 
-    assert view.size_bytes == MAX_FILE_BYTES
+    assert view.size_bytes == EXPECTED_MAX_FILE_BYTES
 
 
 # Cabeçalhos mínimos que `detect_container` reconhece: caixa `ftyp` do ISO BMFF e EBML com DocType.

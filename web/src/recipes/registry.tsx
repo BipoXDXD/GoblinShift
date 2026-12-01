@@ -34,10 +34,13 @@ export interface RecipeForm {
   readonly renderFields: (props: RecipeFormProps<RecipeId>) => ReactElement;
 }
 
+/** As versões de cada receita no contrato, num tipo mapeado para `RecipeModule` variar só em K. */
+type RecipeVersions = { readonly [K in RecipeId]: RecipeCommandFor<K>["recipe_version"] };
+
 /** O que a Bancada precisa de cada receita: o formulário escrito à mão e como apontar seus erros. */
 export interface RecipeModule<K extends RecipeId = RecipeId> {
   readonly id: K;
-  readonly version: RecipeCommandFor<K>["recipe_version"];
+  readonly version: RecipeVersions[K];
   readonly title: string;
   /** Atributo `accept` do input de arquivos; `null` aceita qualquer tipo. */
   readonly accept: string | null;
@@ -52,6 +55,9 @@ export interface RecipeModule<K extends RecipeId = RecipeId> {
    * arquivos, então um preset ou uma execução reusada abre sem eles, no default.
    */
   readonly uploadBoundParameters?: readonly string[];
+  /** Versões anteriores cujos parâmetros este formulário aceita como estão, sobre os defaults da
+   * versão atual. */
+  readonly reusableVersions?: readonly number[];
 }
 
 interface FormParts<K extends RecipeId, S> {
@@ -86,7 +92,8 @@ function catalogForm<K extends RecipeId, S>({
 const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   "csv-janitor": {
     id: "csv-janitor",
-    version: 1,
+    version: 2,
+    reusableVersions: [1],
     title: RECIPE_TITLES["csv-janitor"],
     accept: ".csv,text/csv",
     formFor: catalogForm({
@@ -168,6 +175,30 @@ export function withoutUploadBoundParameters(
   return { parameters: Object.fromEntries(kept), dropped };
 }
 
+/** O que basta de uma receita para decidir se ela abre uma origem (preset ou execução). */
+interface SourceTarget {
+  readonly id: string;
+  readonly version: number;
+  readonly reusableVersions?: readonly number[];
+}
+
+/**
+ * A origem abre no formulário da receita: mesmo id, e versão igual à atual ou uma das anteriores
+ * que a receita declara reaproveitar.
+ */
+export function acceptsSource(
+  recipe: SourceTarget,
+  source: { readonly recipeId: string; readonly recipeVersion: number },
+): boolean {
+  if (source.recipeId !== recipe.id) {
+    return false;
+  }
+  return (
+    source.recipeVersion === recipe.version ||
+    (recipe.reusableVersions ?? []).includes(source.recipeVersion)
+  );
+}
+
 /** Receitas na ordem de exibição. */
 export const RECIPE_LIST: readonly RecipeModule[] = Object.values(RECIPES);
 
@@ -177,6 +208,25 @@ const BY_ID: ReadonlyMap<string, RecipeModule> = new Map(
 
 export function findRecipe(id: string): RecipeModule | null {
   return BY_ID.get(id) ?? null;
+}
+
+/**
+ * As receitas cujo `accept` cobre todos os nomes, pela extensão (o compartilhamento só tem os
+ * nomes antes de abrir a Bancada). `accept: null` (Downloads Detox) aceita qualquer arquivo.
+ */
+export function recipesAccepting(names: readonly string[]): RecipeId[] {
+  return RECIPE_LIST.filter((recipe) => {
+    if (recipe.accept === null) {
+      return true;
+    }
+    const extensions = new Set(recipe.accept.split(",").filter((entry) => entry.startsWith(".")));
+    return names.every((name) => extensions.has(extensionOf(name)));
+  }).map((recipe) => recipe.id);
+}
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot <= 0 ? "" : name.slice(dot).toLowerCase();
 }
 
 /** A receita de um id já conferido (a rota da Bancada de cada receita). */
