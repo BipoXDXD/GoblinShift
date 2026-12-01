@@ -401,6 +401,8 @@ def test_csv_janitor_v1_recusa_opcao_da_v2_no_campo() -> None:
         (date(2026, 11, 30), datetime(2027, 3, 1, tzinfo=UTC)),
         # Um dia depois, merge + 90 dias já é 01/03: o Sunset passa a 1º de abril.
         (date(2026, 12, 1), datetime(2027, 4, 1, tzinfo=UTC)),
+        # Merge + 90 dias cai em 14/12: o Sunset é 1º de janeiro do ano seguinte.
+        (date(2026, 9, 15), datetime(2027, 1, 1, tzinfo=UTC)),
         # Virada do ano.
         (date(2026, 10, 15), datetime(2027, 2, 1, tzinfo=UTC)),
     ],
@@ -408,7 +410,10 @@ def test_csv_janitor_v1_recusa_opcao_da_v2_no_campo() -> None:
 def test_sunset_e_o_primeiro_dia_do_mes_seguinte_a_merge_mais_90_dias(
     merged_on: date, sunset: datetime
 ) -> None:
-    assert sunset_after_merge(merged_on) == sunset
+    actual = sunset_after_merge(merged_on)
+
+    assert actual == sunset
+    assert (actual.date() - merged_on).days >= 90
 
 
 def test_sunset_da_csv_janitor_v1_segue_a_regra_a_partir_do_prazo_de_merge() -> None:
