@@ -1,24 +1,38 @@
 // A matriz de telas × estados que as specs de contraste, foco, movimento e CSP percorrem. Cada
 // entrada abre a tela e espera o estado ficar visível; os estados de execução vêm semeados na API
 // falsa, porque a API real não para num estado sob encomenda.
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import { CSV_FILES, PDF_FILES } from "../fixtures/files";
 import { AcessoPage } from "../pages/AcessoPage";
 import { BancadaPage } from "../pages/BancadaPage";
 import { ExecucaoPage } from "../pages/ExecucaoPage";
 import { HistoricoPage } from "../pages/HistoricoPage";
-import type { FakeApi, RunOverrides } from "./fakeApi";
+import type { FakeApi, RunOverrides, SeededOutput } from "./fakeApi";
 import { expect } from "./test";
 
 export interface Screen {
   readonly name: string;
   readonly open: (page: Page, api: FakeApi) => Promise<void>;
+  /** Entra na medição do build com o incidente (NOTICE_INCIDENT_SCREENS). */
+  readonly incidentBand?: true;
 }
 
 const LATER = "2026-10-15T12:00:00Z";
 /** Qualquer script do build, com ou sem query: depois da carga, só os pedaços `lazy` pedem. */
 const SCRIPT_FILE = /\.js(\?.*)?$/;
+
+/**
+ * Amostra com nome em branco, nome só com espaço e uma linha mais longa que o cabeçalho: a tabela
+ * da prévia entra na medição com o cabeçalho completado e rotulado. O `<th>` vazio é regra
+ * best-practice do axe, fora das WCAG medidas aqui; quem o vigia é o RunPage.test.tsx.
+ */
+const RAGGED_SAMPLE = Buffer.from("nome,, \nAna,1,2,extra\n");
+const RAGGED_CSV: SeededOutput = {
+  name: "clientes.csv",
+  body: RAGGED_SAMPLE,
+  preview: { name: "clientes.csv", body: RAGGED_SAMPLE, contentType: "application/octet-stream" },
+};
 
 function runScreen(name: string, overrides: RunOverrides, visibleText: string): Screen {
   return {
@@ -27,6 +41,24 @@ function runScreen(name: string, overrides: RunOverrides, visibleText: string): 
       const execucao = new ExecucaoPage(page);
       await execucao.open(api.seedRun(overrides));
       await expect(page.getByText(visibleText, { exact: true }).first()).toBeVisible();
+    },
+  };
+}
+
+/**
+ * Execução concluída com o selo do prazo à vista: `soon` põe o prazo nas 6 h finais (tom de
+ * aviso); sem ele, o tom neutro. As duas entram na matriz para o contraste medir os dois tons.
+ */
+function retentionScreen(name: string, soon: boolean): Screen {
+  return {
+    name,
+    open: async (page: Page, api: FakeApi): Promise<void> => {
+      const runId = api.seedRun({ status: "succeeded" });
+      if (soon) {
+        api.expireResultsSoon(runId);
+      }
+      await new ExecucaoPage(page).open(runId);
+      await expect(page.getByText(/^Disponível até .* · apagado automaticamente em/)).toBeVisible();
     },
   };
 }
@@ -57,6 +89,17 @@ export function seedRunHistory(api: FakeApi, extra = 0): number {
 
 const HISTORY_START = Date.parse("2026-10-14T11:59:00Z");
 
+/**
+ * O `GET /status` público responde pela própria página: a rota é sem credencial, e a API falsa do
+ * contexto só conhece as rotas autenticadas. A rota da página vence a do contexto.
+ */
+async function routeServiceStatus(
+  page: Page,
+  response: Parameters<Route["fulfill"]>[0],
+): Promise<void> {
+  await page.route("**/api/v1/status", (route) => route.fulfill(response));
+}
+
 function minutesBefore(startMs: number, minutes: number): string {
   return new Date(startMs - minutes * 60_000).toISOString();
 }
@@ -64,6 +107,7 @@ function minutesBefore(startMs: number, minutes: number): string {
 export const SCREENS: readonly Screen[] = [
   {
     name: "Oficina",
+    incidentBand: true,
     open: async (page: Page): Promise<void> => {
       await page.goto("/");
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -86,6 +130,7 @@ export const SCREENS: readonly Screen[] = [
   },
   {
     name: "Histórico com Carregar mais",
+    incidentBand: true,
     open: async (page: Page, api: FakeApi): Promise<void> => {
       seedRunHistory(api, 25);
       const historico = new HistoricoPage(page);
@@ -117,6 +162,7 @@ export const SCREENS: readonly Screen[] = [
   },
   {
     name: "Bancada com erros (CSV Janitor)",
+    incidentBand: true,
     open: async (page: Page): Promise<void> => {
       const bancada = new BancadaPage(page);
       await bancada.open("csv-janitor");
@@ -181,6 +227,24 @@ export const SCREENS: readonly Screen[] = [
     },
     "Em andamento",
   ),
+  {
+    // O toggle ligado (D3): a escolha salva e a permissão dada, sem o diálogo do navegador.
+    name: "Execução em andamento com aviso",
+    open: async (page: Page, api: FakeApi): Promise<void> => {
+      await page.addInitScript(() => {
+        window.localStorage.setItem("gs-run-alerts", "on");
+        Object.defineProperty(Notification, "permission", { get: () => "granted" });
+      });
+      await new ExecucaoPage(page).open(
+        api.seedRun({
+          status: "running",
+          deadline_at: LATER,
+          progress: { phase: "processing", processed: 1, total: 3 },
+        }),
+      );
+      await expect(page.getByRole("button", { name: "Aviso ligado" })).toBeVisible();
+    },
+  },
   runScreen(
     "Execução concluída",
     { status: "succeeded", progress: { phase: null, processed: 2, total: 2 } },
@@ -242,6 +306,8 @@ export const SCREENS: readonly Screen[] = [
     },
     "Arquivo 2",
   ),
+  retentionScreen("Execução concluída com o prazo dos resultados", false),
+  retentionScreen("Execução concluída com os resultados perto de expirar", true),
   runScreen(
     "Execução que falhou",
     {
@@ -250,6 +316,14 @@ export const SCREENS: readonly Screen[] = [
     },
     "Falhou",
   ),
+  {
+    name: "Execução com prévia de CSV sem cabeçalho completo",
+    incidentBand: true,
+    open: async (page: Page, api: FakeApi): Promise<void> => {
+      await new ExecucaoPage(page).open(api.seedRun({ status: "succeeded" }, [RAGGED_CSV]));
+      await expect(page.getByRole("table")).toBeVisible();
+    },
+  },
   {
     name: "Bancada sem sessão (convite para entrar)",
     open: async (page: Page, api: FakeApi): Promise<void> => {
@@ -348,6 +422,56 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: "Acessibilidade",
+    open: async (page: Page): Promise<void> => {
+      await page.goto("/acessibilidade");
+      await expect(
+        page.getByRole("heading", {
+          level: 1,
+          name: "Declaração de Acessibilidade do GoblinShift",
+        }),
+      ).toBeVisible();
+    },
+  },
+  {
+    name: "Estado: tudo normal",
+    open: async (page: Page): Promise<void> => {
+      await routeServiceStatus(page, {
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          api: "up",
+          processing: "normal",
+          queue: "free",
+          checked_at: "2026-10-14T12:00:00Z",
+        }),
+      });
+      await page.goto("/estado");
+      await expect(page.getByText("Livre", { exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: "Estado: API fora",
+    open: async (page: Page): Promise<void> => {
+      await routeServiceStatus(page, {
+        status: 503,
+        contentType: "application/problem+json",
+        headers: { "Retry-After": "5" },
+        body: JSON.stringify({
+          type: "https://goblinshift.dev/problems/service-unavailable",
+          title: "Serviço indisponível",
+          status: 503,
+          detail: "Tente de novo em instantes.",
+          instance: "/api/v1/status",
+          code: "SERVICE_UNAVAILABLE",
+          request_id: "0b8f3c2e-5d4a-4f1b-9c7e-2a6d8e0f1b3c",
+        }),
+      });
+      await page.goto("/estado");
+      await expect(page.getByText("Fora do ar", { exact: true })).toBeVisible();
+    },
+  },
+  {
     name: "Exclusão pedida",
     open: async (page: Page): Promise<void> => {
       await page.goto("/conta-excluida");
@@ -373,6 +497,26 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    // Sem service worker no E2E (serviceWorkers: "block"), a caixa de entrada fica vazia: a
+    // página mostra o vencido com todas as receitas, o estado com mais conteúdo.
+    name: "Compartilhamento vencido",
+    open: async (page: Page): Promise<void> => {
+      await page.goto("/compartilhar?id=nao-existe");
+      await expect(
+        page.getByRole("list", { name: "Receitas para estes arquivos" }).getByRole("link"),
+      ).toHaveCount(5);
+    },
+  },
+  {
+    name: "Oficina com o compartilhamento indisponível",
+    open: async (page: Page): Promise<void> => {
+      await page.goto("/?compartilhamento=indisponivel");
+      await expect(
+        page.getByRole("status").filter({ hasText: "Os arquivos compartilhados não chegaram" }),
+      ).toBeVisible();
+    },
+  },
+  {
     name: "Página não encontrada",
     open: async (page: Page): Promise<void> => {
       await page.goto("/nao-existe");
@@ -380,3 +524,11 @@ export const SCREENS: readonly Screen[] = [
     },
   },
 ];
+
+/**
+ * Telas do build com o incidente (fase notice-incident): a faixa vermelha sobre uma tela comum,
+ * uma lista, um formulário com erro e uma tabela.
+ */
+export const NOTICE_INCIDENT_SCREENS: readonly Screen[] = SCREENS.filter(
+  (screen) => screen.incidentBand === true,
+);
