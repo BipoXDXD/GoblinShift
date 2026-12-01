@@ -60,13 +60,11 @@ def test_readme_tem_links_e_ancoras_do_plano() -> None:
 
 @pytest.mark.parametrize("target", relative_targets(README))
 def test_links_relativos_do_readme_existem(target: str) -> None:
-    assert relative_targets(README)  # regex quebrado reprova em vez de pular o teste
     assert (ROOT / target.split("#", 1)[0]).exists(), target
 
 
 @pytest.mark.parametrize("anchor", plan_anchors(README))
 def test_ancoras_do_plano_existem(anchor: str) -> None:
-    assert plan_anchors(README)  # regex quebrado reprova em vez de pular o teste
     assert f'<a id="{anchor}"></a>' in PLAN_TEXT
 
 
