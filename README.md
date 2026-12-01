@@ -275,6 +275,8 @@ Nenhum segredo vai em variável de ambiente, porque ela aparece no `docker inspe
 
 Mantenha os valores de `cursor_secret` e `user_hash_secret` entre publicações. Trocar o primeiro invalida os cursores já emitidos e obriga os clientes a reiniciar a paginação. Trocar o segundo muda o hash da conta na telemetria e impede o `gs-admin find-user` de localizar hashes emitidos com a chave anterior. [Runbook de abuso](docs/runbooks/abuso.md)
 
+O helper legado `deploy/app-secrets.sh` exige esses dois arquivos e os client secrets dos provedores antes de gerar qualquer arquivo. Ele não cria nem substitui os valores do cursor ou do hash: a migração da Tarefa 27 continua sendo do operador. Em uma instalação nova, o operador cria os valores como indicado abaixo; em uma migração, copia os valores atuais.
+
 ```bash
 sudo -u goblinshift -i
 cd /srv/goblinshift/secrets
