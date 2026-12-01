@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { catalogVersion } from "../test/catalog";
 import {
+  acceptsSource,
   findRecipe,
   RECIPE_LIST,
+  recipesAccepting,
   withoutUploadBoundParameters,
   type RecipeModule,
 } from "./registry";
@@ -59,7 +61,7 @@ describe("formFor", () => {
     expect(form?.inputLimits).toEqual({
       maxInputs: 100,
       maxTotalBytes: 503316480,
-      maxFileBytes: 33554432,
+      maxFileBytes: 52428800,
     });
   });
 
@@ -107,5 +109,45 @@ describe("withoutUploadBoundParameters", () => {
       parameters,
       dropped: false,
     });
+  });
+});
+
+describe("acceptsSource", () => {
+  const MODULE = { id: "csv-janitor", version: 2, reusableVersions: [1] } as const;
+
+  it.each([
+    [{ recipeId: "csv-janitor", recipeVersion: 2 }, true],
+    [{ recipeId: "csv-janitor", recipeVersion: 1 }, true],
+    [{ recipeId: "csv-janitor", recipeVersion: 3 }, false],
+    [{ recipeId: "pdf-press", recipeVersion: 1 }, false],
+  ])("acceptsSource(%j) é %s", (source, expected) => {
+    expect(acceptsSource(MODULE, source)).toBe(expected);
+  });
+
+  it("sem reusableVersions, só a versão atual", () => {
+    expect(
+      acceptsSource(
+        { id: "csv-janitor", version: 2 },
+        { recipeId: "csv-janitor", recipeVersion: 1 },
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("recipesAccepting", () => {
+  it.each([
+    [
+      ["tabela.csv", "OUTRA.CSV"],
+      ["csv-janitor", "downloads-detox"],
+    ],
+    [
+      ["foto.JPG", "logo.png", "celular.mpo"],
+      ["image-forge", "downloads-detox"],
+    ],
+    [["nota.pdf", "logo.png"], ["downloads-detox"]],
+    [["sem-extensao"], ["downloads-detox"]],
+    [["video.webm"], ["downloads-detox", "media-mill"]],
+  ] as const)("%j vai para %j", (names, recipes) => {
+    expect(recipesAccepting(names)).toEqual(recipes);
   });
 });
