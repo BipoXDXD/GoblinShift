@@ -1,10 +1,22 @@
 """Compatibilidade de reflexão PostgreSQL para compare_metadata nos testes."""
 
+from collections.abc import Callable, Iterable, Mapping
+from typing import Protocol, cast
 
-def normalize_check(constraint):
+import pytest
+
+Constraint = dict[str, object]
+ReflectionRows = Iterable[tuple[tuple[str | None, str], list[Constraint]]]
+
+
+class CheckReflectionDialect(Protocol):
+    get_multi_check_constraints: Callable[..., ReflectionRows]
+
+
+def normalize_check(constraint: Constraint) -> Constraint:
     """Converte opções refletidas ao contrato do construtor, sem perder estado."""
     result = dict(constraint)
-    options = result.pop("dialect_options", {})
+    options = cast(Mapping[str, object], result.pop("dialect_options", {}))
     for name, value in options.items():
         key = name if name.startswith("postgresql_") else f"postgresql_{name}"
         if key in result and result[key] != value:
@@ -13,11 +25,11 @@ def normalize_check(constraint):
     return result
 
 
-def adapt_check_reflection(monkeypatch, dialect):
+def adapt_check_reflection(monkeypatch: pytest.MonkeyPatch, dialect: object) -> None:
     """Aplicar apenas ao dialect da conexão e ao escopo monkeypatch.context()."""
-    original = dialect.get_multi_check_constraints
+    original = cast(CheckReflectionDialect, dialect).get_multi_check_constraints
 
-    def reflected(*args, **kwargs):
+    def reflected(*args: object, **kwargs: object) -> ReflectionRows:
         return [
             (key, [normalize_check(constraint) for constraint in constraints])
             for key, constraints in original(*args, **kwargs)
