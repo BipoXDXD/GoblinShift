@@ -1,7 +1,7 @@
 // A matriz de telas × estados que as specs de contraste, foco, movimento e CSP percorrem. Cada
 // entrada abre a tela e espera o estado ficar visível; os estados de execução vêm semeados na API
 // falsa, porque a API real não para num estado sob encomenda.
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import { CSV_FILES, PDF_FILES } from "../fixtures/files";
 import { AcessoPage } from "../pages/AcessoPage";
@@ -46,6 +46,24 @@ function runScreen(name: string, overrides: RunOverrides, visibleText: string): 
 }
 
 /**
+ * Execução concluída com o selo do prazo à vista: `soon` põe o prazo nas 6 h finais (tom de
+ * aviso); sem ele, o tom neutro. As duas entram na matriz para o contraste medir os dois tons.
+ */
+function retentionScreen(name: string, soon: boolean): Screen {
+  return {
+    name,
+    open: async (page: Page, api: FakeApi): Promise<void> => {
+      const runId = api.seedRun({ status: "succeeded" });
+      if (soon) {
+        api.expireResultsSoon(runId);
+      }
+      await new ExecucaoPage(page).open(runId);
+      await expect(page.getByText(/^Disponível até .* · apagado automaticamente em/)).toBeVisible();
+    },
+  };
+}
+
+/**
  * Execuções paradas para as telas de lista: uma de cada estado que a lista pinta diferente, com
  * `extra` concluídas a mais, um minuto mais antigas cada, para passar de uma página. Devolve
  * quantas semeou.
@@ -70,6 +88,17 @@ export function seedRunHistory(api: FakeApi, extra = 0): number {
 }
 
 const HISTORY_START = Date.parse("2026-10-14T11:59:00Z");
+
+/**
+ * O `GET /status` público responde pela própria página: a rota é sem credencial, e a API falsa do
+ * contexto só conhece as rotas autenticadas. A rota da página vence a do contexto.
+ */
+async function routeServiceStatus(
+  page: Page,
+  response: Parameters<Route["fulfill"]>[0],
+): Promise<void> {
+  await page.route("**/api/v1/status", (route) => route.fulfill(response));
+}
 
 function minutesBefore(startMs: number, minutes: number): string {
   return new Date(startMs - minutes * 60_000).toISOString();
@@ -277,6 +306,8 @@ export const SCREENS: readonly Screen[] = [
     },
     "Arquivo 2",
   ),
+  retentionScreen("Execução concluída com o prazo dos resultados", false),
+  retentionScreen("Execução concluída com os resultados perto de expirar", true),
   runScreen(
     "Execução que falhou",
     {
@@ -391,6 +422,56 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: "Acessibilidade",
+    open: async (page: Page): Promise<void> => {
+      await page.goto("/acessibilidade");
+      await expect(
+        page.getByRole("heading", {
+          level: 1,
+          name: "Declaração de Acessibilidade do GoblinShift",
+        }),
+      ).toBeVisible();
+    },
+  },
+  {
+    name: "Estado: tudo normal",
+    open: async (page: Page): Promise<void> => {
+      await routeServiceStatus(page, {
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          api: "up",
+          processing: "normal",
+          queue: "free",
+          checked_at: "2026-10-14T12:00:00Z",
+        }),
+      });
+      await page.goto("/estado");
+      await expect(page.getByText("Livre", { exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: "Estado: API fora",
+    open: async (page: Page): Promise<void> => {
+      await routeServiceStatus(page, {
+        status: 503,
+        contentType: "application/problem+json",
+        headers: { "Retry-After": "5" },
+        body: JSON.stringify({
+          type: "https://goblinshift.dev/problems/service-unavailable",
+          title: "Serviço indisponível",
+          status: 503,
+          detail: "Tente de novo em instantes.",
+          instance: "/api/v1/status",
+          code: "SERVICE_UNAVAILABLE",
+          request_id: "0b8f3c2e-5d4a-4f1b-9c7e-2a6d8e0f1b3c",
+        }),
+      });
+      await page.goto("/estado");
+      await expect(page.getByText("Fora do ar", { exact: true })).toBeVisible();
+    },
+  },
+  {
     name: "Exclusão pedida",
     open: async (page: Page): Promise<void> => {
       await page.goto("/conta-excluida");
@@ -412,6 +493,26 @@ export const SCREENS: readonly Screen[] = [
       // Só o pedido de recarregar: a primeira frase do alerta muda no #271.
       await expect(
         page.getByRole("alert").filter({ hasText: "Recarregue a página e tente de novo." }),
+      ).toBeVisible();
+    },
+  },
+  {
+    // Sem service worker no E2E (serviceWorkers: "block"), a caixa de entrada fica vazia: a
+    // página mostra o vencido com todas as receitas, o estado com mais conteúdo.
+    name: "Compartilhamento vencido",
+    open: async (page: Page): Promise<void> => {
+      await page.goto("/compartilhar?id=nao-existe");
+      await expect(
+        page.getByRole("list", { name: "Receitas para estes arquivos" }).getByRole("link"),
+      ).toHaveCount(5);
+    },
+  },
+  {
+    name: "Oficina com o compartilhamento indisponível",
+    open: async (page: Page): Promise<void> => {
+      await page.goto("/?compartilhamento=indisponivel");
+      await expect(
+        page.getByRole("status").filter({ hasText: "Os arquivos compartilhados não chegaram" }),
       ).toBeVisible();
     },
   },
