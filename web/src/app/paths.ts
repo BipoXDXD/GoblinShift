@@ -16,6 +16,8 @@ export const PATHS = {
   terms: "/termos",
   privacy: "/privacidade",
   credits: "/creditos",
+  accessibility: "/acessibilidade",
+  status: "/estado",
   acceptTerms: "/termos/aceitar",
   accountDeleted: "/conta-excluida",
   // Destino do `share_target` do manifest (ADR 064): o service worker recebe o POST e manda o GET.
