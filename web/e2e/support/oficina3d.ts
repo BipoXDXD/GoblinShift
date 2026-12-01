@@ -161,7 +161,7 @@ export async function waitSceneStill(page: Page): Promise<void> {
     timeout: SCENE_READY_MS,
   });
   await expect(sceneHost(page)).toHaveAttribute("data-movimento", "parado", {
-    timeout: INTRO_LIMIT_MS,
+    timeout: SCENE_READY_MS,
   });
 }
 
