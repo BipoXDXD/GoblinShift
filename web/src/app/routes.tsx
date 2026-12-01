@@ -109,11 +109,27 @@ export function createRoutes({ uploadServices, now, notice }: AppServices): Rout
           },
         },
         {
+          path: PATHS.accessibility,
+          handle: titled(TEXT.legal.accessibilityTitle),
+          lazy: async () => {
+            const { AccessibilityPage } = await import("../legal/AccessibilityPage");
+            return { Component: AccessibilityPage };
+          },
+        },
+        {
           path: PATHS.credits,
           handle: titled(TEXT.credits.title),
           lazy: async () => {
             const { CreditsPage } = await import("../legal/CreditsPage");
             return { Component: CreditsPage };
+          },
+        },
+        {
+          path: PATHS.status,
+          handle: titled(TEXT.status.title),
+          lazy: async () => {
+            const { StatusPage } = await import("../status/StatusPage");
+            return { Component: StatusPage };
           },
         },
         {
@@ -129,7 +145,7 @@ export function createRoutes({ uploadServices, now, notice }: AppServices): Rout
           handle: titled(TEXT.run.title),
           lazy: async () => {
             const { RunPage } = await import("../runs/RunPage");
-            return { Component: RunPage };
+            return { element: <RunPage now={now} /> };
           },
         },
         { path: "*", element: <NotFoundPage />, handle: titled(TEXT.notFound.title) },
