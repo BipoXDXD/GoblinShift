@@ -16,6 +16,7 @@ from goblinshift.runs.cursor import (
     decode_cursor,
     encode_cursor,
 )
+from tests.runs.cursor_support import b64url, unb64url
 
 SECRET = b"segredo-de-teste-com-32-bytes-ok"
 NOW = datetime(2026, 10, 13, 12, 0, tzinfo=UTC)
@@ -135,14 +136,6 @@ VALID_PAYLOAD = {
     "i": "01900000-0000-7000-8000-000000000001",
     "x": 1791979200,
 }
-
-
-def b64url(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def unb64url(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 def signed(raw: bytes) -> str:
