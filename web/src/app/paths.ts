@@ -16,6 +16,8 @@ export const PATHS = {
   terms: "/termos",
   privacy: "/privacidade",
   credits: "/creditos",
+  accessibility: "/acessibilidade",
+  status: "/estado",
   acceptTerms: "/termos/aceitar",
   accountDeleted: "/conta-excluida",
   // Destino do `share_target` do manifest (ADR 064): o service worker recebe o POST e manda o GET.
@@ -50,6 +52,15 @@ export const PRESET_PARAM = "preset";
 
 export function workbenchPresetPath(recipeId: RecipeId, presetId: string): string {
   const query = new URLSearchParams({ [PRESET_PARAM]: presetId }).toString();
+  return `${workbenchPath(recipeId)}?${query}`;
+}
+
+/** Parâmetro da Bancada que pede o arquivo de exemplo da receita (primeiro uso, D4). */
+export const SAMPLE_PARAM = "exemplo";
+
+/** Bancada que abre já com o arquivo de exemplo; a página tira o parâmetro depois de carregar. */
+export function workbenchSamplePath(recipeId: RecipeId): string {
+  const query = new URLSearchParams({ [SAMPLE_PARAM]: "1" }).toString();
   return `${workbenchPath(recipeId)}?${query}`;
 }
 
