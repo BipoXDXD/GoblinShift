@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Service Status */
+        get: operations["getServiceStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog": {
         parameters: {
             query?: never;
@@ -854,7 +871,7 @@ export interface components {
          * ImageFormat
          * @enum {string}
          */
-        ImageFormat: "jpeg" | "png" | "mpo";
+        ImageFormat: "jpeg" | "png" | "mpo" | "webp" | "gif";
         /**
          * ItemNoticeCode
          * @description Fatos sobre o item que a interface mostra, mas que não são aviso (A2: não mudam o estado
@@ -1046,6 +1063,11 @@ export interface components {
             /** Errors Truncated */
             errors_truncated?: true | null;
         };
+        /**
+         * ProcessingLevel
+         * @enum {string}
+         */
+        ProcessingLevel: "normal" | "slow" | "stalled";
         /** Progress */
         Progress: {
             phase: components["schemas"]["Phase"] | null;
@@ -1059,6 +1081,11 @@ export interface components {
          * @enum {string}
          */
         ProviderName: "google" | "github";
+        /**
+         * QueueLevel
+         * @enum {string}
+         */
+        QueueLevel: "free" | "busy" | "full";
         /** ReceivedContent */
         ReceivedContent: {
             /**
@@ -1096,6 +1123,8 @@ export interface components {
             parameters_schema: {
                 [key: string]: unknown;
             };
+            /** System Presets */
+            system_presets: components["schemas"]["SystemPresetResponse"][];
             /** Recipe Id */
             recipe_id: string;
             /** Sunset At */
@@ -1118,6 +1147,8 @@ export interface components {
             parameters_schema: {
                 [key: string]: unknown;
             };
+            /** System Presets */
+            system_presets: components["schemas"]["SystemPresetResponse"][];
         };
         /** ResultReferenceResponse */
         ResultReferenceResponse: {
@@ -1296,11 +1327,37 @@ export interface components {
          * @enum {string}
          */
         Scope: "files:read" | "files:write" | "runs:read" | "runs:write" | "presets:read" | "presets:write";
+        /** ServiceStatusResponse */
+        ServiceStatusResponse: {
+            /**
+             * Api
+             * @constant
+             */
+            api: "up";
+            processing: components["schemas"]["ProcessingLevel"];
+            queue: components["schemas"]["QueueLevel"];
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+        };
         /**
          * Status
          * @enum {string}
          */
         Status: "queued" | "running" | "stopping" | "succeeded" | "succeeded_with_warnings" | "canceled" | "failed";
+        /** SystemPresetResponse */
+        SystemPresetResponse: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Parameters */
+            parameters: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * TableComparisonResponse
          * @description CSV Janitor: registros lidos → escritos.
@@ -1414,6 +1471,66 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getServiceStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceStatusResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description Segundos até poder repetir a requisição. */
+                    "Retry-After": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    /** @description Segundos até poder repetir a requisição. */
+                    "Retry-After": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getCatalog: {
         parameters: {
             query?: never;
@@ -3228,6 +3345,60 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "image-forge";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** ImageForgeV2Parameters */
+                    parameters: {
+                        /** @default 1600 */
+                        max_width?: number;
+                        /** @default 1600 */
+                        max_height?: number;
+                        /**
+                         * OutputFormatV2
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        output_format?: "preserve" | "jpeg" | "png" | "webp";
+                        /**
+                         * Jpeg Quality
+                         * @default 85
+                         */
+                        jpeg_quality?: number;
+                        /**
+                         * Jpeg Background
+                         * @default #FFFFFF
+                         */
+                        jpeg_background?: string;
+                        /**
+                         * Make Thumbnails
+                         * @default false
+                         */
+                        make_thumbnails?: boolean;
+                        /**
+                         * FitMode
+                         * @default contain
+                         * @enum {string}
+                         */
+                        fit?: "contain" | "cover" | "pad" | "scale";
+                        /**
+                         * Scale Percent
+                         * @default 100
+                         */
+                        scale_percent?: number;
+                        /**
+                         * Webp Quality
+                         * @default 80
+                         */
+                        webp_quality?: number;
+                        /**
+                         * Webp Lossless
+                         * @default false
+                         */
+                        webp_lossless?: boolean;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "downloads-detox";
                     /** @constant */
                     recipe_version: 1;
@@ -3675,6 +3846,60 @@ export interface operations {
                          * @default false
                          */
                         make_thumbnails?: boolean;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "image-forge";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** ImageForgeV2Parameters */
+                    parameters: {
+                        /** @default 1600 */
+                        max_width?: number;
+                        /** @default 1600 */
+                        max_height?: number;
+                        /**
+                         * OutputFormatV2
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        output_format?: "preserve" | "jpeg" | "png" | "webp";
+                        /**
+                         * Jpeg Quality
+                         * @default 85
+                         */
+                        jpeg_quality?: number;
+                        /**
+                         * Jpeg Background
+                         * @default #FFFFFF
+                         */
+                        jpeg_background?: string;
+                        /**
+                         * Make Thumbnails
+                         * @default false
+                         */
+                        make_thumbnails?: boolean;
+                        /**
+                         * FitMode
+                         * @default contain
+                         * @enum {string}
+                         */
+                        fit?: "contain" | "cover" | "pad" | "scale";
+                        /**
+                         * Scale Percent
+                         * @default 100
+                         */
+                        scale_percent?: number;
+                        /**
+                         * Webp Quality
+                         * @default 80
+                         */
+                        webp_quality?: number;
+                        /**
+                         * Webp Lossless
+                         * @default false
+                         */
+                        webp_lossless?: boolean;
                     };
                 } | {
                     /** @constant */
@@ -4273,6 +4498,60 @@ export interface operations {
                          * @default false
                          */
                         make_thumbnails?: boolean;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "image-forge";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** ImageForgeV2Parameters */
+                    parameters: {
+                        /** @default 1600 */
+                        max_width?: number;
+                        /** @default 1600 */
+                        max_height?: number;
+                        /**
+                         * OutputFormatV2
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        output_format?: "preserve" | "jpeg" | "png" | "webp";
+                        /**
+                         * Jpeg Quality
+                         * @default 85
+                         */
+                        jpeg_quality?: number;
+                        /**
+                         * Jpeg Background
+                         * @default #FFFFFF
+                         */
+                        jpeg_background?: string;
+                        /**
+                         * Make Thumbnails
+                         * @default false
+                         */
+                        make_thumbnails?: boolean;
+                        /**
+                         * FitMode
+                         * @default contain
+                         * @enum {string}
+                         */
+                        fit?: "contain" | "cover" | "pad" | "scale";
+                        /**
+                         * Scale Percent
+                         * @default 100
+                         */
+                        scale_percent?: number;
+                        /**
+                         * Webp Quality
+                         * @default 80
+                         */
+                        webp_quality?: number;
+                        /**
+                         * Webp Lossless
+                         * @default false
+                         */
+                        webp_lossless?: boolean;
                     };
                 } | {
                     /** @constant */
