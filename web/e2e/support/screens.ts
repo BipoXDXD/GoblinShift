@@ -46,6 +46,24 @@ function runScreen(name: string, overrides: RunOverrides, visibleText: string): 
 }
 
 /**
+ * Execução concluída com o selo do prazo à vista: `soon` põe o prazo nas 6 h finais (tom de
+ * aviso); sem ele, o tom neutro. As duas entram na matriz para o contraste medir os dois tons.
+ */
+function retentionScreen(name: string, soon: boolean): Screen {
+  return {
+    name,
+    open: async (page: Page, api: FakeApi): Promise<void> => {
+      const runId = api.seedRun({ status: "succeeded" });
+      if (soon) {
+        api.expireResultsSoon(runId);
+      }
+      await new ExecucaoPage(page).open(runId);
+      await expect(page.getByText(/^Disponível até .* · apagado automaticamente em/)).toBeVisible();
+    },
+  };
+}
+
+/**
  * Execuções paradas para as telas de lista: uma de cada estado que a lista pinta diferente, com
  * `extra` concluídas a mais, um minuto mais antigas cada, para passar de uma página. Devolve
  * quantas semeou.
@@ -209,6 +227,24 @@ export const SCREENS: readonly Screen[] = [
     },
     "Em andamento",
   ),
+  {
+    // O toggle ligado (D3): a escolha salva e a permissão dada, sem o diálogo do navegador.
+    name: "Execução em andamento com aviso",
+    open: async (page: Page, api: FakeApi): Promise<void> => {
+      await page.addInitScript(() => {
+        window.localStorage.setItem("gs-run-alerts", "on");
+        Object.defineProperty(Notification, "permission", { get: () => "granted" });
+      });
+      await new ExecucaoPage(page).open(
+        api.seedRun({
+          status: "running",
+          deadline_at: LATER,
+          progress: { phase: "processing", processed: 1, total: 3 },
+        }),
+      );
+      await expect(page.getByRole("button", { name: "Aviso ligado" })).toBeVisible();
+    },
+  },
   runScreen(
     "Execução concluída",
     { status: "succeeded", progress: { phase: null, processed: 2, total: 2 } },
@@ -270,6 +306,8 @@ export const SCREENS: readonly Screen[] = [
     },
     "Arquivo 2",
   ),
+  retentionScreen("Execução concluída com o prazo dos resultados", false),
+  retentionScreen("Execução concluída com os resultados perto de expirar", true),
   runScreen(
     "Execução que falhou",
     {
@@ -455,6 +493,26 @@ export const SCREENS: readonly Screen[] = [
       // Só o pedido de recarregar: a primeira frase do alerta muda no #271.
       await expect(
         page.getByRole("alert").filter({ hasText: "Recarregue a página e tente de novo." }),
+      ).toBeVisible();
+    },
+  },
+  {
+    // Sem service worker no E2E (serviceWorkers: "block"), a caixa de entrada fica vazia: a
+    // página mostra o vencido com todas as receitas, o estado com mais conteúdo.
+    name: "Compartilhamento vencido",
+    open: async (page: Page): Promise<void> => {
+      await page.goto("/compartilhar?id=nao-existe");
+      await expect(
+        page.getByRole("list", { name: "Receitas para estes arquivos" }).getByRole("link"),
+      ).toHaveCount(5);
+    },
+  },
+  {
+    name: "Oficina com o compartilhamento indisponível",
+    open: async (page: Page): Promise<void> => {
+      await page.goto("/?compartilhamento=indisponivel");
+      await expect(
+        page.getByRole("status").filter({ hasText: "Os arquivos compartilhados não chegaram" }),
       ).toBeVisible();
     },
   },
