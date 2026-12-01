@@ -46,6 +46,14 @@ describe("getCatalog", () => {
     expect(catalog.recipes[0]?.versions[0]?.system_presets).toEqual([preset]);
   });
 
+  it("lê o CSV v2 do catálogo de exemplo com ajustes prontos vazios", async () => {
+    const { client } = fakeApi({ "GET /api/v1/catalog": catalogHandler() });
+
+    const catalog = await getCatalog(client);
+
+    expect(findCatalogVersion(catalog, "csv-janitor", 2)?.system_presets).toEqual([]);
+  });
+
   it("recusa catálogo fora do formato", async () => {
     const { client } = fakeApi({
       "GET /api/v1/catalog": () => jsonResponse({ recipes: [{ recipe_id: "csv-janitor" }] }),
