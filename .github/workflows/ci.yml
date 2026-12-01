@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           # O mesmo uv de docker/app.Dockerfile, em todo setup-uv (tests/test_dependencies.py).
           version: "0.12.15"
@@ -147,7 +147,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.12.15"
           enable-cache: true
@@ -190,7 +190,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.12.15"
           enable-cache: true
@@ -404,7 +404,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.12.15"
           enable-cache: true
@@ -442,6 +442,29 @@ jobs:
         # Sem nenhum teste selecionado o pytest sai com 5 e o job falha de propósito: os testes
         # executor_image sempre existem, então zero testes indica um seletor quebrado.
         run: uv run pytest -m "(executor_ctl or executor_image) and not needs_root" -q --fail-on-skip
+      - name: Tamanho da imagem do executor (amd64)
+        # O job executor-image grava o índice OCI sem carregá-lo no Docker; aqui a imagem que os
+        # testes construíram (amd64, mesmo Dockerfile) está no Docker do runner. Orçamento do
+        # ADR 063: +3 MiB. A base é a imagem publicada do commit de partida (pública no GHCR),
+        # medida no mesmo Docker; sem ela (release pulada) o passo só informa o tamanho absoluto.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mapfile -t imagens < <(docker image ls --filter 'reference=goblinshift-executor:test-*' --format '{{.Repository}}:{{.Tag}}')
+          if [ "${#imagens[@]}" -ne 1 ]; then
+            echo "esperava uma imagem do executor, achei ${#imagens[@]}" >&2
+            exit 1
+          fi
+          tamanho=$(docker image inspect --format '{{.Size}}' "${imagens[0]}")
+          echo "Imagem do executor (amd64, ${imagens[0]}): ${tamanho} bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          base="ghcr.io/bipoxdxd/goblinshift-executor:sha-${BASE_SHA:0:12}"
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && docker pull --quiet --platform linux/amd64 "$base" >/dev/null 2>&1; then
+            anterior=$(docker image inspect --format '{{.Size}}' "$base")
+            echo "Base ($base): ${anterior} bytes; diferença: $((tamanho - anterior)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+            docker image rm --force "$base" >/dev/null
+          else
+            echo "Base ($base) indisponível; só o tamanho absoluto" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
   e2e-gvisor:
     name: Jornadas reais sob gVisor (Playwright)
