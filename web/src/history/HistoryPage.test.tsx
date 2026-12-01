@@ -154,7 +154,7 @@ describe("Histórico", () => {
 
     async function announced(message: string): Promise<void> {
       await waitFor(() => {
-        expect(screen.getByRole("status")).toHaveTextContent(message);
+        expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(message);
       });
     }
 
