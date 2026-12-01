@@ -49,6 +49,8 @@ def alembic_env(settings: Settings, environment: str = "production") -> dict[str
     return {
         "GS_ALLOW_LOSSY_DOWNGRADE": "1",
         "PATH": os.environ["PATH"],
+        # O subprocesso deve usar esta cópia, não o editable de outro checkout no venv.
+        "PYTHONPATH": str(REPO_ROOT / "src"),
         "GS_ENVIRONMENT": environment,
         "GS_DB_HOST": settings.db_host,
         "GS_DB_PORT": str(settings.db_port),

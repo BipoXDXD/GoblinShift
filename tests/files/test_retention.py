@@ -831,11 +831,14 @@ def test_descarte_de_candidato_pendente_poe_a_chave_na_outbox(
     factory: sessionmaker[Session],
 ) -> None:
     owner = create_user(factory, "a")
-    attempt_id = uuid.uuid4()
+    _, attempt_id = create_attempt(factory, owner, generation=1)
     with unit_of_work(factory) as session:
         session.execute(
             insert(stored_object).values(
-                owner_id=owner, storage_key="runs/r/g1/saida.txt", attempt_id=attempt_id
+                owner_id=owner,
+                storage_key="runs/r/g1/saida.txt",
+                attempt_id=attempt_id,
+                generation=1,
             )
         )
         keys = discard_candidates(session, attempt_id)
