@@ -34,3 +34,7 @@
 - Frente C: `test_auditoria_sobrevive_a_purga_sem_identificar`.
 - `tests/test_migration_0016.py` e `tests/identity/test_admin_cli.py`: `details` só no `ACCOUNT_LIMITS_CHANGED`, sempre objeto; `set-limits` grava antes e depois na mesma transação da mudança.
 - `tests/test_migration_0033.py` e `tests/identity/test_admin_cli.py`: `actor` fora da lista é recusado, evento antigo fica nulo, e o `gs-admin` grava `actor = 'admin'`.
+
+## Publicações separadas dos tetos (R5)
+
+O PR #557 publica os CHECKs de teto como `NOT VALID`. A validação desses CHECKs pertence à publicação posterior do PR #503, junto das validações de constraints daquele PR. O `migrate` continua executando somente `upgrade head`: a separação é feita pelo conteúdo das imagens, sem target parcial ou alteração de workflow. O #503 depende da publicação concluída do #557; os dois PRs não podem compartilhar uma única publicação final. A leitura R5 é evidência temporal de preflight, não prova de validação aplicada.

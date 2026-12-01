@@ -28,7 +28,8 @@ Tetos de reserva (Tarefa 10): `account_quota.input_bytes_per_24h <= 2^50` e
 set-limits` aceitava qualquer positivo, e um teto perto de 2^63 - 1 fazia `reserved + amount`
 (`capacity.ledger`) estourar em todo upload da conta. O teto de negócio, mais baixo, fica no código
 (`runs.limits`). As duas tabelas têm dados: os CHECKs nascem `NOT VALID` aqui, sem varrer nada e
-valendo já para linhas novas ou alteradas, e a 0034 os valida (R5, "constraints em 2 deploys").
+valendo já para linhas novas ou alteradas. A validação será publicada separadamente no PR #503
+(R5, "constraints em 2 deploys"); ela não acompanha esta imagem de expansão.
 
 O downgrade apaga os eventos dos tipos novos, que o CHECK antigo recusaria, e a coluna `actor`,
 com quem agiu em cada evento. Se houver algum desses dados, ele só roda com
