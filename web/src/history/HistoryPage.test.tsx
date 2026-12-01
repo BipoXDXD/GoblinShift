@@ -242,7 +242,9 @@ describe("Histórico", () => {
         "/api/v1/runs?limit=25&status=queued&cursor=pagina-2",
       ]);
       await waitFor(() => {
-        expect(screen.getByRole("status")).toHaveTextContent("Mais 1 execução na lista.");
+        expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(
+          "Mais 1 execução na lista.",
+        );
       });
       expect(screen.queryByRole("button", { name: "Carregar mais" })).toBeNull();
     });
@@ -257,7 +259,7 @@ describe("Histórico", () => {
       await user.click(await screen.findByRole("button", { name: "Carregar mais" }));
 
       await waitFor(() => {
-        expect(screen.getByRole("status")).toHaveTextContent(
+        expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(
           "A lista voltou ao início, porque a página seguinte expirou.",
         );
       });
@@ -317,7 +319,7 @@ describe("Histórico", () => {
         expect(screen.getByRole("link", { name: /^Image Forge, criada em / })).toHaveFocus();
       });
       await waitFor(() => {
-        expect(screen.getByRole("status")).toHaveTextContent(
+        expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(
           "Mais 2 execuções na lista. Fim da lista.",
         );
       });
@@ -336,7 +338,9 @@ describe("Histórico", () => {
         expect(screen.getByRole("link", { name: /^Image Forge, criada em / })).toHaveFocus();
       });
       await waitFor(() => {
-        expect(screen.getByRole("status")).toHaveTextContent(/^Mais 1 execução na lista\.$/);
+        expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(
+          /^Mais 1 execução na lista\.$/,
+        );
       });
       expect(screen.getByRole("button", { name: "Carregar mais" })).toBeVisible();
     });
@@ -356,15 +360,15 @@ describe("Histórico", () => {
       });
 
       // O foco interrompe a fala pendente em alguns leitores: o fim da lista vem depois dele.
-      expect(screen.getByRole("status")).toHaveTextContent(/^$/);
+      expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(/^$/);
       act(() => {
         vi.advanceTimersByTime(ANNOUNCE_DELAY_MS - 1);
       });
-      expect(screen.getByRole("status")).toHaveTextContent(/^$/);
+      expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(/^$/);
       act(() => {
         vi.advanceTimersByTime(1);
       });
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(
         "Mais 1 execução na lista. Fim da lista.",
       );
     });
@@ -399,11 +403,11 @@ describe("Histórico", () => {
       act(() => {
         vi.advanceTimersByTime(ANNOUNCE_DELAY_MS / 2);
       });
-      expect(screen.getByRole("status")).toHaveTextContent(/^$/);
+      expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(/^$/);
       act(() => {
         vi.advanceTimersByTime(ANNOUNCE_DELAY_MS / 2);
       });
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(
         /^Mais 1 execução na lista\. Fim da lista\.$/,
       );
     });
@@ -483,7 +487,7 @@ describe("Histórico", () => {
         expect(screen.getByRole("link", { name: /^CSV Janitor, criada em / })).toHaveFocus();
       });
       await waitFor(() => {
-        expect(screen.getByRole("status")).toHaveTextContent(
+        expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(
           "Não há mais execuções. Fim da lista.",
         );
       });
