@@ -66,10 +66,10 @@ def sqlstate_of(error: BaseException) -> str | None:
 
 
 def is_connection_lost(error: Exception) -> bool:
-    """Erro de conexão: repetir o banco noutro passo só esperaria o `connect_timeout` de novo.
-
-    Não é `is_unavailable_for_request`: aqui 08P01 (classe 08) conta como conexão perdida, e da
+    """Não é `is_unavailable_for_request`: aqui 08P01 (classe 08) conta como conexão perdida, e da
     classe 57 só o servidor parando (57P01-57P03) conta; o 57014 não.
+
+    Erro de conexão: repetir o banco noutro passo só esperaria o `connect_timeout` de novo.
 
     Conexão que o pool invalidou, pool esgotado (`TimeoutError` do SQLAlchemy, que não é
     `DBAPIError`: o pool desiste antes de pedir conexão, e o passo seguinte esperaria o
@@ -92,10 +92,10 @@ def is_connection_lost(error: Exception) -> bool:
 
 
 def is_unavailable_for_request(error: Exception) -> bool:
-    """O banco não atende agora, e a mesma requisição, repetida depois, pode dar certo.
-
-    Não é `is_connection_lost`: aqui 08P01 é parâmetro errado no SQL, e não indisponibilidade, e
+    """Não é `is_connection_lost`: aqui 08P01 é parâmetro errado no SQL, e não indisponibilidade, e
     a classe 57 inteira conta (o 57014 também), como 53300, 55P03, 40001 e 40P01.
+
+    O banco não atende agora, e a mesma requisição, repetida depois, pode dar certo.
     """
     if isinstance(error, PoolTimeoutError):
         return True
