@@ -1306,6 +1306,7 @@ def test_openapi_publica_a_variante_do_catalogo(client: TestClient) -> None:
         ("csv-janitor", 1),
         ("csv-janitor", 2),
         ("image-forge", 1),
+        ("image-forge", 2),
         ("downloads-detox", 1),
         ("pdf-press", 1),
         ("media-mill", 1),
