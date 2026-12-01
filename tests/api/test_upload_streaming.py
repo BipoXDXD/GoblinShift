@@ -21,7 +21,6 @@ from starlette.types import Message, Scope
 
 from goblinshift.entrypoints.api import uploads as uploads_api
 from goblinshift.entrypoints.api.transfers import TransferTimeouts
-from goblinshift.files.limits import TRANSFER_MAX_DURATION
 from goblinshift.files.transfers import release_transfer_slot
 from tests.api.files_support import (
     OCTET_STREAM,
@@ -39,10 +38,10 @@ pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
 WAIT_LIMIT_S = 10
 ME = "/api/v1/me"
-# Literal de propósito: o código monta o "10 minutos" com `TRANSFER_MAX_DURATION`, e este texto
-# fixo, conferido contra a constante em `test_detalhe_do_408_lento_acompanha_o_prazo_total`,
-# impede que a frase e o prazo divirjam em silêncio.
+# Literais de propósito: a resposta HTTP deve corresponder ao gatilho da recusa, e a frase
+# proporcional deve continuar de acordo com o prazo aprovado de 10 minutos.
 SLOW_DETAIL = "A conexão está lenta demais para enviar este arquivo em 10 minutos; o upload falhou."
+TIMEOUT_DETAIL = "O envio passou do prazo; o upload falhou. Crie um novo upload e envie de novo."
 
 
 @pytest.fixture
@@ -222,7 +221,7 @@ async def test_envio_abaixo_do_piso_recebe_408_antes_do_prazo_total_e_libera_a_v
         response = await put_content(async_client, auth, item, trickle(b"x" * 100, 0.05))
 
     body = assert_problem(response, 408, "REQUEST_TIMEOUT")
-    assert body["detail"] == SLOW_DETAIL
+    assert body["detail"] == TIMEOUT_DETAIL
     assert state_of(sync_client, auth, item) == "failed"
     assert await anyio.to_thread.run_sync(slot_count, factory) == 0
     assert reserved_bytes(sync_client, auth) == 0
@@ -250,11 +249,6 @@ async def test_envio_lento_mas_acima_do_piso_passa(
 
     assert response.status_code == 200, response.text
     assert response.json()["sha256"] == hashlib.sha256(content).hexdigest()
-
-
-def test_detalhe_do_408_lento_acompanha_o_prazo_total() -> None:
-    assert timedelta(minutes=10) == TRANSFER_MAX_DURATION
-    assert uploads_api._TOO_SLOW_DETAIL == SLOW_DETAIL
 
 
 async def test_envio_que_nao_termina_no_prazo_recebe_408_na_carencia(

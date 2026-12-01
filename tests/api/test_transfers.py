@@ -19,7 +19,7 @@ from goblinshift.entrypoints.api.transfers import (
     TransferTooSlowError,
     content_disposition,
     declared_length,
-    is_below_min_rate,
+    is_below_required_rate,
     request_body_chunks,
     required_rate,
 )
@@ -65,7 +65,7 @@ def test_nome_do_anexo_segue_a_rfc_6266(name: str, expected: str) -> None:
 def test_vazao_exigida_vale_so_depois_da_carencia(
     received: int, elapsed_s: float, below: bool
 ) -> None:
-    assert is_below_min_rate(received, elapsed_s, required=1000, grace_s=2.0) is below
+    assert is_below_required_rate(received, elapsed_s, required=1000, grace_s=2.0) is below
 
 
 T = TransferTimeouts(
