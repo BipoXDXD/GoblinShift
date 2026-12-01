@@ -127,7 +127,7 @@ export const TEXT = {
     openWorkbenchOf: (recipe: string) => `da ${recipe}`,
     summaries: {
       "csv-janitor":
-        "Limpa tabelas CSV: espaços nas pontas, duplicatas, colunas, caixa e filtros, sem adivinhar o significado dos dados.",
+        "Limpa tabelas CSV: codificação, espaços, duplicatas, colunas, caixa e filtros, sem adivinhar o significado dos dados.",
       "image-forge":
         "Reduz e converte imagens em lote, mantendo a proporção, e gera miniaturas se você quiser.",
       "downloads-detox":
@@ -531,7 +531,6 @@ export const TEXT = {
         package: "pacote com todos os arquivos",
         preview: "pré-visualização",
       },
-      availableUntil: (date: string) => `Disponíveis até ${date}.`,
       empty: "Nenhum arquivo para baixar",
       emptyHint: "Esta execução não publicou arquivos, ou eles já expiraram.",
       preview: {
@@ -574,7 +573,7 @@ export const TEXT = {
       fileDeleted: "excluído",
       fileMissing: "perdido",
       fileUnavailable: "indisponível",
-      remove: "Excluir resultados",
+      remove: "Apagar agora",
       removeTitle: "Excluir os resultados desta execução?",
       removeBody:
         "Os arquivos gerados deixam de poder ser baixados na hora. Os arquivos que você enviou não são apagados. Não dá para desfazer.",
@@ -595,9 +594,23 @@ export const TEXT = {
     inputDelimiter: "Delimitador dos arquivos de entrada",
     outputDelimiter: "Delimitador dos arquivos de saída",
     delimiters: { ",": "Vírgula (,)", ";": "Ponto e vírgula (;)", "\t": "Tabulação" },
+    inputEncoding: "Codificação dos arquivos de entrada",
+    inputEncodings: {
+      "utf-8": "UTF-8 (padrão)",
+      "windows-1252": "Windows-1252 (Excel no Windows)",
+      "latin-1": "Latin-1 (ISO-8859-1)",
+    },
+    inputEncodingHint:
+      "Escolha a codificação em que o arquivo foi salvo; nada é adivinhado. Se os acentos saírem trocados, tente outra.",
+    outputBom: "Marcar a saída como UTF-8 para o Excel (BOM)",
+    outputBomHint:
+      "O Excel abre os acentos corretamente. Outros programas podem mostrar um caractere a mais no início.",
     columnListHint: "Uma coluna por linha, com o nome exato do cabeçalho.",
     trimColumns: "Colunas sem espaços nas pontas",
     trimColumnsHint: "Remove espaços do início e do fim dos valores; os espaços internos ficam.",
+    collapseColumns: "Colunas com espaços internos juntados",
+    collapseColumnsHint:
+      "Troca sequências de espaços e tabulações dentro do valor por um espaço só; quebras de linha ficam.",
     deduplicateBy: "Remover duplicatas pelas colunas",
     deduplicateByHint: "Mantém a primeira ocorrência. Deixe vazio para não remover.",
     outputColumns: "Colunas finais, na ordem",
@@ -755,11 +768,16 @@ export const TEXT = {
       noOutput: "Peça ao menos uma saída: extraia o áudio ou escolha uma ou três miniaturas.",
     },
   },
+  /** O prazo dos resultados (D5): até quando ficam e quanto falta para serem apagados. */
+  retention: {
+    until: (date: string) => `Disponível até ${date}`,
+    inHours: (hours: number) => `apagado automaticamente em ${String(hours)} h`,
+    inMinutes: (minutes: number) => `apagado automaticamente em ${String(minutes)} min`,
+  },
   history: {
     reuse: "Reutilizar parâmetros",
     reuseOf: (recipe: string, date: string) => `da execução de ${recipe} em ${date}`,
     availability: {
-      until: (date: string) => `Resultados até ${date}`,
       expired: "Resultados expirados",
       unavailable: "Resultados indisponíveis",
     },
