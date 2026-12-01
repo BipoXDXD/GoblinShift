@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -12,11 +12,16 @@ from goblinshift.catalog import (
     Catalog,
     InvalidParametersError,
     RecipeVersionRetiredError,
+    SystemPreset,
     UnknownRecipeVersionError,
     VersionStatus,
 )
 from goblinshift.catalog.csv_janitor_v1 import CsvJanitorV1Parameters
-from goblinshift.catalog.versions import COMMON_MAX_INPUT_BYTES
+from goblinshift.catalog.versions import (
+    COMMON_MAX_INPUT_BYTES,
+    CSV_JANITOR_V2_MERGE_DEADLINE,
+    sunset_after_merge,
+)
 from goblinshift.files.limits import MAX_FILE_BYTES
 from goblinshift.processing import downloads_detox, image_forge
 from goblinshift.processing.csv_janitor import (
@@ -26,11 +31,17 @@ from goblinshift.processing.csv_janitor import (
     Filter,
     FilterOp,
     FormulaGuard,
+    InputEncoding,
     Params,
     params_from_mapping,
+    params_v2_from_mapping,
 )
+from goblinshift.processing.csv_janitor import Limits as TableLimits
 from goblinshift.processing.registry import RECIPES
 
+TABLE_BYTES = 8 * 1024 * 1024
+# Receitas cujo teto por entrada fica abaixo do comum, com o limite do executor que o justifica.
+INPUT_CEILING_BELOW_COMMON = {"csv-janitor": TableLimits().table_bytes}
 DEFAULTS: dict[str, object] = {
     "case_rules": [],
     "deduplicate_by": [],
@@ -172,7 +183,7 @@ def test_combinacao_invalida_vira_erro_no_campo(raw: Any, location: str) -> None
 
 def test_versao_inexistente_e_recusada() -> None:
     with pytest.raises(UnknownRecipeVersionError):
-        CATALOG.resolve("csv-janitor", 2, {})
+        CATALOG.resolve("csv-janitor", 3, {})
     with pytest.raises(UnknownRecipeVersionError):
         CATALOG.get_version("nada", 1)
 
@@ -187,13 +198,14 @@ def test_versao_retirada_continua_legivel_mas_nao_resolve() -> None:
 
 
 def test_versao_atual_publica_limites_efetivos() -> None:
-    version = CATALOG.get_version("csv-janitor", 1)
+    version = CATALOG.get_version("csv-janitor", 2)
 
     assert version.status is VersionStatus.CURRENT
     assert version.limits == {
         "max_inputs": 5,
-        "max_input_bytes": 32 * 1024 * 1024,
-        "table_bytes": 8 * 1024 * 1024,
+        # D8 (ADR 062): a v1 publica o teto da tabela, que o executor aplica, e não o comum.
+        "max_input_bytes": TABLE_BYTES,
+        "table_bytes": TABLE_BYTES,
         "records": 20_000,
         "columns": 100,
         "record_bytes": 1024 * 1024,
@@ -202,9 +214,11 @@ def test_versao_atual_publica_limites_efetivos() -> None:
 
 
 def test_toda_versao_declara_o_teto_por_entrada() -> None:
-    # A aceitação aplica `max_input_bytes` a cada entrada; o envio só olha o nome (ADR 036).
+    # A aceitação aplica `max_input_bytes` a cada entrada; o envio só olha o nome (ADR 036). Só o
+    # CSV Janitor fica abaixo do teto comum, no teto da tabela que o executor aplica (D8, ADR 062).
     for version in CATALOG.list_versions():
-        assert version.limits["max_input_bytes"] >= MAX_FILE_BYTES
+        floor = INPUT_CEILING_BELOW_COMMON.get(version.recipe_id, MAX_FILE_BYTES)
+        assert version.limits["max_input_bytes"] >= floor
 
 
 def test_teto_comum_do_catalogo_e_o_do_envio() -> None:
@@ -235,12 +249,14 @@ def test_schema_da_variante_fixa_receita_e_versao_e_recusa_campos_extras() -> No
 # --- Receitas da fatia 5 -------------------------------------------------------------------
 
 
-def test_catalogo_lista_as_receitas_implementadas_na_versao_1() -> None:
+def test_catalogo_lista_as_receitas_implementadas() -> None:
     keys = {(version.recipe_id, version.version) for version in CATALOG.list_versions()}
 
     assert keys == {
         ("csv-janitor", 1),
+        ("csv-janitor", 2),
         ("image-forge", 1),
+        ("image-forge", 2),
         ("downloads-detox", 1),
         ("pdf-press", 1),
         ("media-mill", 1),
@@ -253,7 +269,7 @@ def test_image_forge_publica_os_limites_de_1_7() -> None:
     assert version.status is VersionStatus.CURRENT
     assert version.limits == {
         "max_inputs": 100,
-        "max_input_bytes": 32 * 1024 * 1024,
+        "max_input_bytes": 50 * 1024 * 1024,
         "max_pixels": 24_000_000,
         "max_axis_px": 8192,
         "thumbnail_box_px": 320,
@@ -266,7 +282,7 @@ def test_downloads_detox_publica_o_teto_do_lote_abaixo_do_teto_de_saidas() -> No
     assert version.status is VersionStatus.CURRENT
     assert version.limits == {
         "max_inputs": 100,
-        "max_input_bytes": 32 * 1024 * 1024,
+        "max_input_bytes": 50 * 1024 * 1024,
         "max_total_input_bytes": 480 * 1024 * 1024,
     }
 
@@ -311,7 +327,7 @@ SUNSET = datetime(2027, 1, 15, tzinfo=UTC)
 
 
 def test_versao_deprecated_carrega_a_data_de_desligamento() -> None:
-    current = CATALOG.get_version("csv-janitor", 1)
+    current = CATALOG.get_version("csv-janitor", 2)
 
     deprecated = replace(current, status=VersionStatus.DEPRECATED, sunset_at=SUNSET)
 
@@ -319,21 +335,21 @@ def test_versao_deprecated_carrega_a_data_de_desligamento() -> None:
 
 
 def test_versao_deprecated_sem_data_de_desligamento_e_recusada() -> None:
-    current = CATALOG.get_version("csv-janitor", 1)
+    current = CATALOG.get_version("csv-janitor", 2)
 
     with pytest.raises(ValueError, match="sunset_at"):
         replace(current, status=VersionStatus.DEPRECATED)
 
 
 def test_versao_atual_nao_tem_data_de_desligamento() -> None:
-    current = CATALOG.get_version("csv-janitor", 1)
+    current = CATALOG.get_version("csv-janitor", 2)
 
     with pytest.raises(ValueError, match="sunset_at"):
         replace(current, sunset_at=SUNSET)
 
 
 def test_versao_retirada_pode_guardar_a_data_em_que_saiu() -> None:
-    current = CATALOG.get_version("csv-janitor", 1)
+    current = CATALOG.get_version("csv-janitor", 2)
 
     retired = replace(current, status=VersionStatus.RETIRED, sunset_at=SUNSET)
 
@@ -341,7 +357,7 @@ def test_versao_retirada_pode_guardar_a_data_em_que_saiu() -> None:
 
 
 def test_data_de_desligamento_sem_fuso_e_recusada() -> None:
-    current = CATALOG.get_version("csv-janitor", 1)
+    current = CATALOG.get_version("csv-janitor", 2)
 
     with pytest.raises(ValueError, match="fuso"):
         replace(current, status=VersionStatus.DEPRECATED, sunset_at=datetime(2027, 1, 15))
@@ -357,3 +373,202 @@ def test_detox_aceita_com_preserve_o_name_prefix_default_enviado() -> None:
 def test_detox_recusa_com_preserve_outro_name_prefix() -> None:
     with pytest.raises(InvalidParametersError):
         CATALOG.resolve("downloads-detox", 1, {"name_mode": "preserve", "name_prefix": "doc"})
+
+
+# Ajustes prontos do sistema (D2/D3 do plano de paridade): dado do catálogo, só leitura.
+
+
+@pytest.mark.parametrize(
+    ("key", "name"),
+    [
+        ("web-1600", "Web 1600"),
+        ("email-1024", "E-mail 1024"),
+        ("redes-1080", "Redes 1080"),
+    ],
+    ids=["web", "email", "redes"],
+)
+def test_ajuste_pronto_da_v2_preserva_o_nome_do_produto(key: str, name: str) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+    [preset] = [preset for preset in v2.system_presets if preset.key == key]
+
+    assert preset.name == name
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        (
+            "web-1600",
+            {"fit": "contain", "max_width": 1600, "max_height": 1600},
+        ),
+        (
+            "email-1024",
+            {"fit": "contain", "max_width": 1024, "max_height": 1024},
+        ),
+        (
+            "redes-1080",
+            {"fit": "cover", "max_width": 1080, "max_height": 1080},
+        ),
+    ],
+    ids=["web", "email", "redes"],
+)
+def test_ajuste_pronto_da_v2_fixa_ajuste_e_caixa(key: str, expected: dict[str, object]) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+    [preset] = [preset for preset in v2.system_presets if preset.key == key]
+
+    resolved = v2.resolve(preset.parameters)
+
+    assert {field: resolved[field] for field in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("web-1600", {"output_format": "webp", "webp_quality": 80}),
+        ("email-1024", {"output_format": "jpeg", "jpeg_quality": 80}),
+        ("redes-1080", {"output_format": "jpeg", "jpeg_quality": 85}),
+    ],
+    ids=["web", "email", "redes"],
+)
+def test_ajuste_pronto_da_v2_fixa_formato_e_qualidade(
+    key: str, expected: dict[str, object]
+) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+    [preset] = [preset for preset in v2.system_presets if preset.key == key]
+
+    resolved = v2.resolve(preset.parameters)
+
+    assert {field: resolved[field] for field in expected} == expected
+
+
+def test_ajustes_prontos_da_v2_saem_na_ordem_do_produto() -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+
+    assert [preset.key for preset in v2.system_presets] == ["web-1600", "email-1024", "redes-1080"]
+
+
+def test_versoes_sem_ajustes_prontos_ficam_com_a_tupla_vazia() -> None:
+    assert CATALOG.get_version("image-forge", 1).system_presets == ()
+
+
+@pytest.mark.parametrize(
+    ("presets", "message"),
+    [
+        (
+            (SystemPreset("a", "A", {}), SystemPreset("a", "B", {})),
+            "chave de ajuste pronto repetida",
+        ),
+        (
+            (SystemPreset("a", "A", {}), SystemPreset("b", "A", {})),
+            "nome de ajuste pronto repetido",
+        ),
+    ],
+    ids=["chave", "nome"],
+)
+def test_ajuste_pronto_repetido_e_recusado_no_import(
+    presets: tuple[SystemPreset, ...], message: str
+) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+
+    with pytest.raises(ValueError, match=message):
+        replace(v2, system_presets=presets)
+
+
+def test_ajuste_pronto_com_parametros_invalidos_e_recusado_pelo_modelo_da_versao() -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+
+    with pytest.raises(InvalidParametersError) as raised:
+        replace(v2, system_presets=(SystemPreset("a", "A", {"max_width": 0}),))
+
+    assert [error.location for error in raised.value.errors] == [("max_width",)]
+
+
+@pytest.mark.parametrize("key", ["", "Web-1600", "web 1600", "-web", "web-", "web--1600", "wéb"])
+def test_chave_de_ajuste_pronto_fora_do_formato_de_slug_e_recusada(key: str) -> None:
+    with pytest.raises(ValueError, match="chave de ajuste pronto fora do formato"):
+        SystemPreset(key, "A", {})
+
+
+# --- csv-janitor v2 (plano de paridade, Tarefa 5) --------------------------------------------
+
+
+def test_csv_janitor_v2_resolve_os_defaults_novos() -> None:
+    resolved = CATALOG.resolve("csv-janitor", 2, {})
+
+    assert resolved == {
+        **DEFAULTS,
+        "collapse_whitespace_columns": [],
+        "input_encoding": "utf-8",
+        "output_bom": False,
+    }
+
+
+def test_csv_janitor_v1_recusa_opcao_da_v2_no_campo() -> None:
+    with pytest.raises(InvalidParametersError) as error:
+        CATALOG.resolve("csv-janitor", 1, {"output_bom": True})
+
+    assert [field.location for field in error.value.errors] == [("output_bom",)]
+
+
+@pytest.mark.parametrize(
+    ("merged_on", "sunset"),
+    [
+        # Merge + 90 dias cai em 28/02/2027: Sunset no 1º de março.
+        (date(2026, 11, 30), datetime(2027, 3, 1, tzinfo=UTC)),
+        # Um dia depois, merge + 90 dias já é 01/03: o Sunset passa a 1º de abril.
+        (date(2026, 12, 1), datetime(2027, 4, 1, tzinfo=UTC)),
+        # Virada do ano.
+        (date(2026, 10, 15), datetime(2027, 2, 1, tzinfo=UTC)),
+    ],
+)
+def test_sunset_e_o_primeiro_dia_do_mes_seguinte_a_merge_mais_90_dias(
+    merged_on: date, sunset: datetime
+) -> None:
+    assert sunset_after_merge(merged_on) == sunset
+
+
+def test_sunset_da_csv_janitor_v1_segue_a_regra_a_partir_do_prazo_de_merge() -> None:
+    # A data não lê o relógio: um merge depois do prazo exige mover CSV_JANITOR_V2_MERGE_DEADLINE.
+    v1 = CATALOG.get_version("csv-janitor", 1)
+
+    assert v1.sunset_at == sunset_after_merge(CSV_JANITOR_V2_MERGE_DEADLINE)
+
+
+def test_csv_janitor_v1_fica_deprecated_com_sunset_e_v2_e_a_atual() -> None:
+    v1 = CATALOG.get_version("csv-janitor", 1)
+    v2 = CATALOG.get_version("csv-janitor", 2)
+
+    assert v1.status is VersionStatus.DEPRECATED
+    assert v1.sunset_at == datetime(2027, 4, 1, tzinfo=UTC)
+    assert v2.status is VersionStatus.CURRENT
+    assert v2.limits == v1.limits
+
+
+def test_csv_janitor_v2_vira_os_params_da_biblioteca() -> None:
+    raw = {
+        "input_encoding": "windows-1252",
+        "output_bom": True,
+        "collapse_whitespace_columns": ["a"],
+    }
+
+    assert params_v2_from_mapping(CATALOG.resolve("csv-janitor", 2, raw)) == Params(
+        input_encoding=InputEncoding.WINDOWS_1252,
+        output_bom=True,
+        collapse_whitespace_columns=("a",),
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "location"),
+    [
+        ({"input_encoding": "ascii"}, "input_encoding"),
+        ({"output_bom": "sim"}, "output_bom"),
+        ({"collapse_whitespace_columns": ["a", "a"]}, "collapse_whitespace_columns"),
+        ({"collapse_whitespace_columns": [""]}, "collapse_whitespace_columns.0"),
+    ],
+)
+def test_csv_janitor_v2_recusa_opcao_nova_invalida_no_campo(raw: Any, location: str) -> None:
+    with pytest.raises(InvalidParametersError) as error:
+        CATALOG.resolve("csv-janitor", 2, raw)
+
+    assert [".".join(field.location) for field in error.value.errors] == [location]

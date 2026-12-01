@@ -119,9 +119,10 @@ def test_criar_responde_201_com_location_etag_e_o_corpo_do_contrato(
 ) -> None:
     account = Account(factory)
 
-    response = client.post(
-        PRESETS, json=preset_body("Mensal", trim_columns=["a"]), headers=account.headers
-    )
+    # A versão atual: a v1 do csv-janitor está deprecated e traria o `Sunset`.
+    payload = {**preset_body("Mensal", trim_columns=["a"]), "recipe_version": 2}
+
+    response = client.post(PRESETS, json=payload, headers=account.headers)
 
     assert response.status_code == 201, response.text
     body = response.json()
@@ -276,6 +277,18 @@ def test_listagem_traz_so_os_presets_da_conta(
     assert body.keys() == {"data"}
     assert [item["name"] for item in body["data"]] == ["a", "b"]
     assert all(item.keys() == PRESET_KEYS for item in body["data"])
+
+
+def test_ajustes_prontos_nao_aparecem_em_presets(
+    client: TestClient, factory: sessionmaker[Session]
+) -> None:
+    # Os ajustes prontos do catálogo (`system_presets`) não são linhas de `preset` de conta alguma.
+    account = Account(factory)
+
+    response = client.get(PRESETS, headers=account.headers)
+
+    assert response.status_code == 200
+    assert response.json() == {"data": []}
 
 
 def test_ler_traz_o_etag_da_revisao(client: TestClient, factory: sessionmaker[Session]) -> None:

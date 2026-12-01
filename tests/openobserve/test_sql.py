@@ -349,6 +349,16 @@ def test_exclusao_de_conta_atrasada(telemetry: Telemetry, overdue: int, fires: b
     assert bool(cause_rows(telemetry, "causa-exclusao-de-conta-atrasada", stream)) is fires
 
 
+@pytest.mark.parametrize(("overdue", "fires"), [(0, False), (1, True)])
+def test_auditoria_atrasada(telemetry: Telemetry, overdue: int, fires: bool) -> None:
+    stream = unique_stream("auditoria")
+    traces = telemetry.traces(stream)
+    traces.maintenance_cycle(audit_events_overdue=overdue)
+    traces.flush()
+
+    assert bool(cause_rows(telemetry, "causa-auditoria-atrasada", stream)) is fires
+
+
 @pytest.mark.parametrize(
     ("reserved", "fires"),
     [
@@ -429,6 +439,7 @@ def test_span_que_nao_e_da_manutencao_nao_dispara_as_causas_dela(telemetry: Tele
                 "maintenance.runs_stuck_stopping": 3,
                 "maintenance.purge_limit_reached": 1,
                 "maintenance.accounts_deletion_overdue": 1,
+                "maintenance.audit_events_overdue": 1,
                 "maintenance.missing_sweep_skipped": 1,
                 "maintenance.missing_governor_tripped": 1,
                 "maintenance.objects_marked_missing": 1,
@@ -451,6 +462,7 @@ def test_span_que_nao_e_da_manutencao_nao_dispara_as_causas_dela(telemetry: Tele
         "causa-execucao-presa",
         "causa-limitador-de-exclusoes",
         "causa-exclusao-de-conta-atrasada",
+        "causa-auditoria-atrasada",
         "causa-storage-sem-sentinela",
         "causa-limitador-de-ausentes",
         "causa-objetos-ausentes",
@@ -463,6 +475,7 @@ def test_span_que_nao_e_da_manutencao_nao_dispara_as_causas_dela(telemetry: Tele
         "causa-imagem-executor-ausente",
         "causa-sonda-imagem-falhou",
         "causa-entrada-adulterada",
+        "causa-google-sem-auth-time",
     ):
         assert not cause_rows(telemetry, name, stream), name
 
@@ -545,6 +558,7 @@ def test_falha_repetida_da_manutencao_dispara(
         ("causa-sem-reserva", "alert.run_without_reservation"),
         ("causa-arquivos-nao-removidos", "alert.purge_file_not_removed"),
         ("causa-entrada-adulterada", "alert.input_tampered"),
+        ("causa-google-sem-auth-time", "alert.google_auth_time_missing"),
     ],
 )
 @pytest.mark.parametrize(("value", "fires"), [(0, False), (1, True)])

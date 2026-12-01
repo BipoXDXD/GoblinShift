@@ -1,12 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, Download } from "lucide-react";
-import { useId, useRef, type ReactElement, type ReactNode } from "react";
-import { Link, useParams } from "react-router";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 import { z } from "zod";
 
 import { useApiClient } from "../api/ApiClientContext";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { workbenchPath } from "../app/paths";
+import { useNow } from "../app/useNow";
 import { GoblinIllustration, type GoblinState } from "../art/GoblinIllustration";
 import { FocusHeading } from "../components/a11y/FocusHeading";
 import { LiveRegion } from "../components/a11y/LiveRegion";
@@ -20,20 +29,30 @@ import { buttonClassName } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Steps } from "../components/ui/Steps";
-import { formatDateTime } from "../format";
 import { findRecipe } from "../recipes/registry";
 import { TEXT } from "../text";
 import type { Run, RunStatus } from "./api";
+import { useCompletionAlert } from "./alerts";
 import { CancelRun } from "./CancelRun";
+import { CompletionAlertToggle } from "./CompletionAlertToggle";
 import type { ResultReference, RunResults as RunResultsData } from "./commands";
 import { artifactDownloadPath, getRunResults } from "./commands";
 import { unavailableReason } from "./availability";
+import {
+  DOWNLOAD_FAILURE_PARAM,
+  downloadFailureCode,
+  type DownloadFailureCode,
+} from "./downloadFailure";
+import { DownloadFailureNotice } from "./DownloadFailureNotice";
+import { isTerminalStatus } from "./polling";
 import { ResultPreview } from "./preview/ResultPreview";
 import { ResultsAvailability } from "./ResultsAvailability";
 import { RunItems } from "./RunItems";
 import { useRunPolling } from "./useRunPolling";
 
 const T = TEXT.run;
+/** De quanto em quanto tempo o prazo dos resultados é recontado com a tela aberta. */
+const RETENTION_TICK_MS = 60_000;
 const runIdSchema = z.uuid();
 
 const SUCCEEDED: ReadonlySet<RunStatus> = new Set(["succeeded", "succeeded_with_warnings"]);
@@ -50,28 +69,44 @@ const GOBLIN_OF_STATUS: Readonly<Record<RunStatus, GoblinState | null>> = {
   canceled: null,
 };
 
-/** Rota de uma execução: o id da URL só vira consulta se for um UUID. */
-export function RunPage(): ReactElement {
+/**
+ * Rota de uma execução: o id da URL só vira consulta se for um UUID. `now` é o relógio do
+ * servidor (serverClock.ts), que dá o prazo dos resultados.
+ */
+export function RunPage({ now }: { readonly now: () => number }): ReactElement {
   const parsed = runIdSchema.safeParse(useParams()["runId"]);
   if (!parsed.success) {
     return <NotFoundPage />;
   }
-  return <RunView key={parsed.data} runId={parsed.data} />;
+  return <RunView key={parsed.data} runId={parsed.data} now={now} />;
 }
 
 /**
  * Execução e resultado na mesma rota (2.2): estado por polling que respeita o Retry-After,
  * mudanças anunciadas em `aria-live` e, ao concluir, os downloads.
  */
-function RunView({ runId }: { readonly runId: string }): ReactElement {
+function RunView({
+  runId,
+  now,
+}: {
+  readonly runId: string;
+  readonly now: () => number;
+}): ReactElement {
   const { query, announcement, acknowledge, failure } = useRunPolling(runId);
+  const [downloadFailure, dismissDownloadFailure] = useDownloadFailure();
   const run = query.data;
+  useCompletionAlert(run);
+  const header = useRef<HTMLDivElement>(null);
+  // O título é o alvo estável quando o Avisar quando terminar some com o foco nele.
+  const focusTitle = useCallback(() => {
+    header.current?.querySelector("h1")?.focus();
+  }, []);
   // O convite para entrar (ou aceitar os termos) não é alerta; anunciado aqui, uma vez só.
   const showsGuidance = failure !== null && isGuidance(failure);
   const guidanceText = failure === null ? null : guidanceAnnouncement(failure);
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
-      <div className="flex flex-col gap-2">
+      <div ref={header} className="flex flex-col gap-2">
         {run !== undefined && <BackToWorkbench recipeId={run.recipe_id} />}
         <FocusHeading>{T.title}</FocusHeading>
       </div>
@@ -91,14 +126,27 @@ function RunView({ runId }: { readonly runId: string }): ReactElement {
               // ação some e os dados já carregados ficam. Os resultados só aparecem no estado
               // terminal, em que o polling já parou e não há 401 dele.
               showsGuidance ? null : (
-                <CancelRun runId={run.id} status={run.status} onAnnounced={acknowledge} />
+                <div className="flex flex-wrap items-start gap-3">
+                  <CancelRun runId={run.id} status={run.status} onAnnounced={acknowledge} />
+                  <CompletionAlertToggle
+                    finished={isTerminalStatus(run.status)}
+                    onLeave={focusTitle}
+                  />
+                </div>
               )
             }
           />
           {run.items.length > 0 && <RunItems items={run.items} summary={run.summary} />}
         </div>
       )}
-      {run !== undefined && SUCCEEDED.has(run.status) && <RunResults runId={run.id} />}
+      {run !== undefined && SUCCEEDED.has(run.status) && (
+        <RunResults
+          runId={run.id}
+          now={now}
+          downloadFailure={downloadFailure}
+          onDownload={dismissDownloadFailure}
+        />
+      )}
       {run !== undefined && (
         <div className="order-2">
           <NewRunLink recipeId={run.recipe_id} />
@@ -106,6 +154,27 @@ function RunView({ runId }: { readonly runId: string }): ReactElement {
       )}
     </div>
   );
+}
+
+/**
+ * A falha do download que voltou à tela com `?falha=<code>` (64a). Lida uma vez e guardada em
+ * estado; o parâmetro sai da URL com `replace`, para recarregar ou voltar não repetir o aviso.
+ */
+function useDownloadFailure(): readonly [DownloadFailureCode | null, () => void] {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [code, setCode] = useState(() => downloadFailureCode(searchParams));
+  useEffect(() => {
+    if (!searchParams.has(DOWNLOAD_FAILURE_PARAM)) {
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete(DOWNLOAD_FAILURE_PARAM);
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+  const dismiss = useCallback(() => {
+    setCode(null);
+  }, []);
+  return [code, dismiss];
 }
 
 function BackToWorkbench({ recipeId }: { readonly recipeId: string }): ReactElement | null {
@@ -217,7 +286,15 @@ function flavorOf(status: RunStatus): string | null {
   return SUCCEEDED.has(status) ? T.flavor.succeeded : null;
 }
 
-function RunResults({ runId }: { readonly runId: string }): ReactElement {
+interface RunResultsProps {
+  readonly runId: string;
+  readonly now: () => number;
+  /** Falha do download que voltou à tela, mostrada acima da lista; some ao baixar de novo. */
+  readonly downloadFailure: DownloadFailureCode | null;
+  readonly onDownload: () => void;
+}
+
+function RunResults({ runId, now, downloadFailure, onDownload }: RunResultsProps): ReactElement {
   const client = useApiClient();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -226,9 +303,11 @@ function RunResults({ runId }: { readonly runId: string }): ReactElement {
     queryFn: ({ signal }) => getRunResults(client, runId, signal),
     retry: false,
   });
+  // Anda com a tela aberta (o selo passa a aviso nas últimas horas) e se acerta a cada leitura.
+  const nowMs = useNow(now, RETENTION_TICK_MS, results.dataUpdatedAt);
   return (
     <Card as="section" aria-labelledby={headingId}>
-      {/* tabIndex -1: recebe o foco quando Excluir resultados some com ele. */}
+      {/* tabIndex -1: recebe o foco quando Apagar agora some com ele. */}
       <h2
         id={headingId}
         ref={heading}
@@ -249,13 +328,21 @@ function RunResults({ runId }: { readonly runId: string }): ReactElement {
         />
       )}
       {results.data !== undefined && (
-        <ResultsAvailability
-          runId={runId}
-          results={results.data}
-          onDeleted={() => heading.current?.focus()}
-        >
-          <ResultFiles results={results.data} />
-        </ResultsAvailability>
+        <>
+          {downloadFailure !== null && (
+            <div className="mb-6">
+              <DownloadFailureNotice code={downloadFailure} headingLevel={3} />
+            </div>
+          )}
+          <ResultsAvailability
+            runId={runId}
+            results={results.data}
+            nowMs={nowMs}
+            onDeleted={() => heading.current?.focus()}
+          >
+            <ResultFiles results={results.data} onDownload={onDownload} />
+          </ResultsAvailability>
+        </>
       )}
     </Card>
   );
@@ -263,9 +350,16 @@ function RunResults({ runId }: { readonly runId: string }): ReactElement {
 
 /**
  * O pacote com tudo é a ação primária da tela (Baixar); os arquivos avulsos são links (pirâmide de
- * ações, RUI cap. 2). Download sempre por navegação, nunca por fetch (2.2).
+ * ações, RUI cap. 2). Download sempre por navegação, nunca por fetch (2.2), e sem o atributo
+ * `download`: o `attachment` da API decide, e a recusa volta à tela com `?falha=` (64a).
  */
-function ResultFiles({ results }: { readonly results: RunResultsData }): ReactElement {
+function ResultFiles({
+  results,
+  onDownload,
+}: {
+  readonly results: RunResultsData;
+  readonly onDownload: () => void;
+}): ReactElement {
   if (!results.published || results.artifacts.length === 0) {
     return (
       <EmptyState title={T.results.empty} headingLevel={3}>
@@ -287,7 +381,7 @@ function ResultFiles({ results }: { readonly results: RunResultsData }): ReactEl
           <a
             key={artifact.artifact_id}
             href={artifactDownloadPath(artifact.artifact_id)}
-            download={artifact.file_name}
+            onClick={onDownload}
             // Nome sem espaço quebra em qualquer ponto em vez de empurrar a página (WCAG 1.4.10).
             className={`${buttonClassName({ variant: "primary", size: "lg" })} wrap-anywhere`}
           >
@@ -318,7 +412,7 @@ function ResultFiles({ results }: { readonly results: RunResultsData }): ReactEl
                       <>
                         <a
                           href={artifactDownloadPath(artifact.artifact_id)}
-                          download={artifact.file_name}
+                          onClick={onDownload}
                           className="inline-flex min-h-11 items-center font-mono text-sm wrap-anywhere"
                         >
                           {T.results.download(artifact.file_name)}
@@ -341,11 +435,6 @@ function ResultFiles({ results }: { readonly results: RunResultsData }): ReactEl
           </ul>
         </div>
       )}
-      {results.expires_at !== null && !hasExpired(results) && (
-        <p className="text-sm text-fg-muted">
-          {T.results.availableUntil(formatDateTime(results.expires_at))}
-        </p>
-      )}
     </div>
   );
 }
@@ -362,11 +451,6 @@ function previewsBySource(
     }
   }
   return previews;
-}
-
-/** Com uma referência já expirada, o prazo passou: "Disponíveis até" contradiria o motivo. */
-function hasExpired(results: RunResultsData): boolean {
-  return results.artifacts.some((artifact) => artifact.availability === "expired");
 }
 
 interface UnavailableFileProps {

@@ -30,6 +30,7 @@ from goblinshift.entrypoints.api import (
     runs,
     runs_artifacts,
     runs_cancel,
+    status,
     uploads,
 )
 from goblinshift.entrypoints.api.concurrency import (
@@ -43,10 +44,14 @@ from goblinshift.entrypoints.api.cookies import (
 )
 from goblinshift.entrypoints.api.problems import (
     PROBLEM_RESPONSES,
+    PUBLIC_PROBLEM_RESPONSES,
     install_problem_handlers,
     normalize_problem_responses,
 )
-from goblinshift.entrypoints.api.query_guard import reject_unknown_query
+from goblinshift.entrypoints.api.query_guard import (
+    reject_unknown_public_query,
+    reject_unknown_query,
+)
 from goblinshift.entrypoints.api.saturation import saturation_reporting
 from goblinshift.entrypoints.api.security_headers import SecurityHeadersMiddleware
 from goblinshift.entrypoints.api.transfers import TransferTimeouts
@@ -55,7 +60,7 @@ from goblinshift.files.storage import FileStorage
 from goblinshift.identity import CURRENT_TERMS_VERSION
 from goblinshift.platform.db import make_engine, make_session_factory
 from goblinshift.platform.schema import read_code_revisions
-from goblinshift.platform.settings import Settings
+from goblinshift.platform.settings import Settings, load_settings_or_exit
 from goblinshift.platform.telemetry import UserHasher, configure_logging, configure_tracing
 from goblinshift.runs.finished import RunFinishedReporter
 from goblinshift.runs.quotas import QuotaLimits
@@ -90,14 +95,16 @@ def create_app(
 ) -> FastAPI:
     """`span_exporter` substitui o exportador OTLP nos testes do evento amplo, e
     `readiness_clock`, o relógio da validade do resultado do `/readyz`."""
-    settings = settings or Settings()
+    # Antes das settings: a configuração inválida sai como linha JSON, não como traceback cru.
+    configure_logging()
+    if settings is None:
+        settings = load_settings_or_exit(logger)
     # Lidos já na subida: em produção, sem os segredos ou sem o executor-ctl e a imagem do
     # executor, a API não sobe (em vez de falhar no primeiro pedido).
     settings.cursor_signing_key()
     user_hasher = UserHasher(settings.user_hash_key())
     executor_image = settings.executor_image_for_runs()
     web_identity = settings.web_identity()
-    configure_logging()
     engine = make_engine(settings.model_copy(update={"db_pool_timeout_s": API_DB_POOL_TIMEOUT_S}))
     code_heads, known_revisions = read_code_revisions(str(settings.alembic_ini))
 
@@ -116,10 +123,17 @@ def create_app(
                 # trocada pela do `dispose`.
                 logger.exception("liberação do banco falhou: conexões podem ter ficado abertas")
             finally:
-                # Por último: depois do encerramento, o processador descarta em silêncio todo
-                # span novo. O que rodar antes daqui na parada ainda entra no lote, inclusive a
-                # janela final de saturação, relatada ao sair do `async with` acima.
-                running.state.tracing.shut_down()
+                try:
+                    # O pool HTTP do login (`auth_login.install`); o httpcore blinda o
+                    # fechamento contra o cancelamento da parada.
+                    await running.state.login_transport.aclose()
+                except Exception:
+                    logger.exception("liberação do pool HTTP do login falhou")
+                finally:
+                    # Por último: depois do encerramento, o processador descarta em silêncio
+                    # todo span novo. O que rodar antes daqui na parada ainda entra no lote,
+                    # inclusive a janela final de saturação, relatada ao sair do `async with`.
+                    running.state.tracing.shut_down()
 
     app = _GoblinShiftAPI(
         title="GoblinShift",
@@ -155,7 +169,8 @@ def create_app(
     app.add_middleware(ConcurrencyLimitMiddleware, limit=MAX_CONCURRENT_REQUESTS)
     install_problem_handlers(app)
     # Cookie de login (ADR 025): só o marcador do estado do Authlib, cujo conteúdo fica em
-    # `login_state`. Middleware ASGI puro, que não toca respostas fora de `/auth`.
+    # `login_state`. Middleware ASGI puro; só regrava o cookie quando a sessão de login muda, o que
+    # só as rotas de `/auth` fazem.
     app.add_middleware(
         SessionMiddleware,
         secret_key=web_identity.login_cookie_key.decode(),
@@ -178,6 +193,14 @@ def create_app(
     app.include_router(api_docs.router)
     app.include_router(auth_login.router)
     app.include_router(auth_session.router)
+    # Sem principal (D9): o estado do serviço serve justamente quando o login falha. Fica fora do
+    # roteador de `/api`, cuja guarda de query depende da autenticação.
+    app.include_router(
+        status.router,
+        prefix=API_PREFIX,
+        responses=PUBLIC_PROBLEM_RESPONSES,
+        dependencies=[Depends(reject_unknown_public_query)],
+    )
     api = APIRouter(
         prefix=API_PREFIX,
         responses=PROBLEM_RESPONSES,

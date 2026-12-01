@@ -1,6 +1,12 @@
+import type { CatalogVersion } from "../catalog/api";
+
 // Corpo de GET /api/v1/catalog como a API o devolve hoje (só os trechos do schema que a interface
 // lê). Cada teste do Vitest parte daqui e troca o que precisa com `withVersion` (catalog.ts). Fica
 // num módulo sem Vitest porque a API falsa do E2E (e2e/support/fakeApi.ts) serve o mesmo corpo.
+// Nenhuma receita da interface lê os ajustes prontos ainda. Tipado à parte porque o `as const`
+// abaixo deixaria o `[]` somente leitura, e o tipo do catálogo é uma lista comum.
+const NO_SYSTEM_PRESETS: CatalogVersion["system_presets"] = [];
+
 export const CATALOG_BODY = {
   recipes: [
     {
@@ -8,10 +14,11 @@ export const CATALOG_BODY = {
       versions: [
         {
           version: 1,
-          status: "current",
+          status: "deprecated",
+          sunset_at: "2027-04-01T00:00:00Z",
           limits: {
             max_inputs: 5,
-            max_input_bytes: 33554432,
+            max_input_bytes: 8388608,
             table_bytes: 8388608,
             records: 20000,
             columns: 100,
@@ -28,6 +35,40 @@ export const CATALOG_BODY = {
             output_delimiter: ",",
             trim_columns: [],
           },
+          system_presets: NO_SYSTEM_PRESETS,
+          parameters_schema: {
+            type: "object",
+            properties: {
+              filters: { type: "array", maxItems: 5 },
+            },
+          },
+        },
+        {
+          version: 2,
+          status: "current",
+          limits: {
+            max_inputs: 5,
+            max_input_bytes: 8388608,
+            table_bytes: 8388608,
+            records: 20000,
+            columns: 100,
+            record_bytes: 1048576,
+            field_bytes: 65536,
+          },
+          defaults: {
+            case_rules: [],
+            collapse_whitespace_columns: [],
+            deduplicate_by: [],
+            filters: [],
+            formula_guard: "none",
+            input_delimiter: ",",
+            input_encoding: "utf-8",
+            output_columns: null,
+            output_bom: false,
+            output_delimiter: ",",
+            trim_columns: [],
+          },
+          system_presets: NO_SYSTEM_PRESETS,
           parameters_schema: {
             type: "object",
             properties: {
@@ -45,7 +86,7 @@ export const CATALOG_BODY = {
           status: "current",
           limits: {
             max_inputs: 100,
-            max_input_bytes: 33554432,
+            max_input_bytes: 52428800,
             max_pixels: 24000000,
             max_axis_px: 8192,
             thumbnail_box_px: 320,
@@ -58,6 +99,7 @@ export const CATALOG_BODY = {
             max_width: 1600,
             output_format: "preserve",
           },
+          system_presets: NO_SYSTEM_PRESETS,
           parameters_schema: {
             type: "object",
             properties: {
@@ -75,13 +117,14 @@ export const CATALOG_BODY = {
         {
           version: 1,
           status: "current",
-          limits: { max_inputs: 100, max_input_bytes: 33554432, max_total_input_bytes: 503316480 },
+          limits: { max_inputs: 100, max_input_bytes: 52428800, max_total_input_bytes: 503316480 },
           defaults: {
             deduplicate: true,
             group_by: "kind",
             name_mode: "preserve",
             name_prefix: "file",
           },
+          system_presets: NO_SYSTEM_PRESETS,
           parameters_schema: {
             type: "object",
             properties: {
@@ -99,13 +142,14 @@ export const CATALOG_BODY = {
           status: "current",
           limits: {
             max_inputs: 20,
-            max_input_bytes: 33554432,
+            max_input_bytes: 52428800,
             max_total_input_bytes: 268435456,
             max_input_pages: 200,
             max_output_pages: 400,
             max_output_documents: 200,
           },
           defaults: { operation: "merge", pages_per_document: 1, select: null },
+          system_presets: NO_SYSTEM_PRESETS,
           parameters_schema: {
             type: "object",
             properties: {
@@ -158,6 +202,7 @@ export const CATALOG_BODY = {
             extract_audio: true,
             thumbnail_count: 1,
           },
+          system_presets: NO_SYSTEM_PRESETS,
           parameters_schema: {
             type: "object",
             properties: {

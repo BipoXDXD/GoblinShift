@@ -15,11 +15,13 @@ vê-la. A parada deixa duas linhas:
 - `parada pedida` (log estruturado, campo `signal`), quando o laço sai, depois da tentativa em
   curso; se o SIGKILL chega antes, só a primeira aparece.
 
-O prazo de parada do deploy (`stop_grace_period`, 30 s) é
-menor que o teto de uma tentativa (10 min), então uma tentativa longa não termina a tempo: a
-plataforma mata o processo (SIGKILL) e quem recupera é o lease vencido: a manutenção encontra
-o executor pelo nome, confirma o término e reagenda. O trabalho recomeça do zero, e a Run pode
-falhar se esgotar as tentativas ou o prazo.
+O prazo de parada do deploy (`stop_grace_period`, 30 s) é menor que o teto de uma tentativa
+(10 min). Se o sinal chega quando o restante da tentativa ainda passa dessa carência, o worker
+cede a tentativa: para o executor, devolve a execução para `retry_wait` sem gastar tentativa física
+(`attempt.yielded_at`) e sai. Quando falta pouco para o teto, deixa terminar; se ainda assim o
+SIGKILL chegar antes, quem recupera é o lease vencido: a manutenção encontra o executor pelo nome,
+confirma o término e reagenda. O trabalho recomeça do zero, e nesse caso a tentativa conta como
+física (a Run pode falhar se esgotar as tentativas ou o prazo).
 
 Falha transitória do banco fora da supervisão (`record_start`, renovação no empacotamento,
 desfecho) deixa a tentativa órfã, com a área de trabalho ocupada até a manutenção encerrá-la. O
@@ -35,24 +37,24 @@ o processo recusa subir com o Runner local, que não tem sandbox (3.9, fatia 4).
 
 import logging
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import timedelta
 
-from opentelemetry.trace import NoOpTracer, Tracer
 from sqlalchemy.orm import Session, sessionmaker
 
 import goblinshift.entrypoints.shutdown as process_shutdown
+from goblinshift.entrypoints.bootstrap import build_runner, process_tracer
 from goblinshift.entrypoints.shutdown import SHUTDOWN_POLL_S, ShutdownFlag
 from goblinshift.files.storage import FileStorage
 from goblinshift.platform.db import make_engine, make_session_factory
-from goblinshift.platform.settings import ExecutorConfigError, MissingSecretError, Settings
-from goblinshift.platform.telemetry import (
-    UserHasher,
-    configure_logging,
-    make_tracer_provider,
-    shut_down_tracer_provider,
+from goblinshift.platform.settings import (
+    EXIT_CONFIGURATION,
+    ExecutorConfigError,
+    MissingSecretError,
+    Settings,
+    load_settings_or_exit,
 )
+from goblinshift.platform.telemetry import UserHasher, configure_logging
 from goblinshift.runs.finished import RunFinishedReporter
 from goblinshift.runs.worker.claim import ClaimedAttempt, QueueListener, claim_next
 from goblinshift.runs.worker.claim_pause import ClaimPause, orphan_cleanup_window
@@ -61,15 +63,13 @@ from goblinshift.runs.worker.coordinator import (
     Coordinator,
     CoordinatorConfig,
 )
-from goblinshift.runs.worker.executor_ctl_runner import ExecutorCtlRunner
-from goblinshift.runs.worker.runner import STOP_GRACE, LocalRunner, Runner
+from goblinshift.runs.worker.runner import STOP_GRACE, Runner
 from goblinshift.runs.worker.work_area_gate import WorkAreaGate
 
 logger = logging.getLogger("goblinshift.worker")
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
-EXIT_CONFIGURATION = 2
 
 # Linha fixa do handler de sinal, sem dado nenhum (ver o docstring do módulo).
 STOP_NOTICE = b"gs-worker: sinal de parada recebido\n"
@@ -77,7 +77,7 @@ STOP_NOTICE = b"gs-worker: sinal de parada recebido\n"
 
 def main() -> int:
     configure_logging()
-    settings = Settings()
+    settings = load_settings_or_exit(logger)
     try:
         runner = build_runner(settings)
         settings.user_hash_key()
@@ -93,18 +93,6 @@ def main() -> int:
         logger.exception("worker encerrado por erro")
         return EXIT_FAILURE
     return EXIT_OK
-
-
-def build_runner(settings: Settings) -> Runner:
-    """Runner da configuração; `ExecutorConfigError` se ela não serve ao ambiente."""
-    settings.executor_image_for_runs()
-    if settings.runner == "executor_ctl":
-        return ExecutorCtlRunner(
-            settings.executor_ctl_socket, settings.work_root, work_group=settings.executor_group_id
-        )
-    return LocalRunner(
-        settings.work_root, attempt_timeout=timedelta(seconds=settings.attempt_timeout_s)
-    )
 
 
 def serve(settings: Settings, runner: Runner, shutdown: ShutdownFlag) -> None:
@@ -133,6 +121,7 @@ def serve(settings: Settings, runner: Runner, shutdown: ShutdownFlag) -> None:
                     on_finished=finished.report,
                     tracer=tracer,
                     user_hasher=hasher,
+                    yield_requested=shutdown.is_set,
                 )
                 logger.info("worker pronto", extra={"fields": {"runner": settings.runner}})
                 while not shutdown.is_set():
@@ -178,29 +167,6 @@ def claim_pause_for(settings: Settings) -> ClaimPause:
         stop_grace=STOP_GRACE,
     )
     return ClaimPause(window)
-
-
-@contextmanager
-def process_tracer(settings: Settings, default_service: str) -> Iterator[Tracer]:
-    """Tracer dos eventos amplos do processo (3.7); ao sair, exporta o lote pendente com prazo.
-
-    Sem endpoint OTLP (desenvolvimento e testes), um tracer que não grava.
-    """
-    provider = make_tracer_provider(settings, default_service)
-    try:
-        yield provider.get_tracer(__name__) if provider is not None else NoOpTracer()
-    finally:
-        shut_down_tracer_provider(provider)
-
-
-@contextmanager
-def run_finished_reporter(
-    settings: Settings, factory: sessionmaker[Session], default_service: str
-) -> Iterator[RunFinishedReporter]:
-    """Emissor do `run.finished` (3.7) do processo, com o próprio `process_tracer`."""
-    hasher = UserHasher(settings.user_hash_key())
-    with process_tracer(settings, default_service) as tracer:
-        yield RunFinishedReporter(factory, hasher, tracer)
 
 
 def _work_once(

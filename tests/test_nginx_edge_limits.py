@@ -134,6 +134,16 @@ def test_429_da_api_e_problem_json_com_retry_after(stack: NginxLogs) -> None:
     assert set(problem) == {"type", "title", "status", "detail", "instance", "code", "request_id"}
 
 
+def test_openapi_acima_da_rajada_responde_429_problem_json(stack: NginxLogs) -> None:
+    # Documentação pública (ADR 060) na mesma zona da API. O `types { }` das locations de erro
+    # impede que a extensão `.json` do caminho troque o tipo do 429.
+    hits = _burst(stack, "/openapi.json", 80, "198.51.100.65")
+
+    limited = next(hit for hit in hits if hit.status == HTTP_TOO_MANY_REQUESTS)
+    assert limited.content_type == "application/problem+json"
+    assert json.loads(limited.body)["code"] == "RATE_LIMITED"
+
+
 def test_limite_da_api_vale_por_cliente(stack: NginxLogs) -> None:
     flooding, neighbor = _two_bursts(
         stack, "/api/v1/me", ("198.51.100.62", 100), ("198.51.100.63", API_ALLOWED_AT_ONCE)
@@ -186,6 +196,27 @@ def test_limite_do_readyz_nao_gasta_a_cota_da_api(stack: NginxLogs) -> None:
     hits = _burst(stack, "/api/v1/me", API_ALLOWED_AT_ONCE, client)
 
     assert [hit.status for hit in hits] == [HTTP_NO_CONTENT] * API_ALLOWED_AT_ONCE
+
+
+# --- /api/v1/status ----------------------------------------------------------------------------
+
+
+def test_estado_deixa_passar_a_rajada_e_recusa_o_excesso(stack: NginxLogs) -> None:
+    hits = _burst(stack, "/api/v1/status", 40, "198.51.100.80")
+
+    passed = _count(hits, HTTP_NO_CONTENT)
+    assert _count(hits, HTTP_TOO_MANY_REQUESTS) == len(hits) - passed > 0
+    # Mesmo ritmo do /readyz: 5 por segundo, com rajada de 10.
+    assert READYZ_ALLOWED_AT_ONCE <= passed <= READYZ_ALLOWED_AT_ONCE + 2
+
+
+def test_limite_do_estado_nao_gasta_a_cota_do_readyz(stack: NginxLogs) -> None:
+    client = "198.51.100.81"
+    _burst(stack, "/api/v1/status", 40, client)
+
+    hits = _burst(stack, "/readyz", READYZ_ALLOWED_AT_ONCE, client)
+
+    assert [hit.status for hit in hits] == [HTTP_NO_CONTENT] * READYZ_ALLOWED_AT_ONCE
 
 
 # --- Recusa sem IP nem query no log de erro ----------------------------------------------------

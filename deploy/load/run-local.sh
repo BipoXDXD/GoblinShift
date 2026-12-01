@@ -12,7 +12,7 @@
 set -euo pipefail
 
 readonly DEFAULT_TARGET="http://nginx"
-readonly K6_IMAGE="grafana/k6:2.3.0"
+readonly K6_IMAGE="grafana/k6:2.3.0@sha256:2dd4756ec6e14e62778916e1eb850108e4b499304c02df56760fa0bdb0fba0b8"
 readonly ACCOUNT_COUNT=20
 readonly KEY_DAYS=1
 readonly KEY_SCOPES="files:read,files:write,runs:read,runs:write"
@@ -127,7 +127,7 @@ main() {
   NETWORK="$(k6_network "$host")"
   RESULTS="${GS_LOAD_RESULTS:-$ROOT/deploy/load/results}"
   mkdir -p "$RESULTS"
-  compose ps --status running --services | grep -qx api ||
+  grep -qx api <<<"$(compose ps --status running --services)" ||
     { echo "run-local: a API do projeto '$PROJECT' não está rodando" >&2; exit 1; }
 
   WORK_DIR="$(mktemp -d)"
