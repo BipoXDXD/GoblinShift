@@ -399,8 +399,7 @@ def run_image_forge_v2(image: str, root: Path) -> Path:
 
 
 def test_image_forge_v2_le_webp_e_gif_e_grava_webp_na_imagem(image: str, tmp_path: Path) -> None:
-    out = run_image_forge_v2(image, tmp_path / "1")
-    again = run_image_forge_v2(image, tmp_path / "2")
+    out = run_image_forge_v2(image, tmp_path)
 
     report = read_json(out / "report.json")
     assert [item["status"] for item in report["items"]] == ["ok", "ok", "rejected"]
@@ -409,7 +408,15 @@ def test_image_forge_v2_le_webp_e_gif_e_grava_webp_na_imagem(image: str, tmp_pat
             assert written.format == "WEBP"
             assert not written.getexif()
             assert "icc_profile" not in written.info
-    assert package_digest(out, "image-forge") == package_digest(again, "image-forge")
+
+
+def test_image_forge_v2_gera_o_mesmo_zip_em_duas_execucoes_na_imagem(
+    image: str, tmp_path: Path
+) -> None:
+    first = run_image_forge_v2(image, tmp_path / "1")
+    second = run_image_forge_v2(image, tmp_path / "2")
+
+    assert package_digest(first, "image-forge") == package_digest(second, "image-forge")
 
 
 def test_image_forge_gera_o_mesmo_zip_em_duas_execucoes_na_imagem(
