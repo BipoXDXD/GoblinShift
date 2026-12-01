@@ -3,10 +3,12 @@
 Ir de base a head e voltar só confere as pontas: um `downgrade` que esqueça um CHECK, índice ou
 coluna numa tabela que continua existindo passa. Aqui cada revisão é desfeita logo depois de
 aplicada, e o retrato do catálogo (`schema_snapshot`) tem de voltar ao da revisão anterior; o
-upgrade repetido tem de recriar o mesmo schema da primeira vez.
+upgrade repetido tem de recriar o mesmo schema da primeira vez. A única exceção histórica
+explícita é a0030: seu downgrade mantém validado o CHECK de tentativa cedida.
 """
 
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from alembic.config import Config
@@ -43,6 +45,20 @@ def _retrato(engine: Engine) -> SchemaSnapshot:
     return retrato
 
 
+def _esperado_apos_downgrade(revisao: Script, antes: SchemaSnapshot) -> SchemaSnapshot:
+    if revisao.revision != "0030":
+        return antes
+    # A 0030 histórica documenta que descer a0029 mantém este CHECK validado.
+    # Somente esta chave muda; nenhum campo/índice/outra constraint é descartado.
+    chave = ("attempt", "attempt_yielded_after_start_check")
+    definicao, validada = antes.constraints[chave]
+    assert validada is False
+    assert definicao.endswith(" NOT VALID")
+    constraints = dict(antes.constraints)
+    constraints[chave] = (definicao.removesuffix(" NOT VALID"), True)
+    return replace(antes, constraints=constraints)
+
+
 @pytest.mark.usefixtures("volta_ao_head")
 def test_cada_revisao_sobe_desce_e_sobe_sem_mudar_o_schema(
     db_settings: Settings, engine: Engine
@@ -54,7 +70,9 @@ def test_cada_revisao_sobe_desce_e_sobe_sem_mudar_o_schema(
         depois = _retrato(engine)
         # Sem licença: no banco vazio do laço a guarda dos downgrades com perda não acha linha.
         downgrade_migrations(db_settings, _anterior(revisao), allow_lossy=False)
-        assert _retrato(engine) == antes, f"downgrade da {revisao.revision}"
+        assert _retrato(engine) == _esperado_apos_downgrade(revisao, antes), (
+            f"downgrade da {revisao.revision}"
+        )
         run_migrations(db_settings, revisao.revision)
         assert _retrato(engine) == depois, f"upgrade repetido da {revisao.revision}"
         antes = depois

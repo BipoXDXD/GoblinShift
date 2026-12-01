@@ -34,6 +34,7 @@ from goblinshift.runs.lifecycle import ErrorCode
 from goblinshift.runs.tables import attempt, idempotency_record, run, run_input, run_output
 from tests.alembic_cli import REPO_ROOT
 from tests.conftest import run_migrations
+from tests.reflection_adapter import adapt_check_reflection
 
 pytestmark = pytest.mark.integration
 
@@ -161,12 +162,16 @@ def abrir_uso(conn: Connection, object_id: UUID, holder_id: UUID, holder_kind: s
 # --- 1. Migrações batem com os modelos --------------------------------------------------------
 
 
-def test_migracoes_batem_com_os_modelos(engine: Engine) -> None:
+def test_migracoes_batem_com_os_modelos(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     with engine.connect() as connection:
         contexto = MigrationContext.configure(
             connection, opts={"compare_type": True, "compare_server_default": True}
         )
-        diferencas = compare_metadata(contexto, metadata)
+        # SQLAlchemy 2.1.4 reflete CHECK NOT VALID com opções aninhadas.
+        # Preserva os valores no contrato do construtor; não ignora constraints.
+        with monkeypatch.context() as patch:
+            adapt_check_reflection(patch, connection.dialect)
+            diferencas = compare_metadata(contexto, metadata)
 
     assert diferencas == []
 

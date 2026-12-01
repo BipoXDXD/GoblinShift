@@ -7,12 +7,13 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from pydantic import SecretStr
-from sqlalchemy import Connection
+from sqlalchemy import Connection, Engine
 from sqlalchemy.dialects.postgresql import insert
 from testcontainers.community.postgres import PostgresContainer
 
 from goblinshift.capacity import GLOBAL_STORAGE_MAX_BYTES, Resource
 from goblinshift.capacity.tables import capacity_pool
+from goblinshift.platform.db import make_engine
 from goblinshift.platform.settings import Settings
 from tests.production_log import canary, listen, production_log  # noqa: F401 (fixtures de log)
 from tests.skip_guard import pytest_addoption, pytest_configure  # noqa: F401 (hooks do guard)
@@ -52,6 +53,17 @@ def db_settings(postgres: PostgresContainer) -> Settings:
         db_password=SecretStr(postgres.password),
         db_name=postgres.dbname,
     )
+
+
+@pytest.fixture
+def engine(db_settings: Settings) -> Iterator[Engine]:
+    """Engine comum dos testes de schema, sempre no head da cópia em execução."""
+    run_migrations(db_settings, "head")
+    engine = make_engine(db_settings)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def restore_capacity_seed(conn: Connection) -> None:
