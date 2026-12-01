@@ -11,6 +11,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/ ./
 # Termos e privacidade entram no build a partir de docs/legal/ (web/src/legal), a fonte única.
 COPY docs/legal/ /docs/legal/
+COPY docs/acessibilidade.md /docs/acessibilidade.md
 RUN npm run build
 
 FROM nginx:1.30.6@sha256:f12e4e280502f79dae4488c9f677ab3ebe8a7079818bbfbf3242f236bac64d34
