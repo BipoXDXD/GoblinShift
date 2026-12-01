@@ -127,12 +127,14 @@ export const TEXT = {
     title: "Arquivos em lote, limpos pelas goblins da oficina.",
     lead: "Escolha uma receita para começar.",
     recipesHeading: "Receitas",
+    trySample: "Testar com um exemplo",
+    orChoose: "ou escolha uma receita",
     openWorkbench: "Abrir a Bancada",
     // Completa o nome acessível do link sem repetir o título do cartão na tela.
     openWorkbenchOf: (recipe: string) => `da ${recipe}`,
     summaries: {
       "csv-janitor":
-        "Limpa tabelas CSV: espaços nas pontas, duplicatas, colunas, caixa e filtros, sem adivinhar o significado dos dados.",
+        "Limpa tabelas CSV: codificação, espaços, duplicatas, colunas, caixa e filtros, sem adivinhar o significado dos dados.",
       "image-forge":
         "Reduz e converte imagens em lote, mantendo a proporção, e gera miniaturas se você quiser.",
       "downloads-detox":
@@ -142,6 +144,22 @@ export const TEXT = {
       "media-mill":
         "Tira o áudio de vídeos curtos em WAV ou FLAC e gera miniaturas, sem editar o vídeo.",
     },
+  },
+  share: {
+    title: "Arquivos compartilhados",
+    loading: "Lendo os arquivos compartilhados.",
+    received: (names: readonly string[]) =>
+      `${names.length === 1 ? "1 arquivo recebido" : `${String(names.length)} arquivos recebidos`}: ${names.join(", ")}.`,
+    chooseRecipe: "Escolha a receita para estes arquivos.",
+    recipesLabel: "Receitas para estes arquivos",
+    receivedHeading: "Arquivos recebidos",
+    receivedHint: "Confira os arquivos que chegaram pelo Compartilhar antes de enviá-los.",
+    sendReceived: "Enviar os arquivos recebidos",
+    discardReceived: "Descartar",
+    expired:
+      "Os arquivos compartilhados expiraram ou já foram usados. Escolha os arquivos de novo.",
+    unavailable:
+      "Os arquivos compartilhados não chegaram: o GoblinShift ainda não estava pronto para recebê-los neste navegador. Escolha uma receita e os arquivos por aqui.",
   },
   notFound: {
     title: "Página não encontrada",
@@ -201,6 +219,11 @@ export const TEXT = {
     pasteTooMany: (count: number, max: number) =>
       `Você colou ${String(count)} arquivos; esta receita aceita até ${String(max)} por execução. Nada foi enviado: cole menos arquivos de cada vez.`,
     dropHere: "Solte para adicionar.",
+    trySample: "Testar com arquivo de exemplo",
+    sampleLoading: "Baixando o exemplo…",
+    sampleLoaded: (names: string) => `Exemplo na lista: ${names}.`,
+    sampleFailed:
+      "Não deu para baixar o arquivo de exemplo. Tente de novo ou escolha os seus arquivos.",
     chooseFolder: "Escolher pasta",
     folderAdded: (count: number) =>
       count === 1
@@ -440,6 +463,28 @@ export const TEXT = {
       alreadyFinished: "A execução já tinha terminado; não havia o que cancelar.",
     },
     backToWorkbench: (recipe: string) => `Bancada da ${recipe}`,
+    // Aviso de término com a aba escondida (D3); a cancelada não avisa: foi a pessoa que cancelou.
+    completion: {
+      title: {
+        succeeded: "✓ Concluída",
+        succeeded_with_warnings: "! Concluída com avisos",
+        failed: "✕ Falhou",
+      },
+      toggleOff: "Avisar quando terminar",
+      toggleOn: "Aviso ligado",
+      blocked:
+        "O navegador bloqueou os avisos deste site. O título da aba ainda muda quando a execução terminar.",
+      // Aparece na tela bloqueada: o corpo nunca leva nome de arquivo.
+      notification: {
+        title: {
+          succeeded: "Execução concluída",
+          succeeded_with_warnings: "Execução concluída com avisos",
+          failed: "Execução falhou",
+        },
+        body: (recipe: string, count: number) =>
+          `${recipe} · ${String(count)} ${count === 1 ? "arquivo" : "arquivos"}`,
+      },
+    },
     flavor: {
       queued: "As goblins pegam este lote assim que uma bancada vagar.",
       succeeded: "Pronto! As goblins terminaram o lote.",
@@ -493,7 +538,6 @@ export const TEXT = {
         package: "pacote com todos os arquivos",
         preview: "pré-visualização",
       },
-      availableUntil: (date: string) => `Disponíveis até ${date}.`,
       empty: "Nenhum arquivo para baixar",
       emptyHint: "Esta execução não publicou arquivos, ou eles já expiraram.",
       preview: {
@@ -536,7 +580,7 @@ export const TEXT = {
       fileDeleted: "excluído",
       fileMissing: "perdido",
       fileUnavailable: "indisponível",
-      remove: "Excluir resultados",
+      remove: "Apagar agora",
       removeTitle: "Excluir os resultados desta execução?",
       removeBody:
         "Os arquivos gerados deixam de poder ser baixados na hora. Os arquivos que você enviou não são apagados. Não dá para desfazer.",
@@ -557,9 +601,23 @@ export const TEXT = {
     inputDelimiter: "Delimitador dos arquivos de entrada",
     outputDelimiter: "Delimitador dos arquivos de saída",
     delimiters: { ",": "Vírgula (,)", ";": "Ponto e vírgula (;)", "\t": "Tabulação" },
+    inputEncoding: "Codificação dos arquivos de entrada",
+    inputEncodings: {
+      "utf-8": "UTF-8 (padrão)",
+      "windows-1252": "Windows-1252 (Excel no Windows)",
+      "latin-1": "Latin-1 (ISO-8859-1)",
+    },
+    inputEncodingHint:
+      "Escolha a codificação em que o arquivo foi salvo; nada é adivinhado. Se os acentos saírem trocados, tente outra.",
+    outputBom: "Marcar a saída como UTF-8 para o Excel (BOM)",
+    outputBomHint:
+      "O Excel abre os acentos corretamente. Outros programas podem mostrar um caractere a mais no início.",
     columnListHint: "Uma coluna por linha, com o nome exato do cabeçalho.",
     trimColumns: "Colunas sem espaços nas pontas",
     trimColumnsHint: "Remove espaços do início e do fim dos valores; os espaços internos ficam.",
+    collapseColumns: "Colunas com espaços internos juntados",
+    collapseColumnsHint:
+      "Troca sequências de espaços e tabulações dentro do valor por um espaço só; quebras de linha ficam.",
     deduplicateBy: "Remover duplicatas pelas colunas",
     deduplicateByHint: "Mantém a primeira ocorrência. Deixe vazio para não remover.",
     outputColumns: "Colunas finais, na ordem",
@@ -717,11 +775,16 @@ export const TEXT = {
       noOutput: "Peça ao menos uma saída: extraia o áudio ou escolha uma ou três miniaturas.",
     },
   },
+  /** O prazo dos resultados (D5): até quando ficam e quanto falta para serem apagados. */
+  retention: {
+    until: (date: string) => `Disponível até ${date}`,
+    inHours: (hours: number) => `apagado automaticamente em ${String(hours)} h`,
+    inMinutes: (minutes: number) => `apagado automaticamente em ${String(minutes)} min`,
+  },
   history: {
     reuse: "Reutilizar parâmetros",
     reuseOf: (recipe: string, date: string) => `da execução de ${recipe} em ${date}`,
     availability: {
-      until: (date: string) => `Resultados até ${date}`,
       expired: "Resultados expirados",
       unavailable: "Resultados indisponíveis",
     },
@@ -773,6 +836,7 @@ export const TEXT = {
     noMatchesHint: "Mude ou limpe os filtros para ver mais execuções.",
     recentHeading: "Execuções recentes",
     recentEmptyHint: "Escolha uma receita acima para começar.",
+    firstTime: { question: "Primeira vez?", link: "Teste com um arquivo de exemplo." },
     seeAll: "Ver o histórico completo",
     // Anunciados depois do "Carregar mais", junto com quantas execuções chegaram.
     noMore: "Não há mais execuções.",
@@ -805,6 +869,11 @@ export const TEXT = {
       loading: "Carregando o seu acesso.",
       sessionHeading: "Sessão",
       signedInAs: (name: string) => `Você entrou como ${name}.`,
+      accountIdLabel: "Identificador da conta",
+      accountIdHint: "Informe este identificador ao escrever para privacidade@goblinshift.dev.",
+      copyAccountId: "Copiar identificador",
+      accountIdCopied: "Identificador copiado.",
+      accountIdCopyFailed: "Não foi possível copiar. Selecione o identificador e copie à mão.",
       viaApiKey:
         "Este acesso é por chave de API. Sair, chaves e exclusão da conta só funcionam pela sessão do navegador.",
       signOut: "Sair",
@@ -1091,9 +1160,24 @@ export const TEXT = {
     fonts:
       "Bricolage Grotesque e Atkinson Hyperlegible, auto-hospedadas, sob a SIL Open Font License 1.1.",
   },
+  status: {
+    title: "Estado do serviço",
+    footerLink: "Estado do serviço",
+    rows: { api: "API", processing: "Processamento", queue: "Fila" },
+    api: { up: "No ar", down: "Fora do ar" },
+    processing: { normal: "Normal", slow: "Lento", stalled: "Parado" },
+    queue: { free: "Livre", busy: "Ocupada", full: "Cheia" },
+    /** Processamento e fila quando a API não respondeu: não há o que mostrar. */
+    unknown: "Sem leitura",
+    loading: "Lendo o estado do serviço…",
+    checkedAt: (time: string) => `Lido às ${time}`,
+    sameServer:
+      "Esta página roda no mesmo servidor do GoblinShift: se ele cair inteiro, ela cai junto.",
+  },
   legal: {
     termsTitle: "Termos de Uso",
     privacyTitle: "Aviso de Privacidade",
+    accessibilityTitle: "Acessibilidade",
     outlineTitle: "Sumário",
     /** Legenda de tabela sem título acima: as próprias colunas dizem do que ela trata. */
     tableOfColumns: (columns: readonly string[]) => {

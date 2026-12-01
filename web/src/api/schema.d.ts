@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Service Status */
+        get: operations["getServiceStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog": {
         parameters: {
             query?: never;
@@ -828,6 +845,11 @@ export interface components {
             /** Errors Truncated */
             errors_truncated?: true | null;
         };
+        /**
+         * ProcessingLevel
+         * @enum {string}
+         */
+        ProcessingLevel: "normal" | "slow" | "stalled";
         /** Progress */
         Progress: {
             phase: components["schemas"]["Phase"] | null;
@@ -841,6 +863,11 @@ export interface components {
          * @enum {string}
          */
         ProviderName: "google" | "github";
+        /**
+         * QueueLevel
+         * @enum {string}
+         */
+        QueueLevel: "free" | "busy" | "full";
         /** ReceivedContent */
         ReceivedContent: {
             /**
@@ -1078,6 +1105,21 @@ export interface components {
          * @enum {string}
          */
         Scope: "files:read" | "files:write" | "runs:read" | "runs:write" | "presets:read" | "presets:write";
+        /** ServiceStatusResponse */
+        ServiceStatusResponse: {
+            /**
+             * Api
+             * @constant
+             */
+            api: "up";
+            processing: components["schemas"]["ProcessingLevel"];
+            queue: components["schemas"]["QueueLevel"];
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+        };
         /**
          * Status
          * @enum {string}
@@ -1196,6 +1238,66 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getServiceStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceStatusResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description Segundos até poder repetir a requisição. */
+                    "Retry-After": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    /** @description Segundos até poder repetir a requisição. */
+                    "Retry-After": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getCatalog: {
         parameters: {
             query?: never;
@@ -1968,7 +2070,7 @@ export interface operations {
                         name: string;
                         /**
                          * Size
-                         * @description Bytes: até 32 MiB, ou 256 MiB para vídeo (.mp4, .mov, .webm); o lote soma até 512 MiB.
+                         * @description Bytes: até 50 MiB, ou 256 MiB para vídeo (.mp4, .mov, .webm); o lote soma até 512 MiB.
                          */
                         size: number;
                     }[];
@@ -2833,6 +2935,72 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "csv-janitor";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** CsvJanitorV2Parameters */
+                    parameters: {
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        input_delimiter?: "," | ";" | "\t";
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        output_delimiter?: "," | ";" | "\t";
+                        /** Trim Columns */
+                        trim_columns?: string[];
+                        /** Case Rules */
+                        case_rules?: {
+                            column: string;
+                            /**
+                             * CaseMode
+                             * @enum {string}
+                             */
+                            mode: "lower" | "upper";
+                        }[];
+                        /** Filters */
+                        filters?: {
+                            column: string;
+                            /**
+                             * FilterOp
+                             * @enum {string}
+                             */
+                            op: "eq" | "ne" | "contains" | "is_empty";
+                            /** Value */
+                            value?: string | null;
+                        }[];
+                        /** Deduplicate By */
+                        deduplicate_by?: string[];
+                        /** Output Columns */
+                        output_columns?: string[] | null;
+                        /**
+                         * FormulaGuard
+                         * @default none
+                         * @enum {string}
+                         */
+                        formula_guard?: "none" | "tab_prefix";
+                        /**
+                         * InputEncoding
+                         * @description Codificação declarada dos arquivos de entrada; a saída é sempre UTF-8.
+                         * @default utf-8
+                         * @enum {string}
+                         */
+                        input_encoding?: "utf-8" | "windows-1252" | "latin-1";
+                        /**
+                         * Output Bom
+                         * @default false
+                         */
+                        output_bom?: boolean;
+                        /** Collapse Whitespace Columns */
+                        collapse_whitespace_columns?: string[];
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "image-forge";
                     /** @constant */
                     recipe_version: 1;
@@ -3214,6 +3382,72 @@ export interface operations {
                          * @enum {string}
                          */
                         formula_guard?: "none" | "tab_prefix";
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "csv-janitor";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** CsvJanitorV2Parameters */
+                    parameters: {
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        input_delimiter?: "," | ";" | "\t";
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        output_delimiter?: "," | ";" | "\t";
+                        /** Trim Columns */
+                        trim_columns?: string[];
+                        /** Case Rules */
+                        case_rules?: {
+                            column: string;
+                            /**
+                             * CaseMode
+                             * @enum {string}
+                             */
+                            mode: "lower" | "upper";
+                        }[];
+                        /** Filters */
+                        filters?: {
+                            column: string;
+                            /**
+                             * FilterOp
+                             * @enum {string}
+                             */
+                            op: "eq" | "ne" | "contains" | "is_empty";
+                            /** Value */
+                            value?: string | null;
+                        }[];
+                        /** Deduplicate By */
+                        deduplicate_by?: string[];
+                        /** Output Columns */
+                        output_columns?: string[] | null;
+                        /**
+                         * FormulaGuard
+                         * @default none
+                         * @enum {string}
+                         */
+                        formula_guard?: "none" | "tab_prefix";
+                        /**
+                         * InputEncoding
+                         * @description Codificação declarada dos arquivos de entrada; a saída é sempre UTF-8.
+                         * @default utf-8
+                         * @enum {string}
+                         */
+                        input_encoding?: "utf-8" | "windows-1252" | "latin-1";
+                        /**
+                         * Output Bom
+                         * @default false
+                         */
+                        output_bom?: boolean;
+                        /** Collapse Whitespace Columns */
+                        collapse_whitespace_columns?: string[];
                     };
                 } | {
                     /** @constant */
@@ -3746,6 +3980,72 @@ export interface operations {
                          * @enum {string}
                          */
                         formula_guard?: "none" | "tab_prefix";
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "csv-janitor";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** CsvJanitorV2Parameters */
+                    parameters: {
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        input_delimiter?: "," | ";" | "\t";
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        output_delimiter?: "," | ";" | "\t";
+                        /** Trim Columns */
+                        trim_columns?: string[];
+                        /** Case Rules */
+                        case_rules?: {
+                            column: string;
+                            /**
+                             * CaseMode
+                             * @enum {string}
+                             */
+                            mode: "lower" | "upper";
+                        }[];
+                        /** Filters */
+                        filters?: {
+                            column: string;
+                            /**
+                             * FilterOp
+                             * @enum {string}
+                             */
+                            op: "eq" | "ne" | "contains" | "is_empty";
+                            /** Value */
+                            value?: string | null;
+                        }[];
+                        /** Deduplicate By */
+                        deduplicate_by?: string[];
+                        /** Output Columns */
+                        output_columns?: string[] | null;
+                        /**
+                         * FormulaGuard
+                         * @default none
+                         * @enum {string}
+                         */
+                        formula_guard?: "none" | "tab_prefix";
+                        /**
+                         * InputEncoding
+                         * @description Codificação declarada dos arquivos de entrada; a saída é sempre UTF-8.
+                         * @default utf-8
+                         * @enum {string}
+                         */
+                        input_encoding?: "utf-8" | "windows-1252" | "latin-1";
+                        /**
+                         * Output Bom
+                         * @default false
+                         */
+                        output_bom?: boolean;
+                        /** Collapse Whitespace Columns */
+                        collapse_whitespace_columns?: string[];
                     };
                 } | {
                     /** @constant */

@@ -25,24 +25,29 @@ const MAIN_ID = "conteudo";
 const NAV_LINK =
   "inline-flex min-h-11 items-center font-semibold aria-[current=page]:text-fg aria-[current=page]:no-underline";
 /**
- * Telas abertas a quem ainda não aceitou os termos vigentes: ler e aceitar os textos e, como na
- * API (ADR 029), reduzir o próprio acesso pelo Acesso (sair, revogar chaves, excluir a conta).
+ * Telas abertas a quem ainda não aceitou os termos vigentes: ler e aceitar os textos, ler a
+ * declaração de acessibilidade, ver o estado do serviço e, como na API (ADR 029), reduzir o próprio
+ * acesso pelo Acesso (sair, revogar chaves, excluir a conta).
  */
 const TERMS_EXEMPT_PATHS: ReadonlySet<string> = new Set([
   PATHS.acceptTerms,
   PATHS.terms,
   PATHS.privacy,
   PATHS.credits,
+  PATHS.accessibility,
+  PATHS.status,
   PATHS.access,
   PATHS.signIn,
   PATHS.accountDeleted,
 ]);
 
-/** Textos legais e créditos disponíveis em toda tela. */
+/** Textos legais, acessibilidade, créditos e o estado do serviço, disponíveis em toda tela. */
 const FOOTER_LINKS = [
   { to: PATHS.terms, label: TEXT.legal.termsTitle },
   { to: PATHS.privacy, label: TEXT.legal.privacyTitle },
+  { to: PATHS.accessibility, label: TEXT.legal.accessibilityTitle },
   { to: PATHS.credits, label: T.creditsLink },
+  { to: PATHS.status, label: TEXT.status.footerLink },
 ] as const;
 
 /** O id do aviso fechado fica no armazenamento do navegador (ADR 031). */
@@ -105,7 +110,7 @@ export function Layout({ now, notice }: LayoutProps): ReactElement {
         <LoginProblemAlert />
         <CanonicalPath />
       </main>
-      {/* Links públicos para textos legais e créditos. */}
+      {/* Links públicos para textos legais, créditos e o estado do serviço. */}
       <footer className="border-t border-line-soft">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-4 text-sm text-fg-muted md:px-8">
           <nav aria-label={T.footerNavLabel} className="flex flex-wrap gap-x-6">
