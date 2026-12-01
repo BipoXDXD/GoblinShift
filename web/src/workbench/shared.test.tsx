@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { peekSharedNames, SHARE_TTL_MS } from "../share/inbox";
+import { peekSharedNames, SHARE_CACHE, SHARE_TTL_MS } from "../share/inbox";
 import { appRoutes, preloadRoutes } from "../test/appRoutes";
 import { catalogHandler } from "../test/catalog";
 import { fakeApi, problemResponse, uploadIdFor, uploadIntentsHandler } from "../test/fakeApi";
@@ -125,13 +125,40 @@ describe("Bancada aberta pelo compartilhamento", () => {
     ).toBeVisible();
   });
 
-  it("não oferece o exemplo enquanto a caixa de entrada ainda está sendo lida", async () => {
-    // A leitura nunca termina: o botão não pode aparecer antes de se saber o que chegou.
-    vi.stubGlobal("caches", { open: () => new Promise<never>(() => undefined) });
-    render();
+  it("informa a leitura pendente e espera a decisão quando os arquivos chegam", async () => {
+    await seedShared(caches, [csv("clientes.csv")], { id: SHARE_ID });
+    const inbox = await caches.open(SHARE_CACHE);
+    let releaseRead: (cache: Cache) => void = () => undefined;
+    const heldRead = new Promise<Cache>((resolve) => {
+      releaseRead = resolve;
+    });
+    vi.spyOn(caches, "open").mockReturnValueOnce(heldRead);
+    const { api } = render();
 
     await screen.findByLabelText("Escolher arquivos");
+    const loading = await screen.findByText("Lendo os arquivos compartilhados.");
+    expect(loading.closest('[role="status"]')).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Arquivos recebidos" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Testar com arquivo de exemplo" })).toBeNull();
+    expect(uploadRequests(api.requests)).toEqual([]);
+    expect(await peekSharedNames(caches, SHARE_ID, Date.now())).toEqual(["clientes.csv"]);
+
+    releaseRead(inbox);
+
+    const received = await screen.findByRole("region", { name: "Arquivos recebidos" });
+    expect(within(received).getByText("clientes.csv")).toBeVisible();
+    expect(screen.queryByText("Lendo os arquivos compartilhados.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Testar com arquivo de exemplo" })).toBeNull();
+    expect(uploadRequests(api.requests)).toEqual([]);
+    expect(await peekSharedNames(caches, SHARE_ID, Date.now())).toEqual(["clientes.csv"]);
+
+    await userEvent.click(within(received).getByRole("button", { name: "Descartar" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Testar com arquivo de exemplo" }),
+    ).toBeVisible();
+    expect(await peekSharedNames(caches, SHARE_ID, Date.now())).toBe("expired");
+    expect(uploadRequests(api.requests)).toEqual([]);
   });
 
   it("ignora o ?exemplo=1 quando a Bancada vem do compartilhamento e limpa o pedido", async () => {
