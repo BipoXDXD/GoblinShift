@@ -14,13 +14,14 @@ import copy
 import dataclasses
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
 from goblinshift.catalog.csv_janitor_v1 import CsvJanitorV1Parameters
+from goblinshift.catalog.csv_janitor_v2 import CsvJanitorV2Parameters
 from goblinshift.catalog.downloads_detox_v1 import DownloadsDetoxV1Parameters
 from goblinshift.catalog.image_forge_v1 import ImageForgeV1Parameters
 from goblinshift.catalog.media_mill_v1 import MediaMillV1Parameters
@@ -31,11 +32,11 @@ from goblinshift.processing.csv_janitor import Limits
 from goblinshift.processing.csv_janitor import recipe as csv_janitor
 
 MIB = 1024 * 1024
-# 1.7: "arquivo comum, 32 MiB". Toda versão declara `max_input_bytes` e a aceitação o aplica a cada
-# entrada pelo tamanho guardado, nunca pelo nome: o envio dá 256 MiB a um nome terminado em .mp4,
-# e só a versão que declara esse teto (Media Mill) aceita a entrada maior (ADR 036). O teste do
-# catálogo confere que o valor é o mesmo `MAX_FILE_BYTES` de `files.limits`.
-COMMON_MAX_INPUT_BYTES = 32 * MIB
+# 1.7: teto do arquivo comum (ADR 062). Toda versão declara `max_input_bytes` e a aceitação o
+# aplica a cada entrada pelo tamanho guardado, nunca pelo nome: o envio dá 256 MiB a um nome
+# terminado em .mp4, e só a versão que declara esse teto (Media Mill) aceita a entrada maior
+# (ADR 036). O teste do catálogo confere que o valor é o mesmo `MAX_FILE_BYTES` de `files.limits`.
+COMMON_MAX_INPUT_BYTES = 50 * MIB
 
 
 class VersionStatus(StrEnum):
@@ -160,16 +161,47 @@ class Catalog:
         return recipe_version.resolve(raw_params)
 
 
+_TABLE_LIMITS = Limits()
+_CSV_JANITOR_LIMITS: Mapping[str, int] = {
+    "max_inputs": csv_janitor.MAX_TABLES,
+    # O teto da tabela, que o executor aplica (D8, ADR 062): limite operacional, fora da
+    # versão. Com o comum, um CSV acima dele subia inteiro para ser rejeitado na execução.
+    "max_input_bytes": _TABLE_LIMITS.table_bytes,
+    **dataclasses.asdict(_TABLE_LIMITS),
+}
+
+_DEPRECATION_NOTICE = timedelta(days=90)
+
+
+def sunset_after_merge(merged_on: date) -> datetime:
+    """Primeiro dia do mês seguinte a (merge + 90 dias), à meia-noite UTC: a regra de 1.6."""
+    last_day = merged_on + _DEPRECATION_NOTICE
+    year, month = (
+        (last_day.year + 1, 1) if last_day.month == 12 else (last_day.year, last_day.month + 1)
+    )
+    return datetime(year, month, 1, tzinfo=UTC)
+
+
+# Último dia de merge da v2 para o qual o Sunset abaixo vale (ADR 067). A data é fixa, sem ler o
+# relógio, para o catálogo e os snapshots não mudarem sozinhos; merge depois disso move o prazo.
+CSV_JANITOR_V2_MERGE_DEADLINE = date(2026, 12, 31)
+CSV_JANITOR_V1_SUNSET = sunset_after_merge(CSV_JANITOR_V2_MERGE_DEADLINE)
+
 CSV_JANITOR_V1 = RecipeVersion(
     recipe_id=csv_janitor.RECIPE_ID,
     version=csv_janitor.VERSION,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
     parameters_model=CsvJanitorV1Parameters,
-    limits={
-        "max_inputs": csv_janitor.MAX_TABLES,
-        "max_input_bytes": COMMON_MAX_INPUT_BYTES,
-        **dataclasses.asdict(Limits()),
-    },
+    limits=_CSV_JANITOR_LIMITS,
+    sunset_at=CSV_JANITOR_V1_SUNSET,
+)
+
+CSV_JANITOR_V2 = RecipeVersion(
+    recipe_id=csv_janitor.RECIPE_ID,
+    version=csv_janitor.VERSION_2,
+    status=VersionStatus.CURRENT,
+    parameters_model=CsvJanitorV2Parameters,
+    limits=_CSV_JANITOR_LIMITS,
 )
 
 _IMAGE_LIMITS = image_forge.Limits()
@@ -204,7 +236,7 @@ DOWNLOADS_DETOX_V1 = RecipeVersion(
 
 _MEDIA_LIMITS = media_mill.Limits()
 
-# `max_input_bytes` sobe o teto por arquivo de 32 MiB para os 256 MiB de vídeo (1.7, ADR 036).
+# `max_input_bytes` sobe o teto por arquivo do comum para os 256 MiB de vídeo (1.7, ADR 036).
 MEDIA_MILL_V1 = RecipeVersion(
     recipe_id=media_mill.RECIPE_ID,
     version=media_mill.VERSION,
@@ -233,7 +265,7 @@ PDF_PRESS_V1 = RecipeVersion(
     parameters_model=PdfPressV1Parameters,
     limits={
         "max_inputs": pdf_press.MAX_INPUTS,
-        # PDF é arquivo comum para o envio (32 MiB); o lote soma até 256 MiB.
+        # PDF é arquivo comum para o envio (teto comum); o lote soma até 256 MiB.
         "max_input_bytes": COMMON_MAX_INPUT_BYTES,
         "max_total_input_bytes": pdf_press.MAX_TOTAL_INPUT_BYTES,
         "max_input_pages": pdf_press.MAX_INPUT_PAGES,
@@ -243,7 +275,16 @@ PDF_PRESS_V1 = RecipeVersion(
     upload_references=upload_references,
 )
 
-CATALOG = Catalog([CSV_JANITOR_V1, IMAGE_FORGE_V1, DOWNLOADS_DETOX_V1, PDF_PRESS_V1, MEDIA_MILL_V1])
+CATALOG = Catalog(
+    [
+        CSV_JANITOR_V1,
+        CSV_JANITOR_V2,
+        IMAGE_FORGE_V1,
+        DOWNLOADS_DETOX_V1,
+        PDF_PRESS_V1,
+        MEDIA_MILL_V1,
+    ]
+)
 
 
 def _field_errors(error: ValidationError) -> list[FieldError]:

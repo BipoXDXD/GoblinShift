@@ -298,7 +298,7 @@ def test_upload_repetido_responde_422_no_campo(
     ("recipe_id", "status"),
     [("csv-janitor", 422), ("image-forge", 422), ("downloads-detox", 422), ("media-mill", 202)],
 )
-def test_arquivo_de_40_mib_com_nome_de_video_so_entra_no_media_mill(
+def test_arquivo_de_60_mib_com_nome_de_video_so_entra_no_media_mill(
     client: TestClient,
     factory: sessionmaker[Session],
     storage: FileStorage,
@@ -306,9 +306,9 @@ def test_arquivo_de_40_mib_com_nome_de_video_so_entra_no_media_mill(
     status: int,
 ) -> None:
     # A extensão .mp4 dá ao envio o teto de vídeo (256 MiB), mas não é fronteira de segurança: o
-    # teto de cada receita (`max_input_bytes`, 32 MiB nas demais) vale na aceitação (ADR 036).
+    # teto de cada receita (`max_input_bytes`, 50 MiB nas demais) vale na aceitação (ADR 036).
     account = Account(factory)
-    size = 40 * 1024 * 1024
+    size = 60 * 1024 * 1024
     item = create_upload(client, account.headers, name="x.mp4", size=size)
     send_content(client, account.headers, item, b"\0" * size)
     before = count_rows(factory)
@@ -465,10 +465,9 @@ def test_versao_atual_nao_traz_o_header_sunset(
     client: TestClient, factory: sessionmaker[Session], storage: FileStorage
 ) -> None:
     account = Account(factory)
+    payload = {**body(ready_inputs(factory, storage, account.id)), "recipe_version": 2}
 
-    response = post_run(
-        client, account, body(ready_inputs(factory, storage, account.id)), str(uuid.uuid4())
-    )
+    response = post_run(client, account, payload, str(uuid.uuid4()))
 
     assert response.status_code == 202
     assert "sunset" not in response.headers
@@ -1322,12 +1321,16 @@ def test_openapi_publica_a_variante_do_catalogo(client: TestClient) -> None:
     operation = spec["paths"][RUNS]["post"]
     schema = operation["requestBody"]["content"]["application/json"]["schema"]
     variants = schema["allOf"][1]["oneOf"]
-    assert [v["properties"]["recipe_id"]["const"] for v in variants] == [
-        "csv-janitor",
-        "image-forge",
-        "downloads-detox",
-        "pdf-press",
-        "media-mill",
+    assert [
+        (v["properties"]["recipe_id"]["const"], v["properties"]["recipe_version"]["const"])
+        for v in variants
+    ] == [
+        ("csv-janitor", 1),
+        ("csv-janitor", 2),
+        ("image-forge", 1),
+        ("downloads-detox", 1),
+        ("pdf-press", 1),
+        ("media-mill", 1),
     ]
     assert schema["unevaluatedProperties"] is False
     assert operation["operationId"] == "createRun"
