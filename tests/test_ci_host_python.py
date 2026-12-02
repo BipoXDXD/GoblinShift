@@ -53,6 +53,7 @@ NOT_HOST_PYTHON = {
     "tests/openobserve/test_alert_firing.py": "integração com OpenObserve e Collector reais",
     "tests/openobserve/test_catalog.py": "compara a configuração com a aplicação",
     "tests/openobserve/test_cli.py": "inclui cenários com OpenObserve e Collector reais",
+    "tests/openobserve/test_collector_auth.py": "integração com OpenObserve e Collector reais",
     "tests/openobserve/test_provision.py": "integração com OpenObserve e Collector reais",
     "tests/openobserve/test_saturation_runbook.py": "exercita a aplicação com uvicorn",
     "tests/openobserve/test_scheduler_round.py": "importa os cenários de integração do agendador",

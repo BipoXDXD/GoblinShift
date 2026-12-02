@@ -1,8 +1,8 @@
 """deploy/app-secrets.sh: os segredos da aplicação estão no lugar antes do deploy seguir.
 
-Gera, uma vez, os que a própria aplicação cria: no `app.env`, o do cursor (3.3) e o do
-`user.hash` (3.7); em arquivo, as chaves do CSRF e do cookie de login (fatia 6, 3.6). Confere os
-que o operador grava (os client secrets do Google e do GitHub). Roda o script de verdade sobre um
+Gera, uma vez, CSRF, cookie de login e OTLP, todos em arquivo (#442, 34a). Confere antes de
+escrever os valores que o operador prepara: cursor, user.hash e client secrets dos provedores.
+Roda o script de verdade sobre um
 diretório temporário com o layout de /srv/goblinshift/secrets, como o release.sh faz na VPS.
 """
 
@@ -16,9 +16,17 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "deploy" / "app-secrets.sh"
-GENERATED = ("GS_CURSOR_SECRET", "GS_USER_HASH_SECRET")
-GENERATED_FILES = ("csrf_secret", "login_cookie_secret")
-OPERATOR_FILES = ("google_client_secret", "github_client_secret")
+GENERATED_FILES = (
+    "csrf_secret",
+    "login_cookie_secret",
+    "otlp_token",
+)
+OPERATOR_FILES = (
+    "cursor_secret",
+    "user_hash_secret",
+    "google_client_secret",
+    "github_client_secret",
+)
 HEX_SECRET = re.compile(r"[0-9a-f]{64}")
 # O container lê com outro UID, dentro do diretório 700 (README, "Segredos do login").
 SECRET_FILE_MODE = 0o644
@@ -59,45 +67,15 @@ def ensure_secrets(env_file: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def entries(env_file: Path) -> dict[str, str]:
-    lines = env_file.read_text().splitlines()
-    return dict(line.split("=", 1) for line in lines)
-
-
 # --- app.env ----------------------------------------------------------------------------------
 
 
-def test_arquivo_sem_quebra_de_linha_final_nao_gruda_o_segredo_na_ultima_linha(
-    env_file: Path,
-) -> None:
-    env_file.write_text("GS_SMTP_HOST=smtp.example.com")
+def test_app_env_nao_recebe_segredo(env_file: Path) -> None:
+    env_file.write_text("GS_SMTP_HOST=smtp.example.com\n")
 
     ensure_secrets(env_file)
 
-    values = entries(env_file)
-    assert values["GS_SMTP_HOST"] == "smtp.example.com"
-    for name in GENERATED:
-        assert HEX_SECRET.fullmatch(values[name]), name
-    assert env_file.read_text().endswith("\n")
-
-
-def test_segredo_existente_e_mantido_e_rodar_de_novo_nao_duplica(env_file: Path) -> None:
-    env_file.write_text(f"GS_CURSOR_SECRET={'c' * 64}\n")
-
-    ensure_secrets(env_file)
-    first = env_file.read_text()
-    ensure_secrets(env_file)
-
-    assert env_file.read_text() == first
-    assert entries(env_file)["GS_CURSOR_SECRET"] == "c" * 64
-    assert sorted(entries(env_file)) == sorted(GENERATED)
-
-
-def test_arquivo_vazio_recebe_os_dois_segredos(env_file: Path) -> None:
-    ensure_secrets(env_file)
-
-    assert sorted(entries(env_file)) == sorted(GENERATED)
-    assert env_file.read_text().splitlines()[0].startswith("GS_")
+    assert env_file.read_text() == "GS_SMTP_HOST=smtp.example.com\n"
 
 
 # --- chaves do servidor em arquivo ------------------------------------------------------------
@@ -202,3 +180,57 @@ def test_mensagem_de_erro_nunca_traz_o_conteudo_de_um_segredo(
     assert result.returncode != 0
     assert canary not in result.stderr
     assert canary not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "name", ("cursor_secret", "user_hash_secret", "google_client_secret", "github_client_secret")
+)
+@pytest.mark.parametrize("case", ("ausente", "vazio", "sem_leitura_da_api"))
+def test_preflight_do_operador_falha_sem_gerar_ou_alterar_arquivos(
+    env_file: Path, secrets_dir: Path, name: str, case: str
+) -> None:
+    # T27 migra estes valores: o helper não pode criar outros e invalidar cursores/user.hash.
+    for migrated in ("cursor_secret", "user_hash_secret"):
+        path = secrets_dir / migrated
+        path.write_bytes(f"valor-anterior-de-teste-${migrated}".encode())
+        path.chmod(SECRET_FILE_MODE)
+    missing = secrets_dir / name
+    if case == "ausente":
+        missing.unlink()
+    elif case == "vazio":
+        missing.write_bytes(b"")
+    else:
+        missing.chmod(OWNER_ONLY_MODE)
+    before = {
+        path.name: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+        for path in secrets_dir.iterdir()
+    }
+
+    result = run_script(env_file)
+
+    assert result.returncode != 0
+    assert name in result.stderr
+    assert {
+        path.name: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+        for path in secrets_dir.iterdir()
+    } == before
+
+
+@pytest.mark.parametrize("name", ("cursor_secret", "user_hash_secret"))
+def test_valor_migrado_pelo_operador_e_preservado_sem_aparecer_na_saida(
+    env_file: Path, secrets_dir: Path, name: str
+) -> None:
+    for migrated in ("cursor_secret", "user_hash_secret"):
+        path = secrets_dir / migrated
+        path.write_bytes(f"valor-anterior-de-teste-${migrated}".encode())
+        path.chmod(SECRET_FILE_MODE)
+    path = secrets_dir / name
+    before = path.read_bytes()
+
+    result = run_script(env_file)
+
+    assert result.returncode == 0, result.stderr
+    assert path.read_bytes() == before
+    assert stat.S_IMODE(path.stat().st_mode) == SECRET_FILE_MODE
+    assert before.decode() not in result.stdout
+    assert before.decode() not in result.stderr

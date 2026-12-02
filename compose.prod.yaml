@@ -6,7 +6,11 @@
 #
 # Executor (fatia 4): o worker e a manutenção falam com o executor-ctl do host pelo socket em
 # /run/goblinshift (grupo gs-exec, GID 61001) e preparam a área de trabalho no filesystem de
-# tamanho fixo /srv/goblinshift/exec-work. Nenhum serviço monta o socket do Docker. A imagem do
+# tamanho fixo /srv/goblinshift/exec-work. Nenhum serviço monta o socket do Docker. O teto de
+# I/O do container gs-exec não cabe neste arquivo: ele não é um serviço daqui, e o nó de bloco
+# é do host (o ctl resolve /dev/block/<major>:<minor> até /dev/loopN na subida). Sai de
+# io_limits em /etc/goblinshift/executor-ctl.json: sem a chave vale o teto sugerido; false
+# desliga de propósito (deploy/executor-ctl/README.md). A imagem do
 # executor (por digest) é a mesma para a API, que a fixa na Run; na produção, quem a define é a
 # release do Coolify (deploy/coolify/release/receiver.py).
 # Sem o ambiente, a aplicação cairia no padrão `development` e pularia as validações de produção
@@ -38,8 +42,9 @@ services:
   api:
     environment:
       <<: *executor-env
-      GS_CURSOR_SECRET: ${GS_CURSOR_SECRET:?segredo obrigatório, variável privada do recurso no Coolify}
-      GS_USER_HASH_SECRET: ${GS_USER_HASH_SECRET:?segredo obrigatório, variável privada do recurso no Coolify}
+      # Chaves HMAC por arquivo (#442, 34a): no `docker inspect` só aparece o caminho.
+      GS_CURSOR_SECRET_FILE: /run/secrets/cursor_secret
+      GS_USER_HASH_SECRET_FILE: /run/secrets/user_hash_secret
       # Login web (fatia 6, 3.6), só na API. Sem uma destas, o Compose recusa o arquivo antes de
       # qualquer comando, e o deploy para antes do `migrate`, sem mexer no banco.
       GS_PUBLIC_ORIGIN: ${GS_PUBLIC_ORIGIN:?variável do recurso no Coolify (https://goblinshift.dev)}
@@ -53,6 +58,8 @@ services:
       GS_LOGIN_COOKIE_SECRET_FILE: /run/secrets/login_cookie_secret
     # Somados ao db_password da base (o Compose funde as listas pelo nome).
     secrets:
+      - cursor_secret
+      - user_hash_secret
       - google_client_secret
       - github_client_secret
       - csrf_secret
@@ -63,13 +70,15 @@ services:
     environment:
       <<: *executor-env
       GS_WORK_ROOT: /var/lib/goblinshift/exec-work
-      GS_USER_HASH_SECRET: ${GS_USER_HASH_SECRET:?segredo obrigatório, variável privada do recurso no Coolify}
+      GS_USER_HASH_SECRET_FILE: /run/secrets/user_hash_secret
+    secrets: [user_hash_secret]
   maintenance:
     <<: *executor-client
     environment:
       <<: *executor-env
       GS_WORK_ROOT: /var/lib/goblinshift/exec-work
-      GS_USER_HASH_SECRET: ${GS_USER_HASH_SECRET:?segredo obrigatório, variável privada do recurso no Coolify}
+      GS_USER_HASH_SECRET_FILE: /run/secrets/user_hash_secret
+    secrets: [user_hash_secret]
   # Ocupação dos filesystems de tamanho fixo para o alerta de disco acima de 85% (3.7 e
   # docker/otel-collector/config.yaml). Só leitura: o Collector só precisa do statfs.
   otel-collector:
@@ -105,6 +114,10 @@ services:
 # operador: a publicação pelo Coolify não as cria, e o deploy/app-secrets.sh só é chamado pelo
 # deploy/release.sh, morto (README, "Segredos do login").
 secrets:
+  cursor_secret:
+    file: ${GS_SECRETS_DIR:?diretório dos segredos no host}/cursor_secret
+  user_hash_secret:
+    file: ${GS_SECRETS_DIR:?diretório dos segredos no host}/user_hash_secret
   google_client_secret:
     file: ${GS_SECRETS_DIR:?diretório dos segredos no host}/google_client_secret
   github_client_secret:
