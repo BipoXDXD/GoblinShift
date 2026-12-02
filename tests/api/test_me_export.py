@@ -11,13 +11,13 @@ from uuid import UUID
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text, update
+from sqlalchemy import insert, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from goblinshift.entrypoints.api import me_export
 from goblinshift.entrypoints.api.dependencies import current_time
 from goblinshift.identity import AuditActor, AuditEventType, AuditOutcome, record_audit_event
-from goblinshift.identity.accounts import MAX_LISTED_KEYS, issue_key_for_admin
+from goblinshift.identity.accounts import MAX_LISTED_KEYS
 from goblinshift.identity.principal import Scope
 from goblinshift.identity.tables import api_key, app_user, web_session
 from goblinshift.platform.db import unit_of_work
@@ -259,11 +259,24 @@ def test_exportacao_le_tudo_numa_transacao_repeatable_read_somente_leitura(
 def test_exportacao_traz_todas_as_chaves_acima_do_teto_da_listagem(
     app: FastAPI, client: TestClient, factory: sessionmaker[Session]
 ) -> None:
-    """O `gs-admin issue-key` não passa pelo teto da sessão; a exportação traz todas (art. 19)."""
+    """Mesmo se a conta legada passar de `MAX_LISTED_KEYS`, a exportação traz todas (art. 19)."""
     owner = new_user(factory)
+    scopes = sorted(scope.value for scope in Scope)
     with unit_of_work(factory) as session:
-        for _ in range(MAX_LISTED_KEYS + 1):
-            issue_key_for_admin(session, owner_id=owner, scopes=frozenset(Scope), now=NOW, days=30)
+        session.execute(
+            insert(api_key),
+            [
+                {
+                    "owner_id": owner,
+                    "public_id": f"exp_key_{idx:04d}",
+                    "secret_hash": idx.to_bytes(32, "big"),
+                    "scopes": scopes,
+                    "created_at": NOW,
+                    "expires_at": NOW + timedelta(days=30),
+                }
+                for idx in range(MAX_LISTED_KEYS + 1)
+            ],
+        )
 
     response = client.get(EXPORT, headers=signed_in(app, owner))
 

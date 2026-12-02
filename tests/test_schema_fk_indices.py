@@ -25,7 +25,13 @@ type FK = tuple[str, tuple[str, ...]]
 # as 7 FKs compostas com `owner_id` estão cobertas por índices das migrações. As duas menos óbvias,
 # `artifact(owner_id, source_artifact_id)` e `run(owner_id, preset_id)`, usam índices parciais
 # `WHERE <coluna> IS NOT NULL` (`artifact_source_artifact_id_idx`, `run_preset_id_idx`).
-_FK_SEM_INDICE: Final[dict[FK, str]] = {}
+_FK_SEM_INDICE: Final[dict[FK, str]] = {
+    ("stored_object", ("attempt_id", "generation")): (
+        "coberta pelo índice parcial stored_object_attempt_id_idx "
+        "(attempt_id WHERE attempt_id IS NOT NULL): attempt.id é PK única, "
+        "então attempt_id já seleciona apenas os objetos daquela tentativa"
+    ),
+}
 
 # Colunas de cada FK, na ordem da constraint.
 _FKS = text(
