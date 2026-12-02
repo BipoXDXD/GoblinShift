@@ -112,6 +112,7 @@ MATRIX: dict[tuple[str, str], Rule] = {
     # A exportação leva o histórico da conta: o mesmo cuidado da exclusão.
     ("GET", f"{API}/me/export"): Rule(Policy.RECENT_SESSION),
     # O aceite dos termos é um ato da pessoa no navegador (ADR 029).
+    ("POST", f"{API}/me/terms/accept"): Rule(Policy.SESSION),
     ("POST", f"{API}/me/terms:accept"): Rule(Policy.SESSION),
     # Chaves pela sessão.
     ("GET", f"{API}/api-keys"): Rule(Policy.SESSION),

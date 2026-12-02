@@ -33,6 +33,7 @@ const LOGIN_FAILED_LOCATION = "/?login_error=failed";
 const TERMS_EXEMPT = new Set([
   "GET /me",
   "GET /me/export",
+  "POST /me/terms/accept",
   "POST /me/terms:accept",
   "DELETE /me",
   "GET /api-keys",
@@ -179,6 +180,7 @@ export class FakeAccount {
       case "GET /me/export":
         await this.#exportAccount(route, principal);
         return true;
+      case "POST /me/terms/accept":
       case "POST /me/terms:accept":
         await this.#acceptTerms(route, principal, request);
         return true;
