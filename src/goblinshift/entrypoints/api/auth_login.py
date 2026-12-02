@@ -69,6 +69,7 @@ from goblinshift.entrypoints.api.problems import ApiProblem, ProblemCode, reques
 from goblinshift.identity import (
     MAX_ANONYMOUS_LOGIN_FAILURES_PER_MINUTE,
     RECENT_AUTH_WINDOW,
+    AuditActor,
     AuditEventType,
     AuditOutcome,
     ExternalIdentity,
@@ -513,6 +514,7 @@ def _record(
         ip=attempt.ip,
         outcome=outcome,
         now=attempt.now,
+        actor=AuditActor.USER,
         request_id=attempt.request_id,
     )
 

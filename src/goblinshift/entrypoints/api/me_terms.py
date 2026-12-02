@@ -28,6 +28,7 @@ from goblinshift.entrypoints.api.problems import (
     session_no_longer_valid_problem,
 )
 from goblinshift.identity import (
+    AuditActor,
     AuditEventType,
     AuditOutcome,
     UnknownAccountError,
@@ -83,6 +84,7 @@ def accept_current_terms(
                     ip=client_ip(request),
                     outcome=AuditOutcome.SUCCESS,
                     now=now,
+                    actor=AuditActor.USER,
                 )
     except UnknownAccountError:
         raise session_no_longer_valid_problem() from None
