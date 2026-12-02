@@ -213,6 +213,7 @@ def record_anonymous_login_failure(
         ip=ip,
         outcome=AuditOutcome.FAILURE,
         now=now,
+        actor=AuditActor.USER,
         request_id=request_id,
     )
     recent = (

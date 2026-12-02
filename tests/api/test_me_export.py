@@ -16,8 +16,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from goblinshift.entrypoints.api import me_export
 from goblinshift.entrypoints.api.dependencies import current_time
-from goblinshift.identity import AuditEventType, AuditOutcome, record_audit_event
-from goblinshift.identity.accounts import MAX_LISTED_KEYS, issue_key
+from goblinshift.identity import AuditActor, AuditEventType, AuditOutcome, record_audit_event
+from goblinshift.identity.accounts import MAX_LISTED_KEYS, issue_key_for_admin
 from goblinshift.identity.principal import Scope
 from goblinshift.identity.tables import api_key, app_user, web_session
 from goblinshift.platform.db import unit_of_work
@@ -58,6 +58,7 @@ def audit(factory: sessionmaker[Session], owner_id: UUID, ip: str) -> None:
             ip=ip,
             outcome=AuditOutcome.SUCCESS,
             now=NOW - timedelta(hours=1),
+            actor=AuditActor.USER,
         )
 
 
@@ -262,7 +263,7 @@ def test_exportacao_traz_todas_as_chaves_acima_do_teto_da_listagem(
     owner = new_user(factory)
     with unit_of_work(factory) as session:
         for _ in range(MAX_LISTED_KEYS + 1):
-            issue_key(session, owner_id=owner, scopes=frozenset(Scope), now=NOW, days=30)
+            issue_key_for_admin(session, owner_id=owner, scopes=frozenset(Scope), now=NOW, days=30)
 
     response = client.get(EXPORT, headers=signed_in(app, owner))
 

@@ -243,6 +243,7 @@ def _account_failure(factory: sessionmaker[Session], now: datetime) -> None:
             ip="203.0.113.7",
             outcome=AuditOutcome.FAILURE,
             now=now,
+            actor=AuditActor.USER,
         )
 
 
