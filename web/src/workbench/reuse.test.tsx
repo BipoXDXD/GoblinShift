@@ -202,7 +202,7 @@ describe("Bancada aberta pela execução (reutilizar parâmetros)", () => {
       `/bancada/csv-janitor?execucao=${RUN_ID}&preset=${PRESET_ID}`,
     );
 
-    expect(await screen.findByText("Parâmetros do preset Clientes do mês.")).toBeVisible();
+    expect(await screen.findByText(/^Parâmetros do preset Clientes do mês\./)).toBeVisible();
     expect(screen.getByLabelText("Colunas sem espaços nas pontas")).toHaveValue("nome");
     expect(
       screenRequests(api.requests).filter((request) => request.url.includes("/runs/")),

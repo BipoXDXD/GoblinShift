@@ -379,7 +379,7 @@ describe("Bancada aberta com um preset", () => {
   it("pré-preenche os parâmetros e diz de qual preset vieram", async () => {
     setup(`/bancada/csv-janitor?preset=${PRESET_ID}`);
 
-    expect(await screen.findByText("Parâmetros do preset Clientes do mês.")).toBeVisible();
+    expect(await screen.findByText(/^Parâmetros do preset Clientes do mês\./)).toBeVisible();
     expect(screen.getByLabelText("Delimitador dos arquivos de saída")).toHaveValue(";");
     expect(screen.getByLabelText("Colunas sem espaços nas pontas")).toHaveValue("nome");
   });
@@ -389,7 +389,9 @@ describe("Bancada aberta com um preset", () => {
       [`GET /api/v1/presets/${PRESET_ID}`]: () => jsonResponse(presetBody({ recipe_version: 1 })),
     });
 
-    expect(await screen.findByText("Parâmetros do preset Clientes do mês.")).toBeVisible();
+    const notice = await screen.findByText(/^Parâmetros do preset Clientes do mês\./);
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
     expect(screen.getByLabelText("Colunas sem espaços nas pontas")).toHaveValue("nome");
     // Os campos da v2 ficam nos defaults dela.
     expect(screen.getByLabelText("Codificação dos arquivos de entrada")).toHaveValue("utf-8");
@@ -413,7 +415,9 @@ describe("Bancada aberta com um preset", () => {
         ),
     });
 
-    expect(await screen.findByText("Parâmetros do preset Clientes do mês.")).toBeVisible();
+    const notice = await screen.findByText(/^Parâmetros do preset Clientes do mês\./);
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
     expect(screen.getByRole("textbox", { name: "Prefixo da numeração" })).toHaveValue("foto");
     expect(screen.getByRole("combobox", { name: "Organização em pastas" })).toHaveValue("none");
     expect(screen.getByRole("checkbox", { name: "Remover arquivos repetidos" })).not.toBeChecked();
@@ -432,15 +436,16 @@ describe("Bancada aberta com um preset", () => {
     });
     await screen.findByText("Carregando o preset.");
     const regionsBefore = screen.getAllByRole("status");
+    const notice = `${TEXT.presets.loaded("Clientes do mês")} ${TEXT.workbench.olderVersionLoaded(1)}`;
 
     release();
 
     // O leitor de tela só anuncia a mudança numa região que já conhecia: o texto entra num nó
     // que existia (vazio) desde o "Carregando", e não num nó novo que já nasce com ele.
     await waitFor(() => {
-      expect(statusWith("Parâmetros do preset Clientes do mês.")).toHaveLength(1);
+      expect(statusWith(notice)).toHaveLength(1);
     });
-    expect(regionsBefore).toContain(statusWith("Parâmetros do preset Clientes do mês.")[0]);
+    expect(regionsBefore).toContain(statusWith(notice)[0]);
   });
 
   it("o aviso de origem entra na região vazia só depois do atraso do anúncio", async () => {
@@ -456,7 +461,7 @@ describe("Bancada aberta com um preset", () => {
     });
     await screen.findByText("Carregando o preset.");
     installAnnounceClock();
-    const notice = "Parâmetros do preset Clientes do mês.";
+    const notice = `${TEXT.presets.loaded("Clientes do mês")} ${TEXT.workbench.olderVersionLoaded(1)}`;
 
     release();
     await untilFakeClock(() => {
@@ -606,7 +611,7 @@ describe("Bancada aberta com um preset", () => {
       client: api.client,
     });
     const user = userEvent.setup();
-    expect(await screen.findByText("Parâmetros do preset Clientes do mês.")).toBeVisible();
+    expect(await screen.findByText(/^Parâmetros do preset Clientes do mês\./)).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Páginas por parte" })).toHaveValue("5");
 
     await user.upload(

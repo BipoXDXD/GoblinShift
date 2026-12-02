@@ -207,6 +207,7 @@ export const CATALOG_BODY = {
             name_mode: "preserve",
             name_prefix: "file",
           },
+          system_presets: NO_SYSTEM_PRESETS,
           parameters_schema: {
             type: "object",
             properties: {
@@ -296,6 +297,7 @@ export const CATALOG_BODY = {
             select: null,
             strip_metadata: true,
           },
+          system_presets: NO_SYSTEM_PRESETS,
           parameters_schema: {
             type: "object",
             properties: {
@@ -392,6 +394,7 @@ export const CATALOG_BODY = {
             trim_end_ms: null,
             trim_start_ms: 0,
           },
+          system_presets: NO_SYSTEM_PRESETS,
           parameters_schema: {
             type: "object",
             allOf: [
