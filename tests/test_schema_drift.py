@@ -20,19 +20,6 @@ from tests.schema_snapshot import schema_snapshot
 
 pytestmark = pytest.mark.integration
 
-# Primeira publicação (PR #557): exatamente estas oito constraints aguardam
-# VALIDATE na publicação posterior do #503. Nenhuma outra diferença é admitida.
-EXPANSION_NOT_VALID = {
-    ("stored_object", "stored_object_attempt_id_fkey"),
-    ("stored_object", "stored_object_attempt_generation_check"),
-    ("run", "run_stop_reason_check"),
-    ("run", "run_error_code_check"),
-    ("attempt", "attempt_error_code_check"),
-    ("run_input", "run_input_error_code_check"),
-    ("account_quota", "account_quota_input_bytes_per_24h_ceiling_check"),
-    ("capacity_pool", "capacity_pool_max_amount_ceiling_check"),
-}
-
 
 def test_banco_migrado_tem_o_mesmo_ddl_do_metadata(engine: Engine) -> None:
     with engine.connect() as conn:
@@ -46,14 +33,5 @@ def test_banco_migrado_tem_o_mesmo_ddl_do_metadata(engine: Engine) -> None:
     # Sem isto, dois retratos vazios (schema errado, filtro quebrado) passariam como iguais.
     assert {table for table, _ in migrado.columns} == set(metadata.tables)
     assert modelo.columns == migrado.columns
-    assert {key for key, (_, valid) in migrado.constraints.items() if not valid} == (
-        EXPANSION_NOT_VALID
-    )
-    expected_constraints = dict(modelo.constraints)
-    for key in EXPANSION_NOT_VALID:
-        definition, valid = expected_constraints[key]
-        assert valid is True
-        assert not definition.endswith(" NOT VALID")
-        expected_constraints[key] = (f"{definition} NOT VALID", False)
-    assert expected_constraints == migrado.constraints
+    assert modelo.constraints == migrado.constraints
     assert modelo.indexes == migrado.indexes

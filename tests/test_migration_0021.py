@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import IntegrityError
 
 from goblinshift.platform.db import make_engine
 from goblinshift.platform.settings import Settings
@@ -126,3 +127,29 @@ def test_0035_cria_as_constraints_sem_validar_nem_mexer_no_legado(
         seeded["generation_only"]: (None, 3),
         seeded["intact"]: (attempt_id, 2),
     }
+
+
+def test_0038_recusa_legado_sem_alterar_valores(db_settings: Settings, engine: Engine) -> None:
+    seeded = seed_legacy(db_settings, engine)
+    ids = [seeded[name] for name in OBJECTS]
+    before = pairs(engine, ids)
+    run_migrations(db_settings, "0035")
+
+    with pytest.raises(IntegrityError):
+        run_migrations(db_settings, "0038")
+
+    assert pairs(engine, ids) == before
+    assert validated(engine) == dict.fromkeys(CONSTRAINTS, False)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0037"
+
+
+def test_0038_valida_par_correto_sem_reescrever(db_settings: Settings, engine: Engine) -> None:
+    at_0032(db_settings)
+    with engine.begin() as conn:
+        owner, attempt_id = new_attempt(conn, generation=2)
+        object_id = new_object(conn, owner, attempt_id, 2)
+    before = pairs(engine, [object_id])
+    run_migrations(db_settings, "0038")
+    assert validated(engine) == dict.fromkeys(CONSTRAINTS, True)
+    assert pairs(engine, [object_id]) == before
