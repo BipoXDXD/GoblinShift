@@ -211,6 +211,10 @@ def test_tendencia_devolve_a_maior_sequencia_entre_os_acumulos() -> None:
     assert result == 2
 
 
+def _count_step(key: str, value: int) -> Callable[[], dict[str, int]]:
+    return lambda: {key: value}
+
+
 def test_volta_grava_a_tendencia_no_span(
     provider: TracerProvider, exporter: InMemorySpanExporter
 ) -> None:
@@ -218,7 +222,7 @@ def test_volta_grava_a_tendencia_no_span(
     for value in (1, 2, 3, 4):
         run_cycles(
             provider.get_tracer("t"),
-            (("execuções", lambda value=value: {"runs_to_delete": value}),),
+            (("execuções", _count_step("runs_to_delete", value)),),
             trend=trend,
         )
 
@@ -238,7 +242,7 @@ def test_tres_voltas_de_acumulo_logam_o_alerta_com_a_chave(
     for value in (1, 2, 3, 4):
         run_cycles(
             provider.get_tracer("t"),
-            (("execuções", lambda value=value: {"uploads_to_delete": value}),),
+            (("execuções", _count_step("uploads_to_delete", value)),),
             trend=trend,
         )
 

@@ -77,10 +77,10 @@ def test_combinacao_invalida_vira_erro_na_raiz(raw: dict[str, Any]) -> None:
     assert error_locations(raw) == [""]
 
 
-def test_versao_atual_publica_os_limites_de_1_5_e_1_7() -> None:
+def test_v1_deprecated_publica_os_limites_de_1_5_e_1_7() -> None:
     version = CATALOG.get_version("media-mill", 1)
 
-    assert version.status is VersionStatus.CURRENT
+    assert version.status is VersionStatus.DEPRECATED
     assert version.limits == {
         "max_inputs": 5,
         "max_input_bytes": 256 * MIB,

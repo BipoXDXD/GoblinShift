@@ -129,7 +129,13 @@ from goblinshift.identity.accounts import (
     list_accounts,
     list_pending_accounts,
 )
-from goblinshift.platform.db import ADMIN_POOL, make_engine, make_session_factory, unit_of_work
+from goblinshift.platform.db import (
+    ADMIN_POOL,
+    make_engine,
+    make_session_factory,
+    transaction_now,
+    unit_of_work,
+)
 from goblinshift.platform.settings import MissingSecretError, Settings
 from goblinshift.platform.telemetry import (
     UserHasher,

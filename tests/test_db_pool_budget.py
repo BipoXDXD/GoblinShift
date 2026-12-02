@@ -9,7 +9,7 @@ import argparse
 import ast
 import json
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -116,7 +116,7 @@ def _serve(process: Any) -> None:
 
 def _compose_admin_cli() -> None:
     args = argparse.Namespace(command=lambda _args, _context: 0)
-    admin_cli._run_command(args, clock=lambda: 0.0)
+    admin_cli._run_command(args, clock=lambda: 0.0, now=lambda: datetime(2026, 1, 1, tzinfo=UTC))
 
 
 @pytest.mark.parametrize(
