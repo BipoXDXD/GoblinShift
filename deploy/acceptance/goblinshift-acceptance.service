@@ -37,6 +37,8 @@ ReadWritePaths=/srv/goblinshift/exec-work
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+# O resolvedor do teto de I/O precisa dos aliases do udev, não dos dispositivos reais.
+BindReadOnlyPaths=-/dev/block
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

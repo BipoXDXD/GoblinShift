@@ -14,11 +14,15 @@ interface SharedFilesPromptProps {
 
 /**
  * Os arquivos que chegaram pelo "Compartilhar", antes de qualquer envio (ADR 064): a pessoa vê os
- * nomes e escolhe enviar ou descartar. Sem arquivos pendentes, não aparece.
+ * nomes e escolhe enviar ou descartar. Durante a leitura, avisa que espera pela caixa de entrada.
  */
 export function SharedFilesPrompt({ shared, onDone }: SharedFilesPromptProps): ReactElement | null {
   if (shared.pending.length === 0) {
-    return null;
+    return shared.reading ? (
+      <p role="status" className="rounded-lg border border-line-soft bg-surface p-4 text-fg-muted">
+        {T.loading}
+      </p>
+    ) : null;
   }
   return <PendingFiles shared={shared} onDone={onDone} />;
 }

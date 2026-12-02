@@ -72,6 +72,7 @@ STEP_COUNTS: dict[str, str] = {
     "expire_unused_uploads": "unused_uploads_expired",
     "expire_artifacts": "artifacts_expired",
     "purge_deleted_objects": "objects_purged",
+    "retry_file_removals": "file_removals_retried",
     "reconcile_capacity": "capacity_pools_corrected",
     "delete_expired_idempotency_records": "idempotency_records_removed",
     "forget_upload_request_keys": "upload_request_keys_forgotten",

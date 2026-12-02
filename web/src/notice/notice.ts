@@ -53,7 +53,7 @@ const noticeSchema = z
     until: isoInstant.optional(),
   })
   .refine((notice) => notice.until === undefined || notice.until > notice.from, {
-    message: "until precisa vir depois de from",
+    error: "until precisa vir depois de from",
     path: ["until"],
   });
 
