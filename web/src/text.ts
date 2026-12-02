@@ -278,6 +278,12 @@ export const TEXT = {
       remove: "Remover",
       announceReady: (name: string) => `${name} enviado.`,
       announceFailed: (name: string) => `Falha ao enviar ${name}.`,
+      // `errors[].code` do 422 do envio do conteúdo; o front não conhece o teto comum em bytes.
+      contentErrors: {
+        // Formatos que `processing/media_mill/signature.py` reconhece; MKV (DocType `matroska`) não.
+        signature_mismatch: "Arquivos grandes só são aceitos se forem vídeo MP4, MOV ou WebM.",
+        size_mismatch: "O arquivo chegou com tamanho diferente do esperado. Envie de novo.",
+      },
     },
     removal: {
       titleOne: (name: string) => `Remover ${name}?`,
@@ -428,7 +434,7 @@ export const TEXT = {
         records: "Registros",
         pages: "Páginas",
         audio: "Áudio",
-        formats: { jpeg: "JPEG", png: "PNG", mpo: "MPO" },
+        formats: { jpeg: "JPEG", png: "PNG", mpo: "MPO", webp: "WebP", gif: "GIF" },
         codecs: {
           aac: "AAC",
           pcm_s16le: "PCM 16 bits",
@@ -952,6 +958,12 @@ export const TEXT = {
       revoking: "Revogando chave…",
       revoked: (publicId: string) => `Chave ${publicId} revogada.`,
       notFound: "Chave não encontrada. Ela pode já ter sido revogada; a lista foi atualizada.",
+    },
+    export: {
+      heading: "Seus dados",
+      body: "Um arquivo JSON com o que a conta guarda: perfil, termos aceitos, limites e uso, chaves e sessões (sem segredos), eventos de segurança, execuções e presets.",
+      download: "Baixar meus dados (JSON)",
+      downloading: "Preparando…",
     },
     deletion: {
       heading: "Excluir conta",

@@ -36,13 +36,12 @@ from datetime import datetime, timedelta
 from typing import NoReturn
 from uuid import UUID
 
-import psycopg.errors
 from sqlalchemy import func, insert, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from goblinshift import capacity, presets
+from goblinshift import capacity, identity, presets
 from goblinshift.catalog import (
     CATALOG,
     FieldError,
@@ -55,6 +54,7 @@ from goblinshift.catalog import (
 from goblinshift.files import objects
 from goblinshift.files.states import HolderKind
 from goblinshift.files.uploads import ReadyUpload, lock_ready_uploads
+from goblinshift.platform.db import is_lock_timeout
 from goblinshift.processing.executor.report_file import REPORT_MAX_BYTES
 from goblinshift.processing.output_dir import DEFAULT_MAX_BYTES
 from goblinshift.processing.packaging import PackageLimits
@@ -300,6 +300,9 @@ def accept_run(
         replay = _find_live_record(session, owner_id, key, digest)
         if replay is not None:
             return replay
+        # Depois do replay (a Run já aceita continua valendo) e antes da fila: o bloqueio ou a
+        # exclusão confirmados enquanto esta aceitação esperava a recusam aqui.
+        identity.lock_active_account(session, owner_id)
         if validated.preset_id is not None:
             presets.hold_for_run(session, owner_id, validated.preset_id)
         _lock_global_queue(session)
@@ -401,7 +404,7 @@ def _lock_global_queue(session: Session) -> None:
     try:
         session.execute(select(func.pg_advisory_xact_lock(ADVISORY_CLASS_QUEUE, QUEUE_LOCK_OBJECT)))
     except OperationalError as error:
-        if isinstance(error.orig, psycopg.errors.LockNotAvailable):
+        if is_lock_timeout(error):
             raise QueueFullError("fila global ocupada") from None
         raise
     waiting = session.execute(

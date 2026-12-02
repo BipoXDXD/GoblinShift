@@ -29,8 +29,7 @@ from datetime import datetime, timedelta
 from functools import partial
 
 from sqlalchemy import ColumnElement, and_, func, select
-from sqlalchemy.exc import DBAPIError, OperationalError
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from goblinshift import capacity
@@ -43,9 +42,14 @@ from goblinshift.files.missing import (
     sweep_missing_objects,
 )
 from goblinshift.files.objects import holders_with_open_uses, release_expired_downloads
-from goblinshift.files.retention import file_backlog, remove_file_after_commit
+from goblinshift.files.retention import (
+    file_backlog,
+    file_removals_pending,
+    remove_files_after_commit,
+)
 from goblinshift.files.states import HolderKind
 from goblinshift.files.storage import FileStorage, ObjectTamperedError
+from goblinshift.platform.db import is_connection_lost, sqlstate_of
 from goblinshift.platform.telemetry import exception_fields
 from goblinshift.runs import retention as run_retention
 from goblinshift.runs.lifecycle import (
@@ -102,10 +106,9 @@ STEPS_SKIPPED = "steps_skipped"
 # (nome anterior aos downloads, mantido com o mesmo significado) e downloads além do lease.
 RUN_HOLDS_RELEASED = "holds_released"
 DOWNLOAD_HOLDS_RELEASED = "download_holds_released"
-# SQLSTATE de conexão (classe 08) e de servidor parando (admin_shutdown, crash_shutdown,
-# cannot_connect_now): o banco não vai responder ao passo seguinte desta volta.
-_CONNECTION_EXCEPTION_CLASS = "08"
-_SERVER_STOPPING_SQLSTATES = frozenset({"57P01", "57P02", "57P03"})
+# Idade mínima da linha da outbox de remoção antes da repetição: a remoção em curso, entre o commit
+# de quem registrou a chave e o `unlink`, termina bem antes disso.
+FILE_REMOVAL_RETRY_AFTER = timedelta(minutes=1)
 
 
 @dataclass(frozen=True)
@@ -175,7 +178,7 @@ class _CycleOutcome:
     def _record_failure(self, step: _Step, error: Exception) -> None:
         log_step_failure(step.name, error)
         self.failed += 1
-        if self.connection_lost_in is None and is_connection_error(error):
+        if self.connection_lost_in is None and is_connection_lost(error):
             self.connection_lost_in = step.name
 
     def finish(self) -> dict[str, int]:
@@ -204,29 +207,6 @@ def _log_items_left(step: str, items_left: int) -> None:
     logger.info(
         "parada pedida; itens restantes do passo pulados",
         extra={"fields": {"step": step, "items_left": items_left}},
-    )
-
-
-def is_connection_error(error: Exception) -> bool:
-    """Erro de conexão: repetir o banco noutro passo só esperaria o `connect_timeout` de novo.
-
-    Conexão que o pool invalidou, pool esgotado (`TimeoutError` do SQLAlchemy, que não é
-    `DBAPIError`: o pool desiste antes de pedir conexão, e o passo seguinte esperaria o
-    `pool_timeout` de novo), ou `OperationalError` sem SQLSTATE (o `connect` recusado ou sem
-    resposta) ou com SQLSTATE de conexão ou de servidor parando. `statement_timeout` (57014)
-    também chega como `OperationalError`, mas o banco respondeu: os outros passos seguem.
-    """
-    if isinstance(error, PoolTimeoutError):
-        return True
-    if isinstance(error, DBAPIError) and error.connection_invalidated:
-        return True
-    if not isinstance(error, OperationalError):
-        return False
-    sqlstate: str | None = getattr(error.orig, "sqlstate", None)
-    return (
-        sqlstate is None
-        or sqlstate.startswith(_CONNECTION_EXCEPTION_CLASS)
-        or sqlstate in _SERVER_STOPPING_SQLSTATES
     )
 
 
@@ -263,8 +243,8 @@ class Maintenance:
         self._candidates_left_on_disk = 0
         # Arquivos que a retenção tirou de uso e não conseguiu remover do disco no ciclo em curso.
         # Em atributo porque vêm de dois passos (uploads incompletos e expurgo): a contagem de um
-        # não some se o outro falhar. Com o banco já confirmado, nada repete a remoção: o alerta de
-        # causa lê isto (3.7).
+        # não some se o outro falhar. A chave fica na outbox, e `retry_file_removals` a repete nas
+        # voltas seguintes; o alerta de causa lê o que continua pendente (`file_removals_pending`).
         self._files_left_on_disk = 0
 
     def run_cycle(self, should_stop: Callable[[], bool] = _never) -> dict[str, int]:
@@ -329,6 +309,7 @@ class Maintenance:
             _Step("expire_unused_uploads", self.expire_unused_uploads),
             _Step("expire_artifacts", self.expire_artifacts),
             _Step("purge_deleted_objects", self.purge_deleted_objects),
+            _Step("retry_file_removals", self.retry_file_removals),
             # Depois do expurgo: o que acabou de ser liberado já sai das somas dos pools.
             _Step("reconcile_capacity", self.reconcile_capacity),
             # A ordem importa: a Run sai antes das linhas de arquivos que o histórico dela
@@ -442,18 +423,18 @@ class Maintenance:
         o lote segue para a próxima tentativa. Erro de conexão sobe: o passo falha e o ciclo pula
         os passos de banco restantes, que só esperariam o `connect_timeout` de novo. O
         `TimeoutError` do pool não é `DBAPIError`, então o `except` abaixo nem o vê e ele sobe do
-        mesmo jeito, que é o que `is_connection_error` pede: não há o que isolar sem conexão.
+        mesmo jeito, que é o que `is_connection_lost` pede: não há o que isolar sem conexão.
         """
         try:
             return self._lease_still_expired(expired)
         except DBAPIError as error:
-            if is_connection_error(error):
+            if is_connection_lost(error):
                 raise
             fields = {
                 "attempt_id": str(expired.attempt_id),
                 "run_id": str(expired.run_id),
                 "error_type": type(error).__name__,
-                "sqlstate": getattr(error.orig, "sqlstate", None),
+                "sqlstate": sqlstate_of(error),
             }
             logger.warning(
                 "releitura do lease falhou; executor não é parado neste ciclo",
@@ -594,9 +575,9 @@ class Maintenance:
             )
             if keys is None:
                 continue
-            for key in keys:
-                if not remove_file_after_commit(self._storage, key):
-                    self._candidates_left_on_disk += 1
+            with self._factory() as session:
+                left = remove_files_after_commit(session, self._storage, keys)
+            self._candidates_left_on_disk += len(left)
             discarded += 1
         return {"candidates_discarded": discarded}
 
@@ -701,6 +682,20 @@ class Maintenance:
             "purge_limit_reached": int(report.limit_reached),
         }
 
+    def retry_file_removals(self) -> dict[str, int]:
+        """Repete a remoção do que ficou na outbox: queda ou recusa do disco depois do commit."""
+        with self._factory() as session:
+            retry = file_retention.retry_file_removals(
+                session,
+                self._storage,
+                older_than=FILE_REMOVAL_RETRY_AFTER,
+                limit=self._config.retention_batch_size,
+            )
+        return {
+            "file_removals_retried": retry.removed,
+            "file_removals_retry_failed": len(retry.failed_keys),
+        }
+
     def reconcile_capacity(self) -> dict[str, int]:
         with self._factory() as session:
             reconciled = file_retention.reconcile_capacity(session, limit=self._config.batch_size)
@@ -765,7 +760,7 @@ class Maintenance:
                 extra={"fields": {"alert": "missing_sweep_failed"}},
             )
             failed = {**_sweep_counts(MissingSweep.idle()), "missing_sweep_failed": 1}
-            if is_connection_error(error):
+            if is_connection_lost(error):
                 raise _StepFailedWithCountsError(error, failed) from error
             return failed
         self._missing_resume_after = sweep.resume_after
@@ -886,6 +881,7 @@ class Maintenance:
             return {
                 **history_backlog(session, now),
                 **file_backlog(session, now),
+                "file_removals_pending": file_removals_pending(session),
                 "reservations_to_remove": capacity.released_backlog(session, now),
                 "runs_stuck_stopping": stuck,
                 "storage_global_reserved_bytes": storage.storage_reserved_bytes,
@@ -997,11 +993,10 @@ def log_step_failure(step: str, error: Exception) -> None:
     e o filtro do processo (`omit_exception_detail`) tira o texto dela do traceback, seja ou não
     erro de banco.
     """
-    driver_error = getattr(error, "orig", error)
     fields = {
         "step": step,
         "error_type": type(error).__name__,
-        "sqlstate": getattr(driver_error, "sqlstate", None),
+        "sqlstate": sqlstate_of(error),
     }
     logger.exception("passo da manutenção falhou", extra={"fields": fields})
 

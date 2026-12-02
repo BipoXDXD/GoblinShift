@@ -32,6 +32,10 @@ await preloadRoutes("/bancada/csv-janitor");
 
 const csv = (name: string) => new File(["a,b\n1,2\n"], name, { type: "text/csv" });
 
+function descriptionContaining(text: string): RegExp {
+  return new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+}
+
 type RunsHandler = (request: Request) => Response | Promise<Response> | null;
 
 const acceptedRun = () =>
@@ -1232,7 +1236,7 @@ describe("Bancada: colar arquivos", () => {
       );
     });
     expect(screen.getByLabelText("Escolher arquivos")).toHaveAccessibleDescription(
-      expect.stringContaining(message),
+      descriptionContaining(message),
     );
     expect(uploadIntents(api.requests)).toHaveLength(0);
     expect(screen.getByText("Nenhum arquivo escolhido")).toBeInTheDocument();
@@ -1293,7 +1297,7 @@ describe("Bancada: pasta inteira", () => {
       expect(statusWith(message)).toBe(true);
     });
     expect(screen.getByLabelText("Escolher arquivos")).toHaveAccessibleDescription(
-      expect.stringContaining(message),
+      descriptionContaining(message),
     );
     expect(uploadIntents(api.requests)).toHaveLength(0);
     expect(screen.getByText("Nenhum arquivo escolhido")).toBeInTheDocument();
@@ -1312,7 +1316,7 @@ describe("Bancada: pasta inteira", () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText("Escolher arquivos")).toHaveAccessibleDescription(
-        expect.stringContaining("A pasta tem mais de 5 arquivos"),
+        descriptionContaining("A pasta tem mais de 5 arquivos"),
       );
     });
     expect(uploadIntents(api.requests)).toHaveLength(0);
@@ -1359,7 +1363,7 @@ describe("Bancada: pasta inteira", () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText("Escolher arquivos")).toHaveAccessibleDescription(
-        expect.stringContaining(
+        descriptionContaining(
           "A pasta não tem arquivos para enviar. 1 arquivo(s) oculto(s) ou de sistema ficaram de fora.",
         ),
       );
@@ -1409,7 +1413,7 @@ describe("Bancada: pasta inteira", () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText("Escolher arquivos")).toHaveAccessibleDescription(
-        expect.stringContaining(
+        descriptionContaining(
           "A pasta tem pastas e itens demais para ler de uma vez. Escolha uma pasta menor ou os arquivos um a um.",
         ),
       );
@@ -1433,7 +1437,7 @@ describe("Bancada: pasta inteira", () => {
     await user.upload(screen.getByLabelText("Escolher pasta"), six);
 
     expect(screen.getByLabelText("Escolher arquivos")).toHaveAccessibleDescription(
-      expect.stringContaining("A pasta tem mais de 5 arquivos"),
+      descriptionContaining("A pasta tem mais de 5 arquivos"),
     );
     expect(uploadIntents(api.requests)).toHaveLength(0);
   });

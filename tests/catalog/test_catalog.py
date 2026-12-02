@@ -12,6 +12,7 @@ from goblinshift.catalog import (
     Catalog,
     InvalidParametersError,
     RecipeVersionRetiredError,
+    SystemPreset,
     UnknownRecipeVersionError,
     VersionStatus,
 )
@@ -255,6 +256,7 @@ def test_catalogo_lista_as_receitas_implementadas() -> None:
         ("csv-janitor", 1),
         ("csv-janitor", 2),
         ("image-forge", 1),
+        ("image-forge", 2),
         ("downloads-detox", 1),
         ("pdf-press", 1),
         ("media-mill", 1),
@@ -373,6 +375,120 @@ def test_detox_recusa_com_preserve_outro_name_prefix() -> None:
         CATALOG.resolve("downloads-detox", 1, {"name_mode": "preserve", "name_prefix": "doc"})
 
 
+# Ajustes prontos do sistema (D2/D3 do plano de paridade): dado do catálogo, só leitura.
+
+
+@pytest.mark.parametrize(
+    ("key", "name"),
+    [
+        ("web-1600", "Web 1600"),
+        ("email-1024", "E-mail 1024"),
+        ("redes-1080", "Redes 1080"),
+    ],
+    ids=["web", "email", "redes"],
+)
+def test_ajuste_pronto_da_v2_preserva_o_nome_do_produto(key: str, name: str) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+    [preset] = [preset for preset in v2.system_presets if preset.key == key]
+
+    assert preset.name == name
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        (
+            "web-1600",
+            {"fit": "contain", "max_width": 1600, "max_height": 1600},
+        ),
+        (
+            "email-1024",
+            {"fit": "contain", "max_width": 1024, "max_height": 1024},
+        ),
+        (
+            "redes-1080",
+            {"fit": "cover", "max_width": 1080, "max_height": 1080},
+        ),
+    ],
+    ids=["web", "email", "redes"],
+)
+def test_ajuste_pronto_da_v2_fixa_ajuste_e_caixa(key: str, expected: dict[str, object]) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+    [preset] = [preset for preset in v2.system_presets if preset.key == key]
+
+    resolved = v2.resolve(preset.parameters)
+
+    assert {field: resolved[field] for field in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("web-1600", {"output_format": "webp", "webp_quality": 80}),
+        ("email-1024", {"output_format": "jpeg", "jpeg_quality": 80}),
+        ("redes-1080", {"output_format": "jpeg", "jpeg_quality": 85}),
+    ],
+    ids=["web", "email", "redes"],
+)
+def test_ajuste_pronto_da_v2_fixa_formato_e_qualidade(
+    key: str, expected: dict[str, object]
+) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+    [preset] = [preset for preset in v2.system_presets if preset.key == key]
+
+    resolved = v2.resolve(preset.parameters)
+
+    assert {field: resolved[field] for field in expected} == expected
+
+
+def test_ajustes_prontos_da_v2_saem_na_ordem_do_produto() -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+
+    assert [preset.key for preset in v2.system_presets] == ["web-1600", "email-1024", "redes-1080"]
+
+
+def test_versoes_sem_ajustes_prontos_ficam_com_a_tupla_vazia() -> None:
+    assert CATALOG.get_version("image-forge", 1).system_presets == ()
+
+
+@pytest.mark.parametrize(
+    ("presets", "message"),
+    [
+        (
+            (SystemPreset("a", "A", {}), SystemPreset("a", "B", {})),
+            "chave de ajuste pronto repetida",
+        ),
+        (
+            (SystemPreset("a", "A", {}), SystemPreset("b", "A", {})),
+            "nome de ajuste pronto repetido",
+        ),
+    ],
+    ids=["chave", "nome"],
+)
+def test_ajuste_pronto_repetido_e_recusado_no_import(
+    presets: tuple[SystemPreset, ...], message: str
+) -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+
+    with pytest.raises(ValueError, match=message):
+        replace(v2, system_presets=presets)
+
+
+def test_ajuste_pronto_com_parametros_invalidos_e_recusado_pelo_modelo_da_versao() -> None:
+    v2 = CATALOG.get_version("image-forge", 2)
+
+    with pytest.raises(InvalidParametersError) as raised:
+        replace(v2, system_presets=(SystemPreset("a", "A", {"max_width": 0}),))
+
+    assert [error.location for error in raised.value.errors] == [("max_width",)]
+
+
+@pytest.mark.parametrize("key", ["", "Web-1600", "web 1600", "-web", "web-", "web--1600", "wéb"])
+def test_chave_de_ajuste_pronto_fora_do_formato_de_slug_e_recusada(key: str) -> None:
+    with pytest.raises(ValueError, match="chave de ajuste pronto fora do formato"):
+        SystemPreset(key, "A", {})
+
+
 # --- csv-janitor v2 (plano de paridade, Tarefa 5) --------------------------------------------
 
 
@@ -401,6 +517,8 @@ def test_csv_janitor_v1_recusa_opcao_da_v2_no_campo() -> None:
         (date(2026, 11, 30), datetime(2027, 3, 1, tzinfo=UTC)),
         # Um dia depois, merge + 90 dias já é 01/03: o Sunset passa a 1º de abril.
         (date(2026, 12, 1), datetime(2027, 4, 1, tzinfo=UTC)),
+        # Merge + 90 dias cai em 14/12: o Sunset é 1º de janeiro do ano seguinte.
+        (date(2026, 9, 15), datetime(2027, 1, 1, tzinfo=UTC)),
         # Virada do ano.
         (date(2026, 10, 15), datetime(2027, 2, 1, tzinfo=UTC)),
     ],
@@ -408,7 +526,10 @@ def test_csv_janitor_v1_recusa_opcao_da_v2_no_campo() -> None:
 def test_sunset_e_o_primeiro_dia_do_mes_seguinte_a_merge_mais_90_dias(
     merged_on: date, sunset: datetime
 ) -> None:
-    assert sunset_after_merge(merged_on) == sunset
+    actual = sunset_after_merge(merged_on)
+
+    assert actual == sunset
+    assert (actual.date() - merged_on).days >= 90
 
 
 def test_sunset_da_csv_janitor_v1_segue_a_regra_a_partir_do_prazo_de_merge() -> None:

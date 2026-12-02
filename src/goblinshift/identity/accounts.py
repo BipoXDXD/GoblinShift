@@ -64,6 +64,9 @@ class Account:
     display_name: str
     issuer: str
     accepted_terms: AcceptedTerms | None
+    # `active` ou `blocked` (CHECK `app_user_status`).
+    status: str
+    created_at: datetime
 
     def needs_terms_acceptance(self, current_version: str) -> bool:
         """Conta do login sem o aceite da versão vigente (1.8; ADR 029).
@@ -235,6 +238,8 @@ def find_account(session: Session, owner_id: UUID) -> Account | None:
             app_user.c.issuer,
             app_user.c.terms_version,
             app_user.c.terms_accepted_at,
+            app_user.c.status,
+            app_user.c.created_at,
         ).where(app_user.c.id == owner_id)
     ).first()
     if row is None:
@@ -246,7 +251,12 @@ def find_account(session: Session, owner_id: UUID) -> Account | None:
         else AcceptedTerms(version=row.terms_version, accepted_at=row.terms_accepted_at)
     )
     return Account(
-        id=row.id, display_name=row.display_name, issuer=row.issuer, accepted_terms=accepted
+        id=row.id,
+        display_name=row.display_name,
+        issuer=row.issuer,
+        accepted_terms=accepted,
+        status=row.status,
+        created_at=row.created_at,
     )
 
 
@@ -324,6 +334,31 @@ class StoredKeyLimitError(Exception):
 
     Revogar não abre vaga; ela abre quando a manutenção apaga as inativas (`KEY_RETENTION`).
     """
+
+
+def lock_active_account(session: Session, owner_id: UUID) -> None:
+    """Confere que a conta está ativa e a trava em `FOR SHARE` até o fim da transação de quem chama.
+
+    Quem cria recurso da conta (Run, upload, preset) chama isto dentro da própria transação: o
+    Principal foi lido noutra, e o bloqueio ou o pedido de exclusão pode ter sido confirmado entre
+    as duas. O `FOR SHARE` espera o `UPDATE` de `block_account` e de `request_account_deletion` e,
+    depois do commit deles, relê a linha e a recusa. Também espera o `FOR NO KEY UPDATE` do
+    `logout-all` (`sessions.revoke_all_credentials`), mas este não muda `status` nem
+    `deletion_requested_at`: depois do commit dele, a chamada passa. O `FOR KEY SHARE` das FKs
+    para a conta não conflita com ele. Conta que não existe, bloqueada, pendente ou com exclusão
+    pedida levanta `UnknownAccountError`.
+    """
+    account = session.execute(
+        select(app_user.c.id)
+        .where(
+            app_user.c.id == owner_id,
+            app_user.c.status == ACTIVE_STATUS,
+            app_user.c.deletion_requested_at.is_(None),
+        )
+        .with_for_update(read=True)
+    ).first()
+    if account is None:
+        raise UnknownAccountError(f"conta {owner_id} não existe ou não está ativa")
 
 
 def block_account(session: Session, owner_id: UUID, now: datetime) -> bool:
@@ -456,8 +491,11 @@ def _issue_locked(
     )
 
 
-def list_keys(session: Session, owner_id: UUID, now: datetime) -> list[KeySummary]:
-    """Chaves da conta até `MAX_LISTED_KEYS`: ativas primeiro, depois das mais novas às antigas.
+def list_keys(
+    session: Session, owner_id: UUID, now: datetime, *, limit: int | None = MAX_LISTED_KEYS
+) -> list[KeySummary]:
+    """Chaves da conta até `limit` (`MAX_LISTED_KEYS` na tela): ativas primeiro, depois das mais
+    novas às antigas. `None` traz todas: a exportação da conta (art. 19) não corta nenhuma.
 
     Revogadas e vencidas ficam na tabela até `KEY_RETENTION` depois do fim. A emissão pela sessão
     para em `MAX_STORED_KEYS`, que cabe inteiro na lista, mas o `gs-admin issue-key` não passa por
@@ -479,7 +517,7 @@ def list_keys(session: Session, owner_id: UUID, now: datetime) -> list[KeySummar
         )
         .where(api_key.c.owner_id == owner_id)
         .order_by(is_inactive, api_key.c.created_at.desc(), api_key.c.id.desc())
-        .limit(MAX_LISTED_KEYS)
+        .limit(limit)
     ).all()
     return [
         KeySummary(
