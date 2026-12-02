@@ -75,8 +75,13 @@ def test_todo_servico_do_compose_que_usa_a_imagem_define_o_ambiente(
 
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]
-    app_services = {name: service for name, service in services.items() if runs_app_image(service)}
+    app_services = {
+        name: service
+        for name, service in services.items()
+        if runs_app_image(service) and name != "storage-init"
+    }
     assert app_services
+    assert services["storage-init"]["command"][0] == "install"
     for name, service in app_services.items():
         assert service.get("environment", {}).get("GS_ENVIRONMENT") == "development", name
 

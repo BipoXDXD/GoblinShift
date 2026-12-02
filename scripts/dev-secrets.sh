@@ -22,7 +22,8 @@ if [[ ! -f .secrets/openobserve_env ]]; then
   password="$(sed -n 's/^OPENOBSERVE_ROOT_PASSWORD=//p' .env)"
   if [[ -z "$password" ]]; then
     # OpenObserve exige maiúscula, minúscula, dígito e caractere especial.
-    password="$(openssl rand -base64 30 | tr -dc 'A-Za-z0-9' | head -c 28)Aa1_"
+    raw="$(openssl rand -base64 30 | tr -dc 'A-Za-z0-9')"
+    password="${raw:0:28}Aa1_"
   fi
   # Aspas simples: o `-c` do OpenObserve expande `$VAR` no dotenv, e dentro delas não há escape.
   if [[ "$password" == *"'"* ]]; then

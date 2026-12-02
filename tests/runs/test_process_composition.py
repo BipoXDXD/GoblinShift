@@ -44,7 +44,7 @@ class Events:
     def add(self, event: str) -> None:
         self.seen.append(event)
 
-    def exporter(self) -> InMemorySpanExporter:
+    def exporter(self, **_: object) -> InMemorySpanExporter:
         """Fábrica do `OTLPSpanExporter`: criar é abrir o tracing; `shutdown` é fechá-lo."""
         events = self
 
