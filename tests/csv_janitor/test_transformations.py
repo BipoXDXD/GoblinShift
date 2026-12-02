@@ -170,7 +170,7 @@ def test_collapse_junta_espacos_internos_e_preserva_quebra_de_linha() -> None:
     ids=["NEL", "LS", "PS", "VT", "FF", "FS", "GS", "RS", "US"],
 )
 def test_collapse_preserva_quebras_de_linha_unicode(line_break: str) -> None:
-    # str.splitlines() quebra a linha em cada um destes (e US separa registros): ficam como estão.
+    # str.splitlines() quebra nos oito primeiros; US é separador de unidade. Todos são preservados.
     params = Params(collapse_whitespace_columns=("a",))
 
     collapsed = output(f"a\r\nx  {line_break}  y\r\n", params)
