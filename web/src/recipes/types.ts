@@ -12,9 +12,13 @@ export type RecipeCommand = DistributiveOmit<RunCommand, "input_upload_ids">;
 
 /**
  * Versão que o formulário escreve, nas receitas com mais de uma versão no catálogo. A Bancada só
- * mostra a mais nova; a anterior abre nela (`RecipeModule.opensVersions`).
+ * mostra a mais nova; a anterior abre nela (`RecipeModule.reusableVersions`). O Media Mill
+ * v2 já existe na API, mas a Bancada continua na v1 até ganhar o formulário da v2 (Tarefa 17).
  */
-type FormVersions = Record<RecipeId, number> & { readonly "image-forge": 2 };
+type FormVersions = Record<RecipeId, number> & {
+  readonly "image-forge": 2;
+  readonly "media-mill": 1;
+};
 
 /** A versão que o formulário da receita escreve. */
 export type RecipeFormVersion<K extends RecipeId> = FormVersions[K];

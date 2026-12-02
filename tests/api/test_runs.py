@@ -1365,6 +1365,7 @@ def test_openapi_publica_a_variante_do_catalogo(client: TestClient) -> None:
         ("pdf-press", 1),
         ("pdf-press", 2),
         ("media-mill", 1),
+        ("media-mill", 2),
     ]
     assert schema["unevaluatedProperties"] is False
     assert operation["operationId"] == "createRun"
@@ -1602,24 +1603,34 @@ MEDIA_COMPARISON = {
     "audio_before": "aac",
     "audio_after": "wav",
 }
+# Media Mill v2 com corte: MP3 e a duração do vídeo e do trecho.
+MEDIA_V2_COMPARISON = MEDIA_COMPARISON | {
+    "audio_after": "mp3",
+    "duration_before_ms": 125_000,
+    "duration_after_ms": 1000,
+}
+NO_DURATION = {"duration_before_ms": None, "duration_after_ms": None}
 
 
 @pytest.mark.parametrize(
-    "stored",
+    ("stored", "expected"),
     [
-        TABLE_COMPARISON,
-        PDF_COMPARISON,
-        COMPRESSED_PDF_COMPARISON,
-        IMAGE_COMPARISON,
-        MEDIA_COMPARISON,
+        (TABLE_COMPARISON, TABLE_COMPARISON),
+        (PDF_COMPARISON, PDF_COMPARISON),
+        (COMPRESSED_PDF_COMPARISON, COMPRESSED_PDF_COMPARISON),
+        (IMAGE_COMPARISON, IMAGE_COMPARISON),
+        # Guardada antes da v2, sem as chaves de duração: responde com as duas nulas.
+        (MEDIA_COMPARISON, MEDIA_COMPARISON | NO_DURATION),
+        (MEDIA_V2_COMPARISON, MEDIA_V2_COMPARISON),
     ],
-    ids=["table", "pdf", "pdf-comprimido", "image", "media"],
+    ids=["table", "pdf", "pdf-comprimido", "image", "media", "media-v2"],
 )
 def test_detalhe_traz_a_comparacao_por_item(
     client: TestClient,
     factory: sessionmaker[Session],
     storage: FileStorage,
     stored: dict[str, object],
+    expected: dict[str, object],
 ) -> None:
     account = Account(factory)
     run_id = insert_finished_run(factory, account.id, BASE_TIME)
@@ -1633,7 +1644,7 @@ def test_detalhe_traz_a_comparacao_por_item(
 
     [item] = client.get(f"{RUNS}/{run_id}", headers=account.headers).json()["items"]
 
-    assert item["comparison"] == stored
+    assert item["comparison"] == expected
 
 
 def test_comparacao_do_pdf_gravada_antes_da_v2_responde_o_tamanho_nulo(

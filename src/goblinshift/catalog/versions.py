@@ -28,6 +28,7 @@ from goblinshift.catalog.downloads_detox_v2 import DownloadsDetoxV2Parameters
 from goblinshift.catalog.image_forge_v1 import ImageForgeV1Parameters
 from goblinshift.catalog.image_forge_v2 import ImageForgeV2Parameters
 from goblinshift.catalog.media_mill_v1 import MediaMillV1Parameters
+from goblinshift.catalog.media_mill_v2 import MediaMillV2Parameters
 from goblinshift.catalog.pdf_press_common import upload_references
 from goblinshift.catalog.pdf_press_v1 import PdfPressV1Parameters
 from goblinshift.catalog.pdf_press_v2 import PdfPressV2Parameters
@@ -357,24 +358,36 @@ DOWNLOADS_DETOX_V2 = RecipeVersion(
 
 _MEDIA_LIMITS = media_mill.Limits()
 
+# As duas versões publicam os mesmos limites; cada uma leva a própria cópia.
+_MEDIA_MILL_LIMITS: dict[str, int] = {
+    "max_inputs": media_mill.MAX_INPUTS,
+    "max_input_bytes": media_mill.MAX_INPUT_BYTES,
+    "max_total_input_bytes": media_mill.MAX_TOTAL_INPUT_BYTES,
+    "max_duration_s": _MEDIA_LIMITS.max_duration_s,
+    "max_long_side_px": _MEDIA_LIMITS.max_long_side_px,
+    "max_short_side_px": _MEDIA_LIMITS.max_short_side_px,
+    "max_fps": _MEDIA_LIMITS.max_fps,
+    "max_audio_sample_rate_hz": _MEDIA_LIMITS.max_sample_rate_hz,
+    "max_audio_channels": _MEDIA_LIMITS.max_channels,
+    "thumbnail_max_side_px": _MEDIA_LIMITS.thumbnail_max_side_px,
+}
+
 # `max_input_bytes` sobe o teto por arquivo do comum para os 256 MiB de vídeo (1.7, ADR 036).
 MEDIA_MILL_V1 = RecipeVersion(
     recipe_id=media_mill.RECIPE_ID,
     version=media_mill.VERSION,
     status=VersionStatus.CURRENT,
     parameters_model=MediaMillV1Parameters,
-    limits={
-        "max_inputs": media_mill.MAX_INPUTS,
-        "max_input_bytes": media_mill.MAX_INPUT_BYTES,
-        "max_total_input_bytes": media_mill.MAX_TOTAL_INPUT_BYTES,
-        "max_duration_s": _MEDIA_LIMITS.max_duration_s,
-        "max_long_side_px": _MEDIA_LIMITS.max_long_side_px,
-        "max_short_side_px": _MEDIA_LIMITS.max_short_side_px,
-        "max_fps": _MEDIA_LIMITS.max_fps,
-        "max_audio_sample_rate_hz": _MEDIA_LIMITS.max_sample_rate_hz,
-        "max_audio_channels": _MEDIA_LIMITS.max_channels,
-        "thumbnail_max_side_px": _MEDIA_LIMITS.thumbnail_max_side_px,
-    },
+    limits=dict(_MEDIA_MILL_LIMITS),
+)
+
+# ADR 063: superconjunto da v1 (áudio com perda e trecho), com os mesmos limites.
+MEDIA_MILL_V2 = RecipeVersion(
+    recipe_id=media_mill.RECIPE_ID,
+    version=media_mill.VERSION_2,
+    status=VersionStatus.CURRENT,
+    parameters_model=MediaMillV2Parameters,
+    limits=dict(_MEDIA_MILL_LIMITS),
 )
 
 # ADR 035. O teto do lote é imposto na aceitação, como no Detox; páginas e documentos só se
@@ -425,6 +438,7 @@ CATALOG = Catalog(
         PDF_PRESS_V1,
         PDF_PRESS_V2,
         MEDIA_MILL_V1,
+        MEDIA_MILL_V2,
     ]
 )
 

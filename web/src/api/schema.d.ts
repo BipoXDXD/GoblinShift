@@ -570,10 +570,10 @@ export interface components {
         AudioCodec: "aac" | "pcm_s16le" | "pcm_s16be" | "pcm_s24le" | "pcm_s24be" | "opus" | "vorbis";
         /**
          * AudioFormat
-         * @description Formato do áudio extraído pelo Media Mill.
+         * @description Formato do áudio extraído pelo Media Mill; MP3, AAC e Opus vêm da v2 (ADR 063).
          * @enum {string}
          */
-        AudioFormat: "wav" | "flac";
+        AudioFormat: "wav" | "flac" | "mp3" | "aac" | "opus";
         /**
          * AuditEventType
          * @description Tipos aceitos pelo CHECK `audit_event_event_type_check` (0006, 0008, 0016 e 0032).
@@ -901,7 +901,7 @@ export interface components {
          *     para `succeeded_with_warnings`). Lista fechada: vão para o banco e para a API.
          * @enum {string}
          */
-        ItemNoticeCode: "IMAGE_P3_CONVERTED";
+        ItemNoticeCode: "IMAGE_P3_CONVERTED" | "AUDIO_RESAMPLED" | "MEDIA_TRIM_CLAMPED";
         /**
          * ItemRejectionCode
          * @description Códigos de rejeição por item do catálogo de 1.6: lista fechada.
@@ -910,7 +910,7 @@ export interface components {
          *     código, porque o relatório vem do sandbox e o código vai para o banco e para a API.
          * @enum {string}
          */
-        ItemRejectionCode: "UNSUPPORTED_FORMAT" | "UNSUPPORTED_BIT_DEPTH" | "UNSUPPORTED_COLOR_PROFILE" | "IMAGE_TOO_LARGE" | "CSV_STRUCTURE_INVALID" | "FIELD_LIMIT_EXCEEDED" | "MEDIA_TOO_LARGE" | "AUDIO_LIMIT_EXCEEDED" | "AUDIO_STREAM_NOT_FOUND";
+        ItemRejectionCode: "UNSUPPORTED_FORMAT" | "UNSUPPORTED_BIT_DEPTH" | "UNSUPPORTED_COLOR_PROFILE" | "IMAGE_TOO_LARGE" | "CSV_STRUCTURE_INVALID" | "FIELD_LIMIT_EXCEEDED" | "MEDIA_TOO_LARGE" | "AUDIO_LIMIT_EXCEEDED" | "AUDIO_STREAM_NOT_FOUND" | "TRIM_OUT_OF_RANGE";
         /**
          * ItemStatus
          * @enum {string}
@@ -992,6 +992,10 @@ export interface components {
             height_after: number | null;
             audio_before: components["schemas"]["AudioCodec"] | null;
             audio_after: components["schemas"]["AudioFormat"] | null;
+            /** Duration Before Ms */
+            duration_before_ms: number | null;
+            /** Duration After Ms */
+            duration_after_ms: number | null;
         };
         /**
          * PdfComparisonResponse
@@ -3707,6 +3711,44 @@ export interface operations {
                          */
                         thumbnail_count?: 0 | 1 | 3;
                     };
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** MediaMillV2Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                    } & (unknown & unknown & unknown);
                 });
             };
         };
@@ -4288,6 +4330,44 @@ export interface operations {
                          */
                         thumbnail_count?: 0 | 1 | 3;
                     };
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** MediaMillV2Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                    } & (unknown & unknown & unknown);
                 });
             };
         };
@@ -5017,6 +5097,44 @@ export interface operations {
                          */
                         thumbnail_count?: 0 | 1 | 3;
                     };
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** MediaMillV2Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                    } & (unknown & unknown & unknown);
                 });
             };
         };
