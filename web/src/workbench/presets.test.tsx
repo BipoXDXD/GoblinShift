@@ -20,6 +20,7 @@ import { presetBody, PRESET_ID } from "../test/presets";
 import { escapeIsBlocked, forceClose } from "../test/dialog";
 import { recordDescriptionOnFocus } from "../test/focus";
 import { renderRoutes } from "../test/renderRoutes";
+import { TEXT } from "../text";
 
 await preloadRoutes("/", "/bancada/csv-janitor", "/bancada/image-forge");
 
@@ -456,6 +457,27 @@ describe("Bancada aberta com um preset", () => {
     expect(screen.getByLabelText("Delimitador dos arquivos de saída")).toHaveValue(",");
   });
 
+  it("parâmetros da v1 abrem na v2 com aviso", async () => {
+    setup(`/bancada/image-forge?preset=${PRESET_ID}`, {
+      [`GET /api/v1/presets/${PRESET_ID}`]: () =>
+        jsonResponse(
+          presetBody({
+            recipe_id: "image-forge",
+            recipe_version: 1,
+            parameters: { output_format: "jpeg", jpeg_quality: 70 },
+          }),
+        ),
+    });
+
+    const notice = await screen.findByText(/^Parâmetros do preset Clientes do mês\./);
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
+    expect(screen.getByRole("combobox", { name: "Formato de saída" })).toHaveValue("jpeg");
+    expect(screen.getByRole("textbox", { name: "Qualidade do JPEG" })).toHaveValue("70");
+    expect(
+      screen.getByRole("radio", { name: "Caber na caixa (mantém a proporção)" }),
+    ).toBeChecked();
+  });
+
   it("preset de outra versão da receita abre com os parâmetros padrão e avisa", async () => {
     setup(`/bancada/csv-janitor?preset=${PRESET_ID}`, {
       [`GET /api/v1/presets/${PRESET_ID}`]: () => jsonResponse(presetBody({ recipe_version: 3 })),
@@ -573,6 +595,38 @@ describe("Bancada: Atualizar preset", () => {
       parameters: expect.objectContaining({
         output_delimiter: ",",
         trim_columns: ["nome"],
+      }) as unknown,
+    });
+  });
+
+  it("atualizar um preset da v1 aberto na v2 grava recipe_version 2", async () => {
+    const { api, user } = setup(`/bancada/image-forge?preset=${PRESET_ID}`, {
+      [`GET /api/v1/presets/${PRESET_ID}`]: () =>
+        jsonResponse(
+          presetBody({
+            recipe_id: "image-forge",
+            recipe_version: 1,
+            revision: 2,
+            parameters: { output_format: "png", max_width: 800 },
+          }),
+        ),
+      [PUT_PRESET]: nextRevision,
+    });
+
+    await confirmUpdate(user);
+
+    await waitFor(() => {
+      expect(sent(api.requests, PUT_PRESET)).toHaveLength(1);
+    });
+    const [request] = sent(api.requests, PUT_PRESET);
+    expect(request?.headers.get("If-Match")).toBe('"2"');
+    expect(await request?.json()).toMatchObject({
+      recipe_id: "image-forge",
+      recipe_version: 2,
+      parameters: expect.objectContaining({
+        output_format: "png",
+        max_width: 800,
+        fit: "contain",
       }) as unknown,
     });
   });
@@ -851,7 +905,7 @@ describe("Bancada: Atualizar preset", () => {
   it("parâmetros inválidos pedem correção em vez de abrir o diálogo", async () => {
     const { api, user } = setup(`/bancada/image-forge?preset=${PRESET_ID}`, {
       [`GET /api/v1/presets/${PRESET_ID}`]: () =>
-        jsonResponse(presetBody({ recipe_id: "image-forge", parameters: {} })),
+        jsonResponse(presetBody({ recipe_id: "image-forge", recipe_version: 2, parameters: {} })),
     });
 
     const width = await screen.findByLabelText("Largura máxima, em pixels");

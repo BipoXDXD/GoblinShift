@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -20,6 +20,7 @@ from goblinshift.catalog.csv_janitor_v1 import CsvJanitorV1Parameters
 from goblinshift.catalog.versions import (
     COMMON_MAX_INPUT_BYTES,
     CSV_JANITOR_V2_MERGE_DEADLINE,
+    IMAGE_FORGE_V2_RELEASED_ON,
     sunset_after_merge,
 )
 from goblinshift.files.limits import MAX_FILE_BYTES
@@ -266,7 +267,6 @@ def test_catalogo_lista_as_receitas_implementadas() -> None:
 def test_image_forge_publica_os_limites_de_1_7() -> None:
     version = CATALOG.get_version("image-forge", 1)
 
-    assert version.status is VersionStatus.CURRENT
     assert version.limits == {
         "max_inputs": 100,
         "max_input_bytes": 50 * 1024 * 1024,
@@ -577,3 +577,23 @@ def test_csv_janitor_v2_recusa_opcao_nova_invalida_no_campo(raw: Any, location: 
         CATALOG.resolve("csv-janitor", 2, raw)
 
     assert [".".join(field.location) for field in error.value.errors] == [location]
+
+
+def test_image_forge_v1_fica_deprecated_por_90_dias_ou_mais() -> None:
+    v1 = CATALOG.get_version("image-forge", 1)
+
+    assert v1.status is VersionStatus.DEPRECATED
+    assert v1.sunset_at is not None
+    assert v1.sunset_at.date() >= IMAGE_FORGE_V2_RELEASED_ON + timedelta(days=90)
+
+
+def test_sunset_da_image_forge_v1_e_o_primeiro_dia_do_mes_em_utc() -> None:
+    sunset_at = CATALOG.get_version("image-forge", 1).sunset_at
+
+    assert sunset_at is not None
+    assert (sunset_at.day, sunset_at.hour, sunset_at.minute, sunset_at.utcoffset()) == (
+        1,
+        0,
+        0,
+        timedelta(0),
+    )

@@ -191,6 +191,12 @@ function gateBody({
       <Workbench
         recipe={recipe}
         form={prefilled.form}
+        systemPresets={version?.system_presets ?? []}
+        formWith={(defaults) =>
+          version === null
+            ? null
+            : recipe.formFor({ ...version, defaults: { ...version.defaults, ...defaults } })
+        }
         notice={prefilled.notice}
         sourcePreset={prefilled.preset}
         sharedId={sharedId}
@@ -278,13 +284,12 @@ function prefilledForm({ recipe, version, fallback, source, error }: PrefillSour
   if (form === null) {
     return withNotice(fallback, source.wrongRecipeNotice);
   }
-  return withNotice(
-    form,
-    reusable.dropped
-      ? `${source.loadedNotice} ${TEXT.workbench.uploadBoundDropped}`
-      : source.loadedNotice,
-    source.preset,
-  );
+  const notices = [
+    source.loadedNotice,
+    ...(olderVersion ? [TEXT.workbench.olderVersionLoaded(source.recipeVersion)] : []),
+    ...(reusable.dropped ? [TEXT.workbench.uploadBoundDropped] : []),
+  ];
+  return withNotice(form, notices.join(" "), source.preset);
 }
 
 function withNotice(

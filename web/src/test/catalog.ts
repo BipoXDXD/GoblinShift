@@ -5,11 +5,14 @@ type CatalogBody = typeof CATALOG_BODY;
 type RecipeEntry = CatalogBody["recipes"][number];
 type VersionEntry = RecipeEntry["versions"][number];
 
-/** Versão atual da receita no catálogo de exemplo; lança se o exemplo não a tiver. */
-export function catalogVersion(recipeId: RecipeEntry["recipe_id"]): VersionEntry {
+/** Versão da receita no catálogo de exemplo (sem número, a `current`); lança se ausente. */
+export function catalogVersion(recipeId: RecipeEntry["recipe_id"], number?: number): VersionEntry {
   const recipe = CATALOG_BODY.recipes.find((entry) => entry.recipe_id === recipeId);
   const versions: readonly VersionEntry[] = recipe?.versions ?? [];
-  const version = versions.find((entry) => entry.status === "current");
+  const version =
+    number === undefined
+      ? versions.find((entry) => entry.status === "current")
+      : versions.find((entry) => entry.version === number);
   if (version === undefined) {
     throw new Error(`receita ${recipeId} ausente do catálogo de exemplo`);
   }
