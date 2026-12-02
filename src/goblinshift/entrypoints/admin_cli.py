@@ -155,7 +155,6 @@ from goblinshift.runs.quotas import (
     executor_time_ms,
     quota_override,
 )
-from goblinshift.runs.store import db_now
 
 # Nome do serviço nos eventos que a CLI emite (`OTEL_SERVICE_NAME` tem precedência).
 _SERVICE_NAME = "goblinshift-admin"
@@ -183,16 +182,26 @@ class _Context:
     factory: sessionmaker[Session]
     settings: Settings
     clock: Callable[[], float]
+    now: Callable[[], datetime]
 
 
 type Command = Callable[[argparse.Namespace, _Context], int]
 
 
-def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time.time) -> int:
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    clock: Callable[[], float] = time.time,
+    now: Callable[[], datetime] = _utc_now,
+) -> int:
     args = _argument_parser().parse_args(argv)
     with _stderr_logging():
         try:
-            return _run_command(args, clock)
+            return _run_command(args, clock, now)
         except MissingSecretError as error:
             return _fail(EXIT_MISSING_SECRET, str(error))
         except KeyboardInterrupt:
@@ -230,12 +239,14 @@ class _OneLineFormatter(logging.Formatter):
         return f"{line} ({_type_and_sqlstate(exception)})"
 
 
-def _run_command(args: argparse.Namespace, clock: Callable[[], float]) -> int:
+def _run_command(
+    args: argparse.Namespace, clock: Callable[[], float], now: Callable[[], datetime]
+) -> int:
     command: Command = args.command
     settings = Settings()
     engine = make_engine(settings, pool=ADMIN_POOL)
     try:
-        return command(args, _Context(make_session_factory(engine), settings, clock))
+        return command(args, _Context(make_session_factory(engine), settings, clock, now))
     finally:
         engine.dispose()
 
@@ -356,7 +367,7 @@ def _create_user(args: argparse.Namespace, context: _Context) -> int:
     try:
         with unit_of_work(context.factory) as session:
             user_id = create_admin_user(session, args.display_name)
-            _audit(session, AuditEventType.ACCOUNT_CREATED, user_id, datetime.now(UTC))
+            _audit(session, AuditEventType.ACCOUNT_CREATED, user_id, context.now())
     except InvalidDisplayNameError as error:
         return _fail(EXIT_USAGE, str(error))
     print(user_id)
@@ -364,7 +375,7 @@ def _create_user(args: argparse.Namespace, context: _Context) -> int:
 
 
 def _issue_key(args: argparse.Namespace, context: _Context) -> int:
-    now = datetime.now(UTC)
+    now = context.now()
     try:
         scopes = parse_scopes(args.scopes)
         # Chave e evento na mesma transação: ou os dois, ou nenhum.
@@ -388,7 +399,7 @@ def _issue_key(args: argparse.Namespace, context: _Context) -> int:
 
 
 def _revoke_key(args: argparse.Namespace, context: _Context) -> int:
-    now = datetime.now(UTC)
+    now = context.now()
     with unit_of_work(context.factory) as session:
         owner_id = revoke_key(session, args.key, now)
         if owner_id is not None:
@@ -408,7 +419,7 @@ def _block(args: argparse.Namespace, context: _Context) -> int:
             "cancelaria a execução ativa",
         )
     with _run_finished_reporter(context) as finished:
-        now = datetime.now(UTC)
+        now = context.now()
         with unit_of_work(context.factory) as session:
             found = block_account(session, args.user, now)
             if found:
@@ -425,7 +436,7 @@ def _block(args: argparse.Namespace, context: _Context) -> int:
 
 
 def _unblock(args: argparse.Namespace, context: _Context) -> int:
-    now = datetime.now(UTC)
+    now = context.now()
     with unit_of_work(context.factory) as session:
         found = unblock_account(session, args.user)
         if found:
@@ -447,7 +458,7 @@ def _approve(args: argparse.Namespace, context: _Context) -> int:
     with unit_of_work(context.factory) as session:
         found = approve_account(session, args.user)
         if found:
-            _audit(session, AuditEventType.ACCOUNT_APPROVED, args.user, datetime.now(UTC))
+            _audit(session, AuditEventType.ACCOUNT_APPROVED, args.user, context.now())
     if not found:
         return _fail(
             EXIT_NOT_FOUND,
@@ -465,7 +476,7 @@ def _show_impact(args: argparse.Namespace, context: _Context, consequence: str) 
     num comando digitado às pressas não revogue nada.
     """
     with context.factory() as session:
-        impact = account_impact(session, args.user, datetime.now(UTC))
+        impact = account_impact(session, args.user, context.now())
         run_id = None if impact is None else active_run_id(session, args.user)
     if impact is None:
         return _fail(EXIT_NOT_FOUND, f"conta {args.user} não existe")
@@ -499,7 +510,7 @@ def _request_deletion(args: argparse.Namespace, context: _Context) -> int:
             "cancelaria a execução ativa e entregaria a conta à purga em até 24 h, sem desfazer",
         )
     with _run_finished_reporter(context) as finished:
-        now = datetime.now(UTC)
+        now = context.now()
         try:
             with unit_of_work(context.factory) as session:
                 request_account_deletion(session, args.user, now)
@@ -548,7 +559,7 @@ def _find_user(args: argparse.Namespace, context: _Context) -> int:
         owner_id = find_account_by_user_hash(session, user_hash, hasher.hash)
         # Reidentificar o hash é ação a rastrear; a busca sem resultado não aponta para ninguém.
         if owner_id is not None:
-            _audit(session, AuditEventType.ACCOUNT_LOOKED_UP, owner_id, datetime.now(UTC))
+            _audit(session, AuditEventType.ACCOUNT_LOOKED_UP, owner_id, context.now())
     if owner_id is None:
         return _fail(EXIT_NOT_FOUND, "nenhuma conta tem esse user.hash")
     print(owner_id)
@@ -593,7 +604,7 @@ def _set_limits(args: argparse.Namespace, context: _Context) -> int:
         with unit_of_work(context.factory) as session:
             if find_account(session, args.user) is None:
                 return _fail(EXIT_NOT_FOUND, f"conta {args.user} não existe")
-            change_account_limits(session, args.user, limits, datetime.now(UTC))
+            change_account_limits(session, args.user, limits, context.now())
     except capacity.StorageBelowReservedError as error:
         return _fail(EXIT_USAGE, str(error))
     print(f"limites da conta {args.user} atualizados", file=sys.stderr)
@@ -605,7 +616,7 @@ def _usage(args: argparse.Namespace, context: _Context) -> int:
     with unit_of_work(context.factory) as session:
         if find_account(session, args.user) is None:
             return _fail(EXIT_NOT_FOUND, f"conta {args.user} não existe")
-        now = db_now(session)
+        now = transaction_now(session)
         daily = daily_usage(session, args.user, now)
         executor_ms = executor_time_ms(session, args.user, now)
         storage = capacity.usage(session, args.user)

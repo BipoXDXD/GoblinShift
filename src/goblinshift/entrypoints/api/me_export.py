@@ -30,11 +30,11 @@ from goblinshift.identity import (
     list_keys,
     list_sessions,
 )
+from goblinshift.platform.db import transaction_now
 from goblinshift.presets.store import list_presets
 from goblinshift.runs.lifecycle import Status
 from goblinshift.runs.queries import export_runs
 from goblinshift.runs.quotas import QuotaLimits
-from goblinshift.runs.store import db_now
 
 router = APIRouter(tags=["me"])
 
@@ -135,7 +135,7 @@ def export_me(request: Request, principal: RecentSessionPrincipal, session: DbSe
     with session.begin():
         # Primeiro comando da transação: depois dele o Postgres recusa a troca de isolamento.
         session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
-        generated_at = db_now(session)
+        generated_at = transaction_now(session)
         account = find_account(session, owner_id)
         limits, usage = read_limits_and_usage(session, owner_id, defaults, include_active_run=True)
         keys = list_keys(session, owner_id, generated_at, limit=None)

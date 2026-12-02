@@ -1,13 +1,19 @@
 """Engine, sessões, unidade de trabalho e a leitura dos erros do banco (docs/GoblinShiftPlan.md,
-3.2, 3.7)."""
+3.2, 3.7).
+
+Ordem de travas (ADR 071): Run → Attempt → Upload/Artifact → StoredObject → reserva → pool da
+conta → pool global, com IDs em ordem dentro de cada grupo. Os relógios do banco moram aqui
+(`transaction_now`, `db_wall_clock`); detalhes e relógios: ADR 071.
+"""
 
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 
 import psycopg
-from sqlalchemy import Engine, MetaData, create_engine
+from sqlalchemy import Engine, MetaData, create_engine, func, select
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session, sessionmaker
@@ -134,6 +140,21 @@ WORKER_POOL = PoolSize(2, 1)
 MAINTENANCE_POOL = PoolSize(2, 1)
 ADMIN_POOL = PoolSize(1, 0)
 MIGRATE_POOL = PoolSize(1, 0)
+
+
+def transaction_now(session: Session) -> datetime:
+    """`now()` da transação: o relógio de todas as decisões de prazo (3.4)."""
+    now: datetime = session.execute(select(func.now())).scalar_one()
+    return now
+
+
+def db_wall_clock(session: Session) -> datetime:
+    """`clock_timestamp()`: a hora do banco agora, que não fica parada no começo da transação.
+
+    Lida depois de uma trava, inclui a espera por ela, que o `now()` da transação não vê.
+    """
+    clock: datetime = session.execute(select(func.clock_timestamp())).scalar_one()
+    return clock
 
 
 def make_engine(settings: Settings, *, pool: PoolSize | None = None) -> Engine:

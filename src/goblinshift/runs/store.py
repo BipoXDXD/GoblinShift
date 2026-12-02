@@ -5,7 +5,7 @@ banco, e se grava a `Transition` decidida. Toda escrita é condicionada à gera�
 lidos: se outra tentativa ou o reconciliador assumiu entre a leitura e a escrita, nenhuma linha
 muda e `LostFencing` interrompe quem chamou, que para sem escrever mais nada.
 
-Ordem de locks (3.4): Run → Attempt → arquivos. A liberação de usos e da reserva de capacidade
+Ordem de locks (ADR 071): Run → Attempt → arquivos. A liberação de usos e da reserva de capacidade
 fica para uma transação seguinte (`release_run_holds`), como na publicação e na manutenção: a
 publicação só move saldo entre reservas, sem travar pool depois da Run.
 """
@@ -443,21 +443,6 @@ def _reserve_published_objects(session: Session, run_id: uuid.UUID) -> None:
                 extra={"fields": {"alert": "run_without_reservation", "run_id": str(run_id)}},
             )
             return
-
-
-def db_now(session: Session) -> datetime:
-    """`now()` da transação: o relógio de todas as decisões de prazo (3.4)."""
-    now: datetime = session.execute(select(func.now())).scalar_one()
-    return now
-
-
-def db_clock(session: Session) -> datetime:
-    """`clock_timestamp()`: a hora do banco agora, que não fica parada no começo da transação.
-
-    Lida depois de uma trava, inclui a espera por ela, que o `now()` da transação não vê.
-    """
-    clock: datetime = session.execute(select(func.clock_timestamp())).scalar_one()
-    return clock
 
 
 def lease_expired(lease_expires_at: datetime, clock: datetime) -> bool:

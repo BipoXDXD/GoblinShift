@@ -49,7 +49,7 @@ from goblinshift.files.retention import (
 )
 from goblinshift.files.states import HolderKind
 from goblinshift.files.storage import FileStorage, ObjectTamperedError
-from goblinshift.platform.db import is_connection_lost, sqlstate_of
+from goblinshift.platform.db import is_connection_lost, sqlstate_of, transaction_now
 from goblinshift.platform.telemetry import exception_fields
 from goblinshift.runs import retention as run_retention
 from goblinshift.runs.lifecycle import (
@@ -72,7 +72,6 @@ from goblinshift.runs.store import (
     RunFinishedHook,
     apply_transition,
     complete_after_commit,
-    db_now,
     load_run_any_owner,
     release_run_holds,
     run_transaction,
@@ -869,7 +868,7 @@ class Maintenance:
     def measure(self) -> dict[str, int]:
         """Medidores do evento do ciclo: o tamanho do que acumula e o que os alertas leem."""
         with self._factory() as session, session.begin():
-            now = db_now(session)
+            now = transaction_now(session)
             stuck: int = session.execute(
                 select(func.count()).where(
                     run.c.status == Status.STOPPING,
@@ -889,8 +888,9 @@ class Maintenance:
             }
 
     def _at_db_now[T](self, step: Callable[[Session, datetime], T]) -> T:
+        """Roda `step` numa transação nova, com o `transaction_now` dela."""
         with self._factory() as session, session.begin():
-            return step(session, db_now(session))
+            return step(session, transaction_now(session))
 
     # Comum -----------------------------------------------------------------------------
 
@@ -1034,7 +1034,7 @@ def _sweep_counts(sweep: MissingSweep) -> dict[str, int]:
 
 
 def _discard_locked(session: Session, run_id: uuid.UUID, attempt_id: uuid.UUID) -> list[str] | None:
-    # Ordem de locks: Run → Attempt → arquivos; Run ocupada fica para o próximo ciclo.
+    # Ordem de locks (ADR 071): Run → Attempt → arquivos; Run ocupada fica para o próximo ciclo.
     if load_run_any_owner(session, run_id, skip_locked=True) is None:
         return None
     return discard_candidates(session, attempt_id)

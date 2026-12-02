@@ -26,6 +26,7 @@ from goblinshift.files.limits import (
 )
 from goblinshift.identity import Scope, find_account
 from goblinshift.identity.providers import ProviderName, provider_for_issuer
+from goblinshift.platform.db import transaction_now
 from goblinshift.runs.quotas import (
     QuotaLimits,
     active_run_id,
@@ -33,7 +34,6 @@ from goblinshift.runs.quotas import (
     executor_time_ms,
     quota_for,
 )
-from goblinshift.runs.store import db_now
 
 router = APIRouter()
 
@@ -139,7 +139,7 @@ def read_limits_and_usage(
 
     Também a exportação da conta (`me_export.py`) os lê daqui, para os dois mostrarem o mesmo.
     """
-    now = db_now(session)
+    now = transaction_now(session)
     storage = capacity.usage(session, owner_id)
     daily = daily_usage(session, owner_id, now)
     quota = quota_for(session, owner_id, defaults)
