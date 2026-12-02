@@ -21,8 +21,8 @@ from goblinshift.catalog.versions import (
     COMMON_MAX_INPUT_BYTES,
     CSV_JANITOR_V2_MERGE_DEADLINE,
     DOWNLOADS_DETOX_V2_MERGE_DEADLINE,
-    IMAGE_FORGE_V2_RELEASED_ON,
-    MEDIA_MILL_V2_RELEASED_ON,
+    IMAGE_FORGE_V2_MERGE_DEADLINE,
+    MEDIA_MILL_V2_MERGE_DEADLINE,
     sunset_after_merge,
 )
 from goblinshift.files.limits import MAX_FILE_BYTES
@@ -281,14 +281,15 @@ def test_media_mill_v1_fica_deprecated_por_90_dias_ou_mais() -> None:
     v1 = CATALOG.get_version("media-mill", 1)
 
     assert v1.status is VersionStatus.DEPRECATED
-    assert v1.sunset_at is not None
-    assert v1.sunset_at.date() >= MEDIA_MILL_V2_RELEASED_ON + timedelta(days=90)
+    assert date(2026, 12, 31) == MEDIA_MILL_V2_MERGE_DEADLINE
+    assert v1.sunset_at == sunset_after_merge(MEDIA_MILL_V2_MERGE_DEADLINE)
+    assert v1.sunset_at == datetime(2027, 4, 1, tzinfo=UTC)
 
 
 def test_sunset_da_media_mill_v1_e_o_primeiro_dia_do_mes_em_utc() -> None:
     sunset_at = CATALOG.get_version("media-mill", 1).sunset_at
 
-    assert sunset_at is not None
+    assert sunset_at == datetime(2027, 4, 1, tzinfo=UTC)
     assert (sunset_at.day, sunset_at.hour, sunset_at.minute, sunset_at.utcoffset()) == (
         1,
         0,
@@ -616,14 +617,15 @@ def test_image_forge_v1_fica_deprecated_por_90_dias_ou_mais() -> None:
     v1 = CATALOG.get_version("image-forge", 1)
 
     assert v1.status is VersionStatus.DEPRECATED
-    assert v1.sunset_at is not None
-    assert v1.sunset_at.date() >= IMAGE_FORGE_V2_RELEASED_ON + timedelta(days=90)
+    assert date(2026, 12, 31) == IMAGE_FORGE_V2_MERGE_DEADLINE
+    assert v1.sunset_at == sunset_after_merge(IMAGE_FORGE_V2_MERGE_DEADLINE)
+    assert v1.sunset_at == datetime(2027, 4, 1, tzinfo=UTC)
 
 
 def test_sunset_da_image_forge_v1_e_o_primeiro_dia_do_mes_em_utc() -> None:
     sunset_at = CATALOG.get_version("image-forge", 1).sunset_at
 
-    assert sunset_at is not None
+    assert sunset_at == datetime(2027, 4, 1, tzinfo=UTC)
     assert (sunset_at.day, sunset_at.hour, sunset_at.minute, sunset_at.utcoffset()) == (
         1,
         0,

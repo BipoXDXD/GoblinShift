@@ -262,15 +262,15 @@ CSV_JANITOR_V2 = RecipeVersion(
 
 _IMAGE_LIMITS = image_forge.Limits()
 
-# Merge da Bancada da v2 (PR C de paridade-image-forge): a v1 vira `deprecated` (D1) e é aceita
-# até o primeiro dia do mês depois de 90 dias desta data (1.6). A retirada fica num PR posterior.
-IMAGE_FORGE_V2_RELEASED_ON = date(2026, 11, 28)
+# Prazo de merge da v2 nesta onda (ADR 066/067): o Sunset da v1 sai em 2027-04-01.
+IMAGE_FORGE_V2_MERGE_DEADLINE = date(2026, 12, 31)
+IMAGE_FORGE_V1_SUNSET = sunset_after_merge(IMAGE_FORGE_V2_MERGE_DEADLINE)
 
 IMAGE_FORGE_V1 = RecipeVersion(
     recipe_id=image_forge.RECIPE_ID,
     version=image_forge.VERSION,
     status=VersionStatus.DEPRECATED,
-    sunset_at=datetime(2027, 3, 1, tzinfo=UTC),
+    sunset_at=IMAGE_FORGE_V1_SUNSET,
     parameters_model=ImageForgeV1Parameters,
     limits={
         "max_inputs": image_forge.MAX_INPUTS,
@@ -372,16 +372,16 @@ _MEDIA_MILL_LIMITS: dict[str, int] = {
     "thumbnail_max_side_px": _MEDIA_LIMITS.thumbnail_max_side_px,
 }
 
-# Merge da Bancada da v2 (PR F de paridade-media-mill): a v1 vira `deprecated` (D1) e é aceita
-# até o primeiro dia do mês depois de 90 dias desta data (1.6). A retirada fica num PR posterior.
-MEDIA_MILL_V2_RELEASED_ON = date(2026, 11, 28)
+# Prazo de merge da v2 nesta onda (ADR 063/067): o Sunset da v1 sai em 2027-04-01.
+MEDIA_MILL_V2_MERGE_DEADLINE = date(2026, 12, 31)
+MEDIA_MILL_V1_SUNSET = sunset_after_merge(MEDIA_MILL_V2_MERGE_DEADLINE)
 
 # `max_input_bytes` sobe o teto por arquivo do comum para os 256 MiB de vídeo (1.7, ADR 036).
 MEDIA_MILL_V1 = RecipeVersion(
     recipe_id=media_mill.RECIPE_ID,
     version=media_mill.VERSION,
     status=VersionStatus.DEPRECATED,
-    sunset_at=datetime(2027, 3, 1, tzinfo=UTC),
+    sunset_at=MEDIA_MILL_V1_SUNSET,
     parameters_model=MediaMillV1Parameters,
     limits=dict(_MEDIA_MILL_LIMITS),
 )

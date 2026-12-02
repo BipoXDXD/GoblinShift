@@ -120,7 +120,11 @@ def comparison_as_json(comparison: ItemComparison) -> dict[str, object]:
     raw: dict[str, object] = {"kind": comparison.kind}
     for field in fields(comparison):
         value = getattr(comparison, field.name)
-        if value is None and isinstance(comparison, MediaComparison) and field.name in _MEDIA_DURATION_KEYS:
+        if (
+            value is None
+            and isinstance(comparison, MediaComparison)
+            and field.name in _MEDIA_DURATION_KEYS
+        ):
             continue
         raw[field.name] = value.value if isinstance(value, StrEnum) else value
     return raw
