@@ -553,10 +553,10 @@ export interface components {
         AudioFormat: "wav" | "flac";
         /**
          * AuditEventType
-         * @description Tipos aceitos pelo CHECK `audit_event_event_type_check` (migrações 0006, 0008 e 0016).
+         * @description Tipos aceitos pelo CHECK `audit_event_event_type_check` (0006, 0008, 0016 e 0032).
          * @enum {string}
          */
-        AuditEventType: "LOGIN_SUCCEEDED" | "LOGIN_FAILED" | "LOGOUT" | "LOGOUT_ALL" | "KEY_ISSUED" | "KEY_REVOKED" | "REAUTH_REQUIRED" | "CSRF_FAILED" | "ACCESS_DENIED" | "ACCOUNT_DELETION_REQUESTED" | "ACCOUNT_BLOCKED" | "ACCOUNT_UNBLOCKED" | "TERMS_ACCEPTED" | "ACCOUNT_LIMITS_CHANGED";
+        AuditEventType: "LOGIN_SUCCEEDED" | "LOGIN_FAILED" | "LOGOUT" | "LOGOUT_ALL" | "KEY_ISSUED" | "KEY_REVOKED" | "REAUTH_REQUIRED" | "CSRF_FAILED" | "ACCESS_DENIED" | "ACCOUNT_DELETION_REQUESTED" | "ACCOUNT_BLOCKED" | "ACCOUNT_UNBLOCKED" | "TERMS_ACCEPTED" | "ACCOUNT_LIMITS_CHANGED" | "ACCOUNT_CREATED" | "ACCOUNT_LOOKED_UP" | "ACCOUNT_APPROVED";
         /**
          * AuditOutcome
          * @enum {string}

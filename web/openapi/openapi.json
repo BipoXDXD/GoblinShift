@@ -6627,10 +6627,13 @@
           "ACCOUNT_BLOCKED",
           "ACCOUNT_UNBLOCKED",
           "TERMS_ACCEPTED",
-          "ACCOUNT_LIMITS_CHANGED"
+          "ACCOUNT_LIMITS_CHANGED",
+          "ACCOUNT_CREATED",
+          "ACCOUNT_LOOKED_UP",
+          "ACCOUNT_APPROVED"
         ],
         "title": "AuditEventType",
-        "description": "Tipos aceitos pelo CHECK `audit_event_event_type_check` (migrações 0006, 0008 e 0016)."
+        "description": "Tipos aceitos pelo CHECK `audit_event_event_type_check` (0006, 0008, 0016 e 0032)."
       },
       "AuditOutcome": {
         "type": "string",
