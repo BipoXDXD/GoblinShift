@@ -1,4 +1,4 @@
-"""Receita downloads-detox, versão 1: classificar → deduplicar → nomear/agrupar → copiar bytes.
+"""Receita downloads-detox: classificar → deduplicar → nomear/agrupar → copiar bytes.
 
 Tudo é decidido antes da primeira cópia, para o lote acima do teto falhar sem escrever nada.
 Os bytes saem idênticos aos da entrada; o reaproveitamento do objeto no storage é do worker
@@ -11,7 +11,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import assert_never
 
-from goblinshift.processing.downloads_detox.classify import Format, Kind, Refusal, classify
+from goblinshift.processing.downloads_detox.classify import (
+    V1_FORMATS,
+    AcceptedFormats,
+    Format,
+    Kind,
+    Refusal,
+    classify,
+)
 from goblinshift.processing.downloads_detox.naming import destination
 from goblinshift.processing.downloads_detox.params import Params
 from goblinshift.processing.recipe import (
@@ -32,6 +39,8 @@ from goblinshift.processing.recipe import (
 
 RECIPE_ID = "downloads-detox"
 VERSION = 1
+# A v2 aceita também PDF, WebP e GIF; os parâmetros são os mesmos (ADR 067).
+VERSION_2 = 2
 MIB = 1024 * 1024
 MAX_INPUTS = 100
 # Teto do conteúdo de saída (1.7). Publicado no catálogo para a aceitação impor quando as cotas
@@ -44,6 +53,14 @@ OPAQUE_ARCHIVES_LIMIT = (
     "JAR, APK, DOCX e XLSX com extensão .zip passam como ZIP opaco; "
     "a classificação não certifica que um arquivo é inofensivo"
 )
+OPAQUE_DOCUMENT_NOTE = "PDF copiado sem abrir: o Detox não confere o conteúdo"
+OPAQUE_DOCUMENTS_LIMIT = (
+    "PDFs passam sem inspeção; para recusar JavaScript, anexos e formulários, use o PDF Press"
+)
+
+
+# Tipos copiados sem abrir: o item diz que o conteúdo não foi conferido.
+_OPAQUE_NOTE = {Kind.ARCHIVE: OPAQUE_ARCHIVE_NOTE, Kind.DOCUMENT: OPAQUE_DOCUMENT_NOTE}
 
 
 @dataclass(frozen=True)
@@ -55,10 +72,16 @@ class _Accepted:
 type _Decision = _Accepted | ItemRejected | ItemDuplicate
 
 
-class DownloadsDetoxV1:
+class DownloadsDetox:
+    """Uma classe para todas as versões; a diferença entre elas são os formatos aceitos."""
+
     def __init__(
-        self, max_inputs: int = MAX_INPUTS, max_total_bytes: int = MAX_TOTAL_INPUT_BYTES
+        self,
+        accepted: AcceptedFormats = V1_FORMATS,
+        max_inputs: int = MAX_INPUTS,
+        max_total_bytes: int = MAX_TOTAL_INPUT_BYTES,
     ) -> None:
+        self._accepted = accepted
         self._max_inputs = max_inputs
         self._max_total_bytes = max_total_bytes
 
@@ -66,13 +89,20 @@ class DownloadsDetoxV1:
         self, params: Params, inputs: Sequence[InputFile], out: OutputDir, progress: Progress
     ) -> Report:
         require_max_inputs(inputs, self._max_inputs, "arquivos")
-        decisions = _decide(inputs, params)
+        decisions = _decide(inputs, params, self._accepted)
         self._require_within_budget(decisions)
         items: list[ReportItem] = []
         for decision in decisions:
             items.append(_carry_out(decision, params, out))
             progress.item_done(items[-1].position)
-        return Report(items, details={"opaque_archives": OPAQUE_ARCHIVES_LIMIT})
+        return Report(items, details=self._report_details())
+
+    def _report_details(self) -> dict[str, DetailValue]:
+        details: dict[str, DetailValue] = {"opaque_archives": OPAQUE_ARCHIVES_LIMIT}
+        # Só a versão que aceita PDF declara o limite dele; o relatório da v1 fica como era.
+        if Format.PDF in self._accepted:
+            details["opaque_documents"] = OPAQUE_DOCUMENTS_LIMIT
+        return details
 
     def _require_within_budget(self, decisions: Sequence[_Decision]) -> None:
         total = sum(d.entry.size for d in decisions if isinstance(d, _Accepted))
@@ -83,13 +113,15 @@ class DownloadsDetoxV1:
             )
 
 
-def _decide(inputs: Sequence[InputFile], params: Params) -> list[_Decision]:
+def _decide(
+    inputs: Sequence[InputFile], params: Params, accepted: AcceptedFormats
+) -> list[_Decision]:
     """Classifica cada entrada e marca as duplicatas; só entradas aceitas viram originais."""
     first_by_content: dict[tuple[str, int], int] = {}
     decisions: list[_Decision] = []
     for entry in inputs:
         with entry.path.open("rb") as source:
-            classified = classify(source, entry.original_name)
+            classified = classify(source, entry.original_name, accepted)
         if isinstance(classified, Refusal):
             decisions.append(ItemRejected(entry.position, REJECTION_CODE, classified.reason))
             continue
@@ -122,6 +154,6 @@ def _copy(entry: InputFile, fmt: Format, params: Params, out: OutputDir) -> Item
 
 def _details(fmt: Format) -> dict[str, DetailValue]:
     details: dict[str, DetailValue] = {"kind": fmt.kind.value}
-    if fmt.kind is Kind.ARCHIVE:
-        details["note"] = OPAQUE_ARCHIVE_NOTE
+    if (note := _OPAQUE_NOTE.get(fmt.kind)) is not None:
+        details["note"] = note
     return details

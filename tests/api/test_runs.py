@@ -1333,6 +1333,7 @@ def test_openapi_publica_a_variante_do_catalogo(client: TestClient) -> None:
         ("image-forge", 1),
         ("image-forge", 2),
         ("downloads-detox", 1),
+        ("downloads-detox", 2),
         ("pdf-press", 1),
         ("media-mill", 1),
     ]
