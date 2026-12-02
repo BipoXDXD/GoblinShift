@@ -9,6 +9,7 @@ import type { BrowserContext, Request, Route } from "@playwright/test";
 import { z } from "zod";
 
 import type { components } from "../../src/api/schema";
+import { ACCOUNT_EXPORT_FILE_NAME, ACCOUNT_EXPORT_FIXTURE } from "../fixtures/accountExport";
 
 type Schemas = components["schemas"];
 type ProblemCode = Schemas["ProblemCode"];
@@ -31,6 +32,7 @@ const LOGIN_FAILED_LOCATION = "/?login_error=failed";
 // As rotas que a conta sem o aceite continua usando (_TERMS_EXEMPT_ROUTES).
 const TERMS_EXEMPT = new Set([
   "GET /me",
+  "GET /me/export",
   "POST /me/terms:accept",
   "DELETE /me",
   "GET /api-keys",
@@ -173,6 +175,9 @@ export class FakeAccount {
     switch (template) {
       case "GET /me":
         await fulfillJson(route, this.#me(principal), 200);
+        return true;
+      case "GET /me/export":
+        await this.#exportAccount(route, principal);
         return true;
       case "POST /me/terms:accept":
         await this.#acceptTerms(route, principal, request);
@@ -335,6 +340,32 @@ export class FakeAccount {
     this.termsAccepted = true;
     const accepted: Schemas["AcceptedTermsResponse"] = { version: TERMS_VERSION, accepted_at: NOW };
     await fulfillJson(route, accepted, 200);
+  }
+
+  /** Fixture do contrato de exportação; sessão recente e headers seguem me_export.py. */
+  async #exportAccount(route: Route, principal: Principal): Promise<void> {
+    const refusal = this.#recentSessionRefusal(principal);
+    if (refusal !== null) {
+      await fulfillProblem(route, refusal);
+      return;
+    }
+    const me = this.#me(principal);
+    const body: Schemas["AccountExport"] = {
+      ...ACCOUNT_EXPORT_FIXTURE,
+      terms: {
+        accepted_version: me.terms.accepted_version,
+        accepted_at: me.terms.accepted_at,
+      },
+    };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Disposition": `attachment; filename="${ACCOUNT_EXPORT_FILE_NAME}"`,
+      },
+      body: JSON.stringify(body),
+    });
   }
 
   async #deleteAccount(route: Route, principal: Principal): Promise<void> {
