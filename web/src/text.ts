@@ -116,6 +116,13 @@ export const TEXT = {
     // para o leitor de tela, e o nome "Fechar aviso" contém o rótulo visível (WCAG 2.5.3).
     dismiss: { visible: "Fechar", screenReaderOnly: "aviso" },
   },
+  connection: {
+    // Texto pendente do OK do dono (#442, plano de front de 28/11).
+    offline: "Sem conexão.",
+    offlineDetail:
+      "A página continua quando a internet voltar. Envios interrompidos podem ser enviados de novo.",
+    back: "Conexão de volta.",
+  },
   home: {
     title: "Arquivos em lote, limpos pelas goblins da oficina.",
     lead: "Escolha uma receita para começar.",
@@ -271,6 +278,12 @@ export const TEXT = {
       remove: "Remover",
       announceReady: (name: string) => `${name} enviado.`,
       announceFailed: (name: string) => `Falha ao enviar ${name}.`,
+      // `errors[].code` do 422 do envio do conteúdo; o front não conhece o teto comum em bytes.
+      contentErrors: {
+        // Formatos que `processing/media_mill/signature.py` reconhece; MKV (DocType `matroska`) não.
+        signature_mismatch: "Arquivos grandes só são aceitos se forem vídeo MP4, MOV ou WebM.",
+        size_mismatch: "O arquivo chegou com tamanho diferente do esperado. Envie de novo.",
+      },
     },
     removal: {
       titleOne: (name: string) => `Remover ${name}?`,
@@ -903,6 +916,8 @@ export const TEXT = {
       emptyHint: "Crie uma chave para usar a API em scripts.",
       newKey: "Nova chave",
       formHeading: "Nova chave de API",
+      // Texto pendente de aprovação do dono (F1).
+      choicesKept: "Suas escolhas foram mantidas. Confira e crie a chave.",
       scopes: "Escopos",
       scopeLabels: {
         "files:read": "Ler arquivos",
@@ -945,6 +960,12 @@ export const TEXT = {
       revoking: "Revogando chave…",
       revoked: (publicId: string) => `Chave ${publicId} revogada.`,
       notFound: "Chave não encontrada. Ela pode já ter sido revogada; a lista foi atualizada.",
+    },
+    export: {
+      heading: "Seus dados",
+      body: "Um arquivo JSON com o que a conta guarda: perfil, termos aceitos, limites e uso, chaves e sessões (sem segredos), eventos de segurança, execuções e presets.",
+      download: "Baixar meus dados (JSON)",
+      downloading: "Preparando…",
     },
     deletion: {
       heading: "Excluir conta",
