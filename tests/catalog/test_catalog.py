@@ -262,6 +262,7 @@ def test_catalogo_lista_as_receitas_implementadas() -> None:
         ("downloads-detox", 1),
         ("downloads-detox", 2),
         ("pdf-press", 1),
+        ("pdf-press", 2),
         ("media-mill", 1),
     }
 

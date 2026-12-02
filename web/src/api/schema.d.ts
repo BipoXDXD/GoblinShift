@@ -995,7 +995,7 @@ export interface components {
         };
         /**
          * PdfComparisonResponse
-         * @description PDF Press: páginas da entrada → da saída.
+         * @description PDF Press: páginas da entrada → da saída e, na v2 com compressão, o tamanho.
          */
         PdfComparisonResponse: {
             /**
@@ -1007,6 +1007,10 @@ export interface components {
             pages_before: number;
             /** Pages After */
             pages_after: number;
+            /** Bytes Before */
+            bytes_before?: number | null;
+            /** Bytes After */
+            bytes_after?: number | null;
         };
         /**
          * Phase
@@ -3632,6 +3636,53 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** PdfPressV2Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "media-mill";
                     /** @constant */
                     recipe_version: 1;
@@ -4163,6 +4214,53 @@ export interface operations {
                             upload_id: string;
                             page_number: number;
                         }[] | null;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** PdfPressV2Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
                     };
                 } | {
                     /** @constant */
@@ -4845,6 +4943,53 @@ export interface operations {
                             upload_id: string;
                             page_number: number;
                         }[] | null;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** PdfPressV2Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
                     };
                 } | {
                     /** @constant */

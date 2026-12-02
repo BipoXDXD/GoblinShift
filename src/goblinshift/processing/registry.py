@@ -15,7 +15,7 @@ from goblinshift.processing.csv_janitor import recipe as csv_janitor_recipe
 from goblinshift.processing.downloads_detox import V1_FORMATS, V2_FORMATS, DownloadsDetox
 from goblinshift.processing.image_forge.recipe import ImageForgeV1, ImageForgeV2
 from goblinshift.processing.media_mill.recipe import MediaMillV1
-from goblinshift.processing.pdf_press.recipe import PdfPressV1
+from goblinshift.processing.pdf_press.recipe import PdfPress
 from goblinshift.processing.recipe import InputFile, OutputDir, Progress, Recipe, Report
 
 type RecipeKey = tuple[str, int]
@@ -68,7 +68,9 @@ _DOWNLOADS_DETOX_V2: _Bound[downloads_detox.Params] = _Bound(
 )
 _MEDIA_MILL_V1: _Bound[media_mill.Params] = _Bound(media_mill.params_from_mapping, MediaMillV1())
 
-_PDF_PRESS_V1: _Bound[pdf_press.Params] = _Bound(pdf_press.params_from_mapping, PdfPressV1())
+_PDF_PRESS_V1: _Bound[pdf_press.Params] = _Bound(pdf_press.params_from_mapping, PdfPress())
+# Como no csv-janitor: a mesma receita, e o parser da v1 recusa os intervalos e as opções da v2.
+_PDF_PRESS_V2: _Bound[pdf_press.Params] = _Bound(pdf_press.params_v2_from_mapping, PdfPress())
 
 RECIPES: Mapping[RecipeKey, RegisteredRecipe] = MappingProxyType(
     {
@@ -80,5 +82,6 @@ RECIPES: Mapping[RecipeKey, RegisteredRecipe] = MappingProxyType(
         (downloads_detox.RECIPE_ID, downloads_detox.VERSION_2): _DOWNLOADS_DETOX_V2,
         (media_mill.RECIPE_ID, media_mill.VERSION): _MEDIA_MILL_V1,
         (pdf_press.RECIPE_ID, pdf_press.VERSION): _PDF_PRESS_V1,
+        (pdf_press.RECIPE_ID, pdf_press.VERSION_2): _PDF_PRESS_V2,
     }
 )
