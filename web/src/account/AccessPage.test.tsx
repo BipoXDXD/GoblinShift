@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiKeyBody, KEY_ID, meBody, SECOND_KEY_ID } from "../test/account";
 import { appRoutes, preloadRoutes } from "../test/appRoutes";
@@ -9,8 +9,11 @@ import { consoleCalls } from "../test/consoleGuard";
 import { fakeApi, jsonResponse, problemResponse, screenRequests } from "../test/fakeApi";
 import { expectHeadingFocused, recordDescriptionOnFocus } from "../test/focus";
 import { escapeIsBlocked, forceClose, heldResponse } from "../test/dialog";
+import { fakeChannelNetwork, receivedBy } from "../test/fakeBroadcastChannel";
 import { currentUrl, renderRoutes } from "../test/renderRoutes";
+import { TEXT } from "../text";
 import { API_KEYS_QUERY_KEY } from "./api";
+import { openSessionChannel } from "./sessionSignal";
 
 await preloadRoutes(
   "/acesso",
@@ -26,7 +29,11 @@ const CSRF = "csrf-da-sessao";
 const CANARY = `CANARY-${crypto.randomUUID()}`;
 const NO_CONTENT = (): Response => new Response(null, { status: 204 });
 
-function setup(handlers: Readonly<Record<string, Handler>> = {}, path = "/acesso") {
+function setup(
+  handlers: Readonly<Record<string, Handler>> = {},
+  path = "/acesso",
+  sessionChannel: BroadcastChannel | null = null,
+) {
   const api = fakeApi(
     {
       "GET /api/v1/me": () => jsonResponse(meBody()),
@@ -36,7 +43,12 @@ function setup(handlers: Readonly<Record<string, Handler>> = {}, path = "/acesso
     },
     { csrfToken: CSRF },
   );
-  const view = renderRoutes({ routes: appRoutes(api.client), path, client: api.client });
+  const view = renderRoutes({
+    routes: appRoutes(api.client),
+    path,
+    client: api.client,
+    sessionChannel,
+  });
   return { ...view, api, user: userEvent.setup() };
 }
 
@@ -862,11 +874,159 @@ describe("Acesso: chave nova", () => {
     await user.click(within(form).getByRole("button", { name: "Criar chave" }));
 
     const prompt = await section("Entre de novo para confirmar");
-    expect(within(prompt).getByRole("link", { name: "Entrar com GitHub" })).toHaveAttribute(
-      "href",
-      "/auth/login/github?return_to=%2Facesso&reauth=1",
-    );
+    // A URL com as escolhas chega numa transição do roteador, logo depois do convite.
+    await waitFor(() => {
+      expect(within(prompt).getByRole("link", { name: "Entrar com GitHub" })).toHaveAttribute(
+        "href",
+        "/auth/login/github?return_to=%2Facesso%3Fnova_chave%3D1%26escopo%3Dfiles%253Aread%26dias%3D30&reauth=1",
+      );
+    });
     expect(within(prompt).queryByRole("link", { name: "Entrar com Google" })).toBeNull();
+  });
+
+  describe("volta do login com a chave nova", () => {
+    const RESTORE_PATH = "/acesso?nova_chave=1&escopo=runs%3Aread&dias=7";
+
+    it("o REAUTH ao criar leva escopos e dias no link de entrar", async () => {
+      const { user } = setup({
+        "GET /api/v1/me": () => jsonResponse(meBody({ provider: "github" })),
+        "POST /api/v1/api-keys": () => problemResponse(401, "REAUTH_REQUIRED"),
+      });
+      const form = await openForm(user);
+      await user.click(within(form).getByLabelText("Ver execuções (runs:read)"));
+      await user.click(within(form).getByLabelText("Enviar arquivos (files:write)"));
+      await user.clear(within(form).getByLabelText("Validade, em dias"));
+      await user.type(within(form).getByLabelText("Validade, em dias"), "7");
+      await user.click(within(form).getByRole("button", { name: "Criar chave" }));
+
+      const prompt = await section("Entre de novo para confirmar");
+      await waitFor(() => {
+        expect(within(prompt).getByRole("link", { name: "Entrar com GitHub" })).toHaveAttribute(
+          "href",
+          "/auth/login/github?return_to=%2Facesso%3Fnova_chave%3D1%26escopo%3Dfiles%253Awrite%26escopo%3Druns%253Aread%26dias%3D7&reauth=1",
+        );
+      });
+    });
+
+    it("criar depois do REAUTH, sem sair da tela, tira as escolhas da URL", async () => {
+      let reauth = true;
+      const { user, router } = setup({
+        "POST /api/v1/api-keys": () =>
+          reauth ? problemResponse(401, "REAUTH_REQUIRED") : jsonResponse(created, 201),
+      });
+      const form = await openForm(user);
+      await user.click(within(form).getByLabelText("Ver execuções (runs:read)"));
+      await user.click(within(form).getByRole("button", { name: "Criar chave" }));
+      await section("Entre de novo para confirmar");
+      await waitFor(() => {
+        expect(currentUrl(router)).toContain("nova_chave=1");
+      });
+      reauth = false;
+
+      await user.click(within(form).getByRole("button", { name: "Criar chave" }));
+
+      await section("Chave criada: gsk_nova");
+      await waitFor(() => {
+        expect(currentUrl(router)).toBe("/acesso");
+      });
+    });
+
+    it("cancelar depois do REAUTH tira as escolhas da URL", async () => {
+      const { user, router } = setup({
+        "POST /api/v1/api-keys": () => problemResponse(401, "REAUTH_REQUIRED"),
+      });
+      const form = await openForm(user);
+      await user.click(within(form).getByLabelText("Ver execuções (runs:read)"));
+      await user.click(within(form).getByRole("button", { name: "Criar chave" }));
+      await section("Entre de novo para confirmar");
+      await waitFor(() => {
+        expect(currentUrl(router)).toContain("nova_chave=1");
+      });
+
+      await user.click(within(form).getByRole("button", { name: "Cancelar" }));
+
+      await waitFor(() => {
+        expect(currentUrl(router)).toBe("/acesso");
+      });
+    });
+
+    it("outro erro ao criar não grava as escolhas na URL", async () => {
+      const { user, router } = setup({
+        "POST /api/v1/api-keys": () => problemResponse(409, "STATE_CONFLICT"),
+      });
+      const form = await openForm(user);
+      await user.click(within(form).getByLabelText("Ver execuções (runs:read)"));
+      await user.click(within(form).getByRole("button", { name: "Criar chave" }));
+
+      await within(form).findByRole("alert");
+      expect(currentUrl(router)).toBe("/acesso");
+    });
+
+    it("na volta do login o formulário abre preenchido e a URL fica limpa", async () => {
+      const { router } = setup({}, RESTORE_PATH);
+
+      const form = await screen.findByRole("form", { name: "Nova chave de API" });
+      expect(within(form).getByLabelText("Ver execuções (runs:read)")).toBeChecked();
+      for (const checkbox of within(form).getAllByRole("checkbox")) {
+        if (checkbox !== within(form).getByLabelText("Ver execuções (runs:read)")) {
+          expect(checkbox).not.toBeChecked();
+        }
+      }
+      expect(within(form).getByLabelText("Validade, em dias")).toHaveValue("7");
+      expect(within(form).getByText(TEXT.account.keys.choicesKept)).toBeVisible();
+      expect(form).toHaveAccessibleDescription(TEXT.account.keys.choicesKept);
+      expect(screen.getByRole("heading", { name: "Nova chave de API" })).toHaveFocus();
+      await waitFor(() => {
+        expect(currentUrl(router)).toBe("/acesso");
+      });
+    });
+
+    it("criar depois da volta não põe o segredo na URL", async () => {
+      const { user, router } = setup(
+        { "POST /api/v1/api-keys": () => jsonResponse(created, 201) },
+        RESTORE_PATH,
+      );
+      const form = await screen.findByRole("form", { name: "Nova chave de API" });
+
+      await user.click(within(form).getByRole("button", { name: "Criar chave" }));
+
+      await section("Chave criada: gsk_nova");
+      await waitFor(() => {
+        expect(currentUrl(router)).not.toContain("nova_chave");
+      });
+      expect(currentUrl(router)).not.toContain(CANARY);
+    });
+
+    it("cancelar e abrir de novo traz o formulário vazio", async () => {
+      const { user } = setup({}, RESTORE_PATH);
+      const restored = await screen.findByRole("form", { name: "Nova chave de API" });
+      await user.click(within(restored).getByRole("button", { name: "Cancelar" }));
+
+      const form = await openForm(user);
+
+      expect(within(form).getByLabelText("Ver execuções (runs:read)")).not.toBeChecked();
+      expect(within(form).getByLabelText("Validade, em dias")).toHaveValue("30");
+      expect(within(form).queryByText(TEXT.account.keys.choicesKept)).toBeNull();
+      expect(form).not.toHaveAttribute("aria-describedby");
+    });
+
+    it("escopo desconhecido na URL não marca nada", async () => {
+      setup({}, "/acesso?nova_chave=1&escopo=admin%3Aall&dias=999");
+
+      const form = await screen.findByRole("form", { name: "Nova chave de API" });
+      for (const checkbox of within(form).getAllByRole("checkbox")) {
+        expect(checkbox).not.toBeChecked();
+      }
+      expect(within(form).getByLabelText("Validade, em dias")).toHaveValue("30");
+    });
+
+    it("não tem violações do axe com o formulário restaurado", async () => {
+      const { container } = setup({}, RESTORE_PATH);
+
+      await screen.findByRole("form", { name: "Nova chave de API" });
+
+      expect(await axeViolations(container)).toEqual([]);
+    });
   });
 
   it("no teto de chaves (409), cita os dois limites", async () => {
@@ -1122,5 +1282,171 @@ describe("Acesso: excluir conta", () => {
     await openDialog(user);
 
     expect(await axeViolations(container)).toEqual([]);
+  });
+});
+
+describe("Acesso: seus dados", () => {
+  const EXPORTED = {
+    generated_at: "2026-11-28T12:00:00Z",
+    account: { id: "5f0c7c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b", display_name: "Ana" },
+    runs: [],
+  };
+  const saved: { name: string; blob: Blob }[] = [];
+  const createObjectURL = vi.fn((blob: Blob) => {
+    saved.push({ name: "", blob });
+    return `blob:fake-${String(saved.length)}`;
+  });
+  const revokeObjectURL = vi.fn();
+
+  beforeEach(() => {
+    saved.length = 0;
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    // O jsdom não baixa arquivos: o clique no link só registra o nome pedido.
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      const last = saved.at(-1);
+      if (last !== undefined) {
+        last.name = this.download;
+      }
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    createObjectURL.mockClear();
+    revokeObjectURL.mockClear();
+  });
+
+  it("baixa o JSON da conta", async () => {
+    const { api, user } = setup({ "GET /api/v1/me/export": () => jsonResponse(EXPORTED) });
+
+    await user.click(
+      within(await section("Seus dados")).getByRole("button", {
+        name: "Baixar meus dados (JSON)",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:fake-1");
+    });
+    const [file] = saved;
+    expect(file?.name).toBe("goblinshift-conta.json");
+    expect(file?.blob.type).toBe("application/json");
+    expect(JSON.parse((await file?.blob.text()) ?? "")).toEqual(EXPORTED);
+    expect(sent(api.requests, "GET /api/v1/me/export")).toHaveLength(1);
+  });
+
+  it("enquanto prepara, o botão fica ocupado e não repete o pedido", async () => {
+    const held = heldResponse();
+    const { api, user } = setup({ "GET /api/v1/me/export": held.handler });
+    const region = await section("Seus dados");
+
+    await user.click(within(region).getByRole("button", { name: "Baixar meus dados (JSON)" }));
+
+    const busy = await within(region).findByRole("button", { name: "Preparando…" });
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    await user.click(busy);
+    held.answer(jsonResponse(EXPORTED));
+    const ready = await within(region).findByRole("button", { name: "Baixar meus dados (JSON)" });
+    expect(ready).not.toHaveAttribute("aria-busy", "true");
+    expect(sent(api.requests, "GET /api/v1/me/export")).toHaveLength(1);
+  });
+
+  it("pede login recente no REAUTH_REQUIRED", async () => {
+    const { user } = setup({
+      "GET /api/v1/me/export": () => problemResponse(401, "REAUTH_REQUIRED"),
+    });
+
+    await user.click(
+      within(await section("Seus dados")).getByRole("button", {
+        name: "Baixar meus dados (JSON)",
+      }),
+    );
+
+    const prompt = await section("Entre de novo para confirmar");
+    expect(within(prompt).getByRole("link", { name: "Entrar com Google" })).toHaveAttribute(
+      "href",
+      "/auth/login/google?return_to=%2Facesso&reauth=1",
+    );
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+});
+
+describe("Acesso: avisa as outras abas ao encerrar a sessão", () => {
+  /** O Acesso numa aba com o canal da sessão, e as mensagens que chegam a outra aba da origem. */
+  function setupTabs(handlers: Readonly<Record<string, Handler>>) {
+    const create = fakeChannelNetwork();
+    const tab = openSessionChannel(create);
+    const other = openSessionChannel(create);
+    if (tab === null || other === null) {
+      throw new Error("canal falso não abriu");
+    }
+    return { ...setup(handlers, "/acesso", tab), messages: receivedBy(other) };
+  }
+
+  it("sair avisa as outras abas", async () => {
+    const { user, router, messages } = setupTabs({ "POST /auth/logout": NO_CONTENT });
+
+    await user.click(within(await section("Sessão")).getByRole("button", { name: "Sair" }));
+
+    await waitFor(() => {
+      expect(messages).toEqual([{ type: "signed-out" }]);
+    });
+    await waitFor(() => {
+      expect(currentUrl(router)).toBe("/");
+    });
+  });
+
+  it("sair de todos avisa as outras abas", async () => {
+    const { user, messages } = setupTabs({ "POST /auth/logout-all": NO_CONTENT });
+
+    await user.click(
+      within(await section("Sessão")).getByRole("button", {
+        name: "Sair de todos os dispositivos",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Sair de todos e revogar as chaves" }));
+
+    await waitFor(() => {
+      expect(messages).toEqual([{ type: "signed-out" }]);
+    });
+  });
+
+  it("excluir a conta avisa as outras abas", async () => {
+    const { user, messages } = setupTabs({
+      "DELETE /api/v1/me": () => new Response(null, { status: 202 }),
+    });
+    await user.click(
+      within(await section("Excluir conta")).getByRole("button", { name: "Excluir conta…" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Excluir a conta?" });
+
+    await user.type(
+      within(dialog).getByLabelText("Digite “excluir minha conta”"),
+      "excluir minha conta",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Excluir conta" }));
+
+    await expectHeadingFocused("Exclusão pedida");
+    await waitFor(() => {
+      expect(messages).toEqual([{ type: "signed-out" }]);
+    });
+  });
+
+  it("sair que falha não avisa as outras abas", async () => {
+    const { user, messages } = setupTabs({
+      "POST /auth/logout": () => problemResponse(403, "CSRF_FAILED"),
+    });
+
+    await user.click(within(await section("Sessão")).getByRole("button", { name: "Sair" }));
+
+    await waitFor(() => {
+      expect(filledAlerts()).toHaveLength(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(messages).toEqual([]);
   });
 });
