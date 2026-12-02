@@ -22,6 +22,7 @@ from goblinshift.catalog.versions import (
     CSV_JANITOR_V2_MERGE_DEADLINE,
     DOWNLOADS_DETOX_V2_MERGE_DEADLINE,
     IMAGE_FORGE_V2_RELEASED_ON,
+    MEDIA_MILL_V2_RELEASED_ON,
     sunset_after_merge,
 )
 from goblinshift.files.limits import MAX_FILE_BYTES
@@ -272,8 +273,28 @@ def test_media_mill_v2_entra_ao_lado_da_v1_com_os_mesmos_limites() -> None:
     v1 = CATALOG.get_version("media-mill", 1)
     v2 = CATALOG.get_version("media-mill", 2)
 
-    assert (v1.status, v2.status) == (VersionStatus.CURRENT, VersionStatus.CURRENT)
+    assert v2.status is VersionStatus.CURRENT
     assert v2.limits == v1.limits
+
+
+def test_media_mill_v1_fica_deprecated_por_90_dias_ou_mais() -> None:
+    v1 = CATALOG.get_version("media-mill", 1)
+
+    assert v1.status is VersionStatus.DEPRECATED
+    assert v1.sunset_at is not None
+    assert v1.sunset_at.date() >= MEDIA_MILL_V2_RELEASED_ON + timedelta(days=90)
+
+
+def test_sunset_da_media_mill_v1_e_o_primeiro_dia_do_mes_em_utc() -> None:
+    sunset_at = CATALOG.get_version("media-mill", 1).sunset_at
+
+    assert sunset_at is not None
+    assert (sunset_at.day, sunset_at.hour, sunset_at.minute, sunset_at.utcoffset()) == (
+        1,
+        0,
+        0,
+        timedelta(0),
+    )
 
 
 def test_image_forge_publica_os_limites_de_1_7() -> None:

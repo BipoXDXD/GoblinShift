@@ -269,6 +269,7 @@ function prefilledForm({ recipe, version, fallback, source, error }: PrefillSour
       preset: null,
     };
   }
+  const olderVersion = source.recipeVersion !== recipe.version;
   const sameRecipe = acceptsSource(recipe, source);
   if (!sameRecipe) {
     return withNotice(fallback, source.wrongRecipeNotice);
