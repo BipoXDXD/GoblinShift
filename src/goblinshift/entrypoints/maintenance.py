@@ -49,7 +49,14 @@ from goblinshift.platform.settings import (
     Settings,
     load_settings_or_exit,
 )
-from goblinshift.platform.telemetry import UserHasher, configure_logging, exception_fields
+from goblinshift.platform.telemetry import (
+    MaintenanceOutcome,
+    ServiceRole,
+    UserHasher,
+    WideEventKind,
+    configure_logging,
+    exception_fields,
+)
 from goblinshift.runs import purge as runs_purge
 from goblinshift.runs.finished import RunFinishedReporter
 from goblinshift.runs.maintenance import (
@@ -228,9 +235,11 @@ def run_cycles(
         CYCLE_SPAN, record_exception=False, set_status_on_exception=False
     ) as span:
         failed = 0
+        stopped = False
         observed: dict[str, int] = {}
         for name, cycle in cycles:
             if should_stop():
+                stopped = True
                 break
             try:
                 counts = cycle()
@@ -248,7 +257,15 @@ def run_cycles(
                 failed += 1
         if trend is not None:
             _record_backlog_trend(span, trend, observed)
+        outcome = (
+            MaintenanceOutcome.FAILED
+            if failed > 0
+            else (MaintenanceOutcome.STOPPED if stopped else MaintenanceOutcome.OK)
+        )
         span.set_attribute("main", True)
+        span.set_attribute("event.kind", WideEventKind.MAINTENANCE_CYCLE.value)
+        span.set_attribute("service.role", ServiceRole.MAINTENANCE.value)
+        span.set_attribute(f"{_ATTRIBUTE_PREFIX}outcome", outcome.value)
         span.set_attribute(f"{_ATTRIBUTE_PREFIX}failed_cycles", failed)
         span.set_attribute("duration_ms", round((time.monotonic() - started) * 1000))
         if failed:

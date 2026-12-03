@@ -25,7 +25,7 @@ from opentelemetry.util.types import AttributeValue
 from sqlalchemy import Engine, event
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from goblinshift.platform.telemetry import UserHasher
+from goblinshift.platform.telemetry import RequestOutcome, ServiceRole, UserHasher, WideEventKind
 
 _MS_PER_SECOND = 1000.0
 QUERY_STARTS_KEY = "goblinshift.query_starts"
@@ -70,6 +70,7 @@ class RequestEvent:
     error_code: str | None = None
     bytes_received: int = 0
     bytes_sent: int = 0
+    status_code: int | None = None
     first_byte_ms: float | None = None
     completed: bool = False
     query_count: int = 0
@@ -186,8 +187,12 @@ class WideEventMiddleware:
             return message
 
         async def counting_send(message: Message) -> None:
-            if message["type"] == "http.response.start" and current.first_byte_ms is None:
-                current.first_byte_ms = current.elapsed_ms()
+            if message["type"] == "http.response.start":
+                status = message.get("status")
+                if isinstance(status, int):
+                    current.status_code = status
+                if current.first_byte_ms is None:
+                    current.first_byte_ms = current.elapsed_ms()
             elif message["type"] == "http.response.body":
                 current.bytes_sent += len(message.get("body", b""))
                 if not message.get("more_body", False):
@@ -219,12 +224,17 @@ class WideEventMiddleware:
         self, current: RequestEvent, scope: Scope, route: object
     ) -> dict[str, AttributeValue]:
         attributes: dict[str, AttributeValue] = {
+            "event.kind": WideEventKind.HTTP_REQUEST.value,
+            "service.role": ServiceRole.API.value,
+            "outcome": _request_outcome(current).value,
             "duration_ms": current.elapsed_ms(),
             "http.request.body.size": current.bytes_received,
             "http.response.body.size": current.bytes_sent,
             "http.response.completed": current.completed,
             "db.query.count": current.query_count,
             "db.query.duration_ms": current.query_seconds * _MS_PER_SECOND,
+            "db.query.present": current.query_count > 0,
+            "request.has_error": current.error_code is not None,
             **current.extra,
         }
         request_id = scope.get("state", {}).get("request_id")
@@ -241,3 +251,13 @@ class WideEventMiddleware:
         if current.error_code is not None:
             attributes["error.code"] = current.error_code
         return attributes
+
+
+def _request_outcome(current: RequestEvent) -> RequestOutcome:
+    if not current.completed:
+        return RequestOutcome.ABORTED
+    if current.status_code is None or current.status_code >= 500:
+        return RequestOutcome.SERVER_ERROR
+    if 400 <= current.status_code < 500:
+        return RequestOutcome.CLIENT_ERROR
+    return RequestOutcome.OK

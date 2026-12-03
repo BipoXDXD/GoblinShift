@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from goblinshift.files.artifacts import create_candidate_object
 from goblinshift.files.storage import FileStorage, StorageError
 from goblinshift.platform.db import unit_of_work
-from goblinshift.platform.telemetry import AlertEventCounter, UserHasher
+from goblinshift.platform.telemetry import AlertEventCounter, ServiceRole, UserHasher, WideEventKind
 from goblinshift.runs.cancellation import cancel_run
 from goblinshift.runs.tables import run
 from goblinshift.runs.worker.claim import claim_next
@@ -114,10 +114,13 @@ def test_tentativa_publicada_tem_o_evento_completo_e_link_para_a_aceitacao(
     measured = timing_keys | {"duration_ms", "queue_wait_ms"}
     assert {key: attributes[key] for key in attributes.keys() - measured} == {
         "main": True,
+        "event.kind": WideEventKind.RUN_ATTEMPT.value,
+        "service.role": ServiceRole.WORKER.value,
         "run_id": str(run_id),
         "attempt_id": str(attempt_row["id"]),
         "attempt.number": 1,
         "attempt.generation": 1,
+        "attempt.is_retry": False,
         "recipe_id": "csv-janitor",
         "recipe_version": 1,
         "user.hash": HASHER.hash(owner),

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from goblinshift.platform.telemetry import UserHasher
+from goblinshift.platform.telemetry import UserHasher, WideEventKind
 from goblinshift.runs.finished import SPAN_NAME, FinishedRun
 from goblinshift.runs.lifecycle import Status
 
@@ -53,6 +53,7 @@ def test_run_terminada_com_sucesso_tem_o_evento_completo_sem_error_code() -> Non
 
     assert attributes == {
         "main": True,
+        "event.kind": WideEventKind.RUN_FINISHED.value,
         "run_id": "01890000-0000-7000-8000-000000000001",
         "recipe_id": "csv-janitor",
         "recipe_version": 1,
@@ -60,6 +61,9 @@ def test_run_terminada_com_sucesso_tem_o_evento_completo_sem_error_code() -> Non
         "run.state": "succeeded",
         "run.attempts": 1,
         "run.input_count": 2,
+        "run.input_bytes": 3 * MIB,
+        "run.is_retry": False,
+        "run.has_error": False,
         "run.duration_ms": 2500,
         "run.queue_wait_ms": 4000,
         "slo.execution.eligible": True,

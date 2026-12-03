@@ -64,7 +64,7 @@ from goblinshift.files.candidates import HeldContent, HeldContentMissingError, h
 from goblinshift.files.errors import ObjectNotAvailableError
 from goblinshift.files.storage import FileStorage, ObjectTamperedError, StorageError
 from goblinshift.platform.db import db_wall_clock, sqlstate_of
-from goblinshift.platform.telemetry import UserHasher, exception_fields
+from goblinshift.platform.telemetry import ServiceRole, UserHasher, WideEventKind, exception_fields
 from goblinshift.runs.comparison import comparison_as_json
 from goblinshift.runs.lifecycle import (
     DETERMINISTIC_CODES,
@@ -396,10 +396,13 @@ class Coordinator:
     def _identity_attributes(self, claimed: ClaimedAttempt) -> dict[str, AttributeValue]:
         attributes: dict[str, AttributeValue] = {
             "main": True,
+            "event.kind": WideEventKind.RUN_ATTEMPT.value,
+            "service.role": ServiceRole.WORKER.value,
             "run_id": str(claimed.run_id),
             "attempt_id": str(claimed.attempt_id),
             "attempt.number": claimed.number,
             "attempt.generation": claimed.generation,
+            "attempt.is_retry": claimed.number > 1,
             "recipe_id": claimed.recipe_id,
             "recipe_version": claimed.recipe_version,
             "attempt.inputs": len(claimed.input_upload_ids),

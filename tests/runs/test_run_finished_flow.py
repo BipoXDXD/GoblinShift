@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from goblinshift.files.storage import FileStorage
 from goblinshift.platform.db import unit_of_work
-from goblinshift.platform.telemetry import UserHasher
+from goblinshift.platform.telemetry import UserHasher, WideEventKind
 from goblinshift.runs.cancellation import cancel_run
 from goblinshift.runs.finished import SPAN_NAME, RunFinishedReporter
 from goblinshift.runs.lifecycle import MIN_RETRY_JITTER
@@ -127,12 +127,16 @@ def test_publicacao_pelo_worker_emite_o_termino_elegivel_e_bom(
 
     event = spans.only_event()
     assert event["main"] is True
+    assert event["event.kind"] == WideEventKind.RUN_FINISHED.value
     assert event["run_id"] == str(run_id)
     assert event["user.hash"] == HASHER.hash(owner)
     assert event["run.state"] == "succeeded"
     assert "error.code" not in event
     assert event["run.attempts"] == 1
     assert event["run.input_count"] == 1
+    assert event["run.input_bytes"] == len(VALID)
+    assert event["run.is_retry"] is False
+    assert event["run.has_error"] is False
     assert event["run.duration_ms"] >= 0
     assert event["run.queue_wait_ms"] >= 0
     assert event["slo.execution.eligible"] is True
