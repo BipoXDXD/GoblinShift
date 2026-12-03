@@ -441,7 +441,14 @@ def _preset_run_openapi() -> dict[str, Any]:
         "required": False,
         "description": 'ETag da leitura do preset (`"3"`); de outra revisão → 412. Ausente ou '
         "`*`: roda a revisão atual.",
-        "schema": {"type": "string", "pattern": rf"^(\*|{ETAG_PATTERN.pattern})$"},
+        # `oneOf` com `const: "*"` deixa o gerador de cobertura produzir `*` como positivo em
+        # vez de cair em fallback inválido quando o regex mistura `*` e aspas.
+        "schema": {
+            "oneOf": [
+                {"type": "string", "const": "*"},
+                {"type": "string", "pattern": f"^{ETAG_PATTERN.pattern}$"},
+            ]
+        },
     }
     return {
         "parameters": [idempotency_key, if_match],

@@ -5259,7 +5259,7 @@ export interface operations {
             header: {
                 "Idempotency-Key": string;
                 /** @description ETag da leitura do preset (`"3"`); de outra revisão → 412. Ausente ou `*`: roda a revisão atual. */
-                "If-Match"?: string;
+                "If-Match"?: "*" | string;
             };
             path: {
                 preset_id: string;

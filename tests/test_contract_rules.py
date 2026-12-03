@@ -269,6 +269,7 @@ def test_recusa_de_tamanho_dentro_do_teto_do_tipo_continua_falha(item: dict[str,
         _rejection(
             DELETE_PRESET, 412, _problem("PRECONDITION_FAILED"), headers={"If-Match": '"7"'}
         ),
+        _rejection(RUN_PRESET, 412, _problem("PRECONDITION_FAILED"), headers={"If-Match": '"7"'}),
         _rejection(
             RUN_PRESET,
             422,
@@ -281,6 +282,7 @@ def test_recusa_de_tamanho_dentro_do_teto_do_tipo_continua_falha(item: dict[str,
         "uploads-alheios",
         "substituir-revisao-vencida",
         "excluir-revisao-vencida",
+        "rodar-preset-revisao-vencida",
         "lote",
     ],
 )

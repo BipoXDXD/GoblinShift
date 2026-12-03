@@ -6785,8 +6785,16 @@
             "required": false,
             "description": "ETag da leitura do preset (`\"3\"`); de outra revisão → 412. Ausente ou `*`: roda a revisão atual.",
             "schema": {
-              "type": "string",
-              "pattern": "^(\\*|\"([1-9][0-9]{0,8})\")$"
+              "oneOf": [
+                {
+                  "type": "string",
+                  "const": "*"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\"([1-9][0-9]{0,8})\"$"
+                }
+              ]
             }
           }
         ],
