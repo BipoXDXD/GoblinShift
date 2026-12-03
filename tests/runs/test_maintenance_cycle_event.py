@@ -20,7 +20,12 @@ from goblinshift.entrypoints.maintenance import (
     BacklogTrend,
     run_cycles,
 )
-from goblinshift.platform.telemetry import AlertEventCounter
+from goblinshift.platform.telemetry import (
+    AlertEventCounter,
+    MaintenanceOutcome,
+    ServiceRole,
+    WideEventKind,
+)
 from goblinshift.runs.maintenance import STEPS_FAILED
 
 logger = logging.getLogger("tests.maintenance_cycle_event")
@@ -50,6 +55,9 @@ def test_um_span_main_com_as_contagens_dos_dois_ciclos(
     assert span.name == CYCLE_SPAN == "maintenance.cycle"
     attributes = dict(span.attributes or {})
     assert attributes["main"] is True
+    assert attributes["event.kind"] == WideEventKind.MAINTENANCE_CYCLE.value
+    assert attributes["service.role"] == ServiceRole.MAINTENANCE.value
+    assert attributes["maintenance.outcome"] == MaintenanceOutcome.OK.value
     assert attributes["maintenance.runs_deleted"] == 3
     assert attributes["maintenance.accounts_purged"] == 1
     assert attributes["maintenance.failed_cycles"] == 0
@@ -72,6 +80,7 @@ def test_ciclo_que_falha_nao_impede_o_outro_e_marca_o_span(
     attributes = dict(span.attributes or {})
     assert attributes["maintenance.accounts_purged"] == 2
     assert attributes["maintenance.failed_cycles"] == 1
+    assert attributes["maintenance.outcome"] == MaintenanceOutcome.FAILED.value
     assert span.status.status_code is StatusCode.ERROR
     # A mensagem da exceção pode trazer valores do banco: o evento leva só o nome do ciclo.
     assert "banco fora" not in str(span.status.description)
@@ -132,6 +141,7 @@ def test_parada_pedida_nao_comeca_o_ciclo_seguinte(
     attributes = dict(span.attributes or {})
     assert attributes["maintenance.deadlines"] == 1
     assert attributes["maintenance.failed_cycles"] == 0
+    assert attributes["maintenance.outcome"] == MaintenanceOutcome.STOPPED.value
 
 
 @pytest.fixture

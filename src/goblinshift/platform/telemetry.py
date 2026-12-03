@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -168,6 +169,133 @@ _BASE_FIELDS = frozenset(
 )
 # O `request_id` da requisição em curso; `RequestContextMiddleware` o define em volta da rota.
 _REQUEST_ID: ContextVar[str | None] = ContextVar("goblinshift_request_id", default=None)
+
+
+class ServiceRole(StrEnum):
+    """Papel do processo que emite o evento amplo."""
+
+    API = "api"
+    WORKER = "worker"
+    MAINTENANCE = "maintenance"
+
+
+class WideEventKind(StrEnum):
+    """Tipos fechados dos eventos amplos (`main = true`) emitidos pelo GoblinShift."""
+
+    HTTP_REQUEST = "http_request"
+    API_SATURATION = "api_saturation"
+    RUN_ATTEMPT = "run_attempt"
+    RUN_FINISHED = "run_finished"
+    MAINTENANCE_CYCLE = "maintenance_cycle"
+
+
+class RequestOutcome(StrEnum):
+    """Desfecho fechado de uma requisição HTTP no evento amplo."""
+
+    OK = "ok"
+    CLIENT_ERROR = "client_error"
+    SERVER_ERROR = "server_error"
+    ABORTED = "aborted"
+
+
+class MaintenanceOutcome(StrEnum):
+    """Desfecho fechado de uma volta de manutenção no evento amplo."""
+
+    OK = "ok"
+    FAILED = "failed"
+    STOPPED = "stopped"
+
+
+# Chaves literais permitidas nos spans de aplicação (`tests/security/test_span_fitness.py`).
+# Cardinalidade controlada: nenhuma chave traz conteúdo livre, nome de arquivo ou PII.
+WIDE_EVENT_FIELDS = frozenset(
+    {
+        "api.saturation.rejected",
+        "attempt.cancel_latency_ms",
+        "attempt.candidates_left_on_disk",
+        "attempt.generation",
+        "attempt.inputs",
+        "attempt.is_retry",
+        "attempt.number",
+        "attempt.outcome",
+        "attempt.output_bytes",
+        "attempt.outputs",
+        "attempt.rejected",
+        "attempt.stop_reason",
+        "attempt_id",
+        "auth.refusal",
+        "auth.via",
+        "collect_ms",
+        "db.query.count",
+        "db.query.duration_ms",
+        "db.query.present",
+        "duration_ms",
+        "error.code",
+        "event.kind",
+        "executor.enospc",
+        "executor.exit_code",
+        "executor.oom_killed",
+        "executor.timed_out",
+        "http.request.body.size",
+        "http.response.body.size",
+        "http.response.completed",
+        "http.response.first_byte_ms",
+        "idempotency.replayed",
+        "inspect_ms",
+        "main",
+        "maintenance.failed_cycles",
+        "maintenance.outcome",
+        "maintenance.retention_backlog_growing",
+        "outcome",
+        "package_ms",
+        "process_ms",
+        "publish_ms",
+        "queue_wait_ms",
+        "rate_limit.class",
+        "rate_limit.limited",
+        "recipe_id",
+        "recipe_version",
+        "request.has_error",
+        "request_id",
+        "run.attempts",
+        "run.duration_ms",
+        "run.has_error",
+        "run.input_bytes",
+        "run.input_count",
+        "run.is_retry",
+        "run.queue_wait_ms",
+        "run.state",
+        "run_id",
+        "service.role",
+        "slo.execution.eligible",
+        "user.hash",
+    }
+)
+WIDE_EVENT_DYNAMIC_PREFIXES: tuple[str, ...] = (
+    ALERT_ATTRIBUTE_PREFIX,
+    "attempt.rejected.",
+    "maintenance.",
+)
+# Chaves proibidas em qualquer span: mensagem de exceção, PII, segredos ou entradas cruas.
+FORBIDDEN_SPAN_FIELDS = frozenset(
+    {
+        "authorization",
+        "client.ip.raw",
+        "cookie",
+        "email",
+        "error",
+        "error.message",
+        "exception.message",
+        "exception.stacktrace",
+        "file_name",
+        "filename",
+        "owner_id",
+        "password",
+        "query_string",
+        "secret",
+        "token",
+    }
+)
 
 logger = logging.getLogger(__name__)
 

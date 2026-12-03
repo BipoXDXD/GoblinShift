@@ -36,7 +36,7 @@ from goblinshift.entrypoints.api.saturation import (
 )
 from goblinshift.platform import telemetry
 from goblinshift.platform.settings import Settings
-from goblinshift.platform.telemetry import UVICORN_ERROR_LOGGER
+from goblinshift.platform.telemetry import UVICORN_ERROR_LOGGER, ServiceRole, WideEventKind
 
 UVICORN_ERROR = logging.getLogger(UVICORN_ERROR_LOGGER)
 CONCURRENCY = logging.getLogger(SATURATED_LOGGER)
@@ -145,7 +145,12 @@ def test_janela_com_recusas_vira_um_span_main_com_a_contagem(
     report_window(tracer, counter)
 
     (span,) = _saturation_spans(exporter)
-    assert dict(span.attributes or {}) == {"main": True, REJECTED_ATTRIBUTE: 4}
+    assert dict(span.attributes or {}) == {
+        "main": True,
+        "event.kind": WideEventKind.API_SATURATION.value,
+        "service.role": ServiceRole.API.value,
+        REJECTED_ATTRIBUTE: 4,
+    }
     assert span.parent is None
     assert counter.take() == 0
 

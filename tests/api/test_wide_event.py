@@ -29,7 +29,7 @@ from goblinshift.files.storage import FileStorage
 from goblinshift.identity import Scope, revoke_session
 from goblinshift.platform.db import unit_of_work
 from goblinshift.platform.settings import Settings
-from goblinshift.platform.telemetry import UserHasher
+from goblinshift.platform.telemetry import RequestOutcome, ServiceRole, UserHasher, WideEventKind
 from openobserve.catalog import slo_named
 from tests.api.files_support import bearer, new_account, publish
 from tests.api.session_support import open_session, session_headers
@@ -99,6 +99,11 @@ def test_evento_de_requisicao_autenticada_tem_conta_credencial_e_consultas(
     assert response.status_code == 200
     event = traced.main_event()
     assert event["http.route"] == "/api/v1/me"
+    assert event["event.kind"] == WideEventKind.HTTP_REQUEST.value
+    assert event["service.role"] == ServiceRole.API.value
+    assert event["outcome"] == RequestOutcome.OK.value
+    assert event["db.query.present"] is True
+    assert event["request.has_error"] is False
     assert event["auth.via"] == "api_key"
     assert event["user.hash"] == UserHasher(traced.app.state.settings.user_hash_key()).hash(user_id)
     assert event["request_id"] == response.headers["x-request-id"]
@@ -209,6 +214,8 @@ def test_requisicao_sem_credencial_nao_tem_conta_e_traz_o_codigo_de_erro(traced:
     assert response.status_code == 401
     event = traced.main_event()
     assert event["error.code"] == "AUTHENTICATION_REQUIRED"
+    assert event["outcome"] == RequestOutcome.CLIENT_ERROR.value
+    assert event["request.has_error"] is True
     assert "user.hash" not in event
     assert "auth.via" not in event
 
@@ -317,7 +324,10 @@ def test_excecao_inesperada_traz_internal_error(traced: Traced) -> None:
     response = traced.client.get("/api/v1/_test/boom")
 
     assert response.status_code == 500
-    assert traced.main_event()["error.code"] == "INTERNAL_ERROR"
+    event = traced.main_event()
+    assert event["error.code"] == "INTERNAL_ERROR"
+    assert event["outcome"] == RequestOutcome.SERVER_ERROR.value
+    assert event["request.has_error"] is True
 
 
 def test_stream_interrompido_traz_internal_error_e_nao_concluido(traced: Traced) -> None:
@@ -326,6 +336,8 @@ def test_stream_interrompido_traz_internal_error_e_nao_concluido(traced: Traced)
 
     event = traced.main_event()
     assert event["error.code"] == "INTERNAL_ERROR"
+    assert event["outcome"] == RequestOutcome.ABORTED.value
+    assert event["request.has_error"] is True
     assert event["http.response.completed"] is False
     assert event["http.response.body.size"] == len(b"primeiro pedaco")
 

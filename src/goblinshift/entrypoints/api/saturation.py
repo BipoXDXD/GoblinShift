@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager, suppress
 from opentelemetry.trace import Tracer
 
 from goblinshift.entrypoints.api.concurrency import SATURATED_LOG_MESSAGE, SATURATED_LOGGER
-from goblinshift.platform.telemetry import UVICORN_ERROR_LOGGER
+from goblinshift.platform.telemetry import UVICORN_ERROR_LOGGER, ServiceRole, WideEventKind
 
 # Texto fixo do uvicorn (h11_impl e httptools_impl); não é API pública, e
 # tests/openobserve/test_saturation_runbook.py confere que ainda é o que ele escreve.
@@ -76,6 +76,8 @@ def report_window(tracer: Tracer, counter: ConcurrencyLimitCounter) -> None:
         return
     with tracer.start_as_current_span(SATURATION_SPAN) as span:
         span.set_attribute("main", True)
+        span.set_attribute("event.kind", WideEventKind.API_SATURATION.value)
+        span.set_attribute("service.role", ServiceRole.API.value)
         span.set_attribute(REJECTED_ATTRIBUTE, rejected)
 
 

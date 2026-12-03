@@ -25,7 +25,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from goblinshift.files.candidates import HeldContentMissingError, held_input_contents
-from goblinshift.platform.telemetry import UserHasher
+from goblinshift.platform.telemetry import UserHasher, WideEventKind
 from goblinshift.runs.lifecycle import Status
 from goblinshift.runs.store import run_transaction
 from goblinshift.runs.tables import run, run_input
@@ -72,6 +72,7 @@ class FinishedRun:
     def attributes(self, hasher: UserHasher) -> dict[str, AttributeValue]:
         attributes: dict[str, AttributeValue] = {
             "main": True,
+            "event.kind": WideEventKind.RUN_FINISHED.value,
             "run_id": str(self.run_id),
             "recipe_id": self.recipe_id,
             "recipe_version": self.recipe_version,
@@ -79,8 +80,12 @@ class FinishedRun:
             "run.state": str(self.status),
             "run.attempts": self.attempts,
             "run.input_count": self.input_count,
+            "run.is_retry": self.attempts > 1,
+            "run.has_error": self.error_code is not None,
             "slo.execution.eligible": self.is_slo_eligible,
         }
+        if self.input_bytes is not None:
+            attributes["run.input_bytes"] = self.input_bytes
         if self.error_code is not None:
             attributes["error.code"] = self.error_code
         if self.started_at is not None:
