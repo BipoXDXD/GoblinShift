@@ -1,21 +1,19 @@
-"""IP do cliente no gateway Caddy compartilhado, atrás da Cloudflare (ADR 041).
+"""IP do cliente no gateway Caddy compartilhado, atrás da Cloudflare (ADR 041 e ADR 043).
 
 Sobe a imagem do `gateway.json` com a configuração versionada. A origem de cada conexão vem do
 PROXY protocol v2, como o Traefik faz em produção: é ela, e não o que o cliente escreve nos
 cabeçalhos, que decide se o `CF-Connecting-IP` vale. A cópia da configuração só troca o que depende
-do ambiente (emissor e certificado, IP do Traefik, destinos); as regras de IP são as do repo. O
-certificado de origem (ADR 043) tem o próprio gateway, com os sites intactos e certificados
-descartáveis.
+do ambiente (emissor ACME -> local_certs no teste, IP do Traefik, destinos); as regras de IP e o
+`caddy validate` sobre a configuração versionada sem arquivos externos seguem o repositório.
 """
 
+import json
 import re
-import socket
-import ssl
+import shutil
 import subprocess
 import time
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any
@@ -26,18 +24,13 @@ from tests.gateway_support import (
     COOLIFY,
     DOCKER_TIMEOUT_SECONDS,
     GATEWAY,
-    ORIGIN_CERT_DIR,
-    ORIGIN_CERT_LINE,
     SITES,
-    SOCKET_TIMEOUT_SECONDS,
     Gateway,
     copy_gateway_config,
     docker,
     gateway_image,
     gateway_proxy,
     gateway_security_args,
-    proxy_header,
-    without_origin_certificate,
 )
 
 CLOUDFLARE_LIST = SITES / "cloudflare-ips.conf"
@@ -81,7 +74,10 @@ ECHO_CADDYFILE = """\
  respond "xff={header.X-Forwarded-For} cf={header.CF-Connecting-IP}"
 }
 """
-CERT_DAYS = "1"
+EDGE_INGRESS_NETWORK = "edge-ingress"
+EDGE_GATEWAY_IP = "10.64.250.2"
+TRAEFIK_EDGE_INGRESS_IP = "10.64.250.3"
+ORIGIN_CERT_DIR = "/data/origin-ca"
 
 
 def _wait_until_ready(gateway: Gateway) -> None:
@@ -211,32 +207,37 @@ def test_site_do_stillon_mantem_destino_tentativas_e_redirect() -> None:
     assert "reverse_proxy 172.31.0.3:80 {\n" in site
     assert "lb_try_duration 5s\n" in site
     assert "lb_try_interval 250ms\n" in site
-    assert without_origin_certificate(site).endswith(
-        "www.stillon.tech {\n redir https://stillon.tech{uri} 308\n}\n"
-    )
+    assert site.endswith("www.stillon.tech {\n redir https://stillon.tech{uri} 308\n}\n")
 
 
-def test_a_vps_aposentada_nao_e_mais_proxy_confiavel() -> None:
+def test_gateway_fixa_ip_do_traefik_em_rede_dedicada() -> None:
     caddyfile = (GATEWAY / "Caddyfile").read_text()
+    gateway_doc = json.loads((COOLIFY / "gateway.json").read_text())
+    proxy = gateway_doc["services"]["proxy"]
 
     assert RETIRED_VPS not in caddyfile
-    assert "trusted_proxies static 172.16.1.6/32\n" in caddyfile
+    assert "172.16.1.6" not in caddyfile
+    assert f"allow {TRAEFIK_EDGE_INGRESS_IP}/32\n" in caddyfile
+    assert f"trusted_proxies static {TRAEFIK_EDGE_INGRESS_IP}/32\n" in caddyfile
+    assert proxy["networks"] == {
+        "edge": {"ipv4_address": "172.31.0.2"},
+        EDGE_INGRESS_NETWORK: {"ipv4_address": EDGE_GATEWAY_IP},
+    }
+    assert f"traefik.docker.network={EDGE_INGRESS_NETWORK}" in proxy["labels"]
+    assert "coolify" not in proxy["networks"]
+    assert EDGE_INGRESS_NETWORK in gateway_doc["networks"]
 
 
-@pytest.mark.parametrize("host", SITES_BEHIND_CLOUDFLARE)
-def test_dominio_e_www_usam_o_certificado_de_origem_da_zona(host: str) -> None:
-    site = (SITES / f"{host}.caddy").read_text()
-    directive = f" tls {ORIGIN_CERT_DIR}/{host}.pem {ORIGIN_CERT_DIR}/{host}.key\n"
+def test_sites_usam_acme_sem_certificado_de_origem() -> None:
+    caddyfile = (GATEWAY / "Caddyfile").read_text()
 
-    assert site.startswith(f"{host} {{\n{directive}")
-    assert f"\nwww.{host} {{\n{directive}" in site
-    assert site.count(directive) == 2
-    assert len(ORIGIN_CERT_LINE.findall(site)) == 2
-
-
-def test_certificado_de_origem_nao_muda_o_recurso_do_gateway() -> None:
+    assert "cert_issuer acme {\n  disable_http_challenge\n }" in caddyfile
+    assert ORIGIN_CERT_DIR not in caddyfile
     assert ORIGIN_CERT_DIR not in (COOLIFY / "gateway.json").read_text()
-    assert ORIGIN_CERT_DIR not in (GATEWAY / "Caddyfile").read_text()
+    for host in SITES_BEHIND_CLOUDFLARE:
+        site = (SITES / f"{host}.caddy").read_text()
+        assert ORIGIN_CERT_DIR not in site
+        assert "\n tls " not in site
 
 
 def _address_pattern() -> re.Pattern[str]:
@@ -279,157 +280,34 @@ def test_regex_recusa_o_que_nao_e_endereco(value: str) -> None:
 each_site = pytest.mark.parametrize("host", SITES_BEHIND_CLOUDFLARE)
 
 
-def _issue_certificate(directory: Path, host: str) -> None:
+@pytest.mark.gateway
+def test_configuracao_versionada_e_valida_no_caddy_sem_arquivos_externos(tmp_path: Path) -> None:
+    caddy_dir = tmp_path / "caddy"
+    caddy_dir.mkdir()
+    shutil.copyfile(GATEWAY / "Caddyfile", caddy_dir / "Caddyfile")
+    shutil.copytree(SITES, caddy_dir / "conf.d")
     command = [
-        "openssl", "req", "-x509", "-nodes", "-newkey", "ec",
-        "-pkeyopt", "ec_paramgen_curve:prime256v1", "-days", CERT_DAYS, "-subj", f"/CN={host}",
-        "-addext", f"subjectAltName=DNS:{host},DNS:*.{host}",
-        "-keyout", str(directory / f"{host}.key"), "-out", str(directory / f"{host}.pem"),
-    ]  # fmt: skip
-    subprocess.run(  # noqa: S603 - argumentos montados pelo teste, sem shell
-        command, capture_output=True, check=True, timeout=DOCKER_TIMEOUT_SECONDS
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        *gateway_security_args(),
+        "-v",
+        f"{caddy_dir}:/etc/caddy:ro",
+        gateway_image(),
+        "caddy",
+        "validate",
+        "--config",
+        "/etc/caddy/Caddyfile",
+        "--adapter",
+        "caddyfile",
+    ]
+    result = subprocess.run(  # noqa: S603 - argumentos montados pelo teste, sem shell
+        command, capture_output=True, text=True, check=False, timeout=DOCKER_TIMEOUT_SECONDS
     )
 
-
-def _certificates_volume(certificates: Path, volume: str) -> None:
-    """Copia os certificados para um volume como na produção: root:root, modo 600.
-
-    O `openssl` grava a chave 600 com o UID de quem roda o teste (1001 no runner da CI). O root
-    do proxy, sem DAC_OVERRIDE, não lê arquivo 600 de outro dono: montar a pasta do host direto
-    falharia no Linux, e passaria no Docker Desktop, que não aplica dono e modo.
-    """
-    docker("volume", "create", volume)
-    docker(
-        "run", "--rm", "--network", "none", "--entrypoint", "sh",
-        "-v", f"{certificates}:/src:ro", "-v", f"{volume}:/dst", gateway_image(),
-        "-c", "cp /src/* /dst/ && chown 0:0 /dst/* && chmod 600 /dst/*",
-    )  # fmt: skip
-
-
-def _served_certificate(port: int, host: str) -> bytes:
-    """Certificado que o gateway entrega no handshake com este SNI, em DER."""
-    # Certificado autoassinado do teste: quem confere é a comparação com o arquivo.
-    context = ssl.create_default_context()
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
-    with socket.create_connection(("127.0.0.1", port), SOCKET_TIMEOUT_SECONDS) as raw:
-        raw.sendall(proxy_header(CLOUDFLARE_V4))
-        with context.wrap_socket(raw, server_hostname=host) as tls:
-            certificate = tls.getpeercert(binary_form=True)
-    assert certificate is not None
-    return certificate
-
-
-def _wait_for_certificate(port: int, host: str) -> None:
-    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
-    while True:
-        try:
-            _served_certificate(port, host)
-            return
-        except OSError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(READY_POLL_SECONDS)
-
-
-@dataclass(frozen=True)
-class OriginGateway:
-    """Gateway com os sites intactos e certificados descartáveis no caminho do volume."""
-
-    port: int
-    config: Path
-    certificates: Path
-    volume: str
-
-    def validate(self, *mounts: str) -> subprocess.CompletedProcess[str]:
-        """Roda o `caddy validate` da configuração num container novo, com estas montagens."""
-        command = [
-            "docker", "run", "--rm", "--network", "none",
-            "-v", f"{self.config}:/etc/caddy:ro", *mounts, gateway_image(),
-            "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile",
-        ]  # fmt: skip
-        return subprocess.run(  # noqa: S603 - argumentos montados pelo teste, sem shell
-            command, capture_output=True, text=True, check=False, timeout=DOCKER_TIMEOUT_SECONDS
-        )
-
-
-@pytest.fixture(scope="module")
-def origin_gateway(tmp_path_factory: pytest.TempPathFactory) -> Iterator[OriginGateway]:
-    workdir = tmp_path_factory.mktemp("origem")
-    config = workdir / "caddy"
-    certificates = workdir / "origin-ca"
-    certificates.mkdir()
-    for host in SITES_BEHIND_CLOUDFLARE:
-        _issue_certificate(certificates, host)
-    suffix = uuid.uuid4().hex[:8]
-    network = f"gs-test-origem-{suffix}"
-    proxy = f"gs-test-origem-proxy-{suffix}"
-    volume = f"gs-test-origem-certs-{suffix}"
-    docker("network", "create", network)
-    try:
-        _certificates_volume(certificates, volume)
-        subnet = docker(
-            "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", network
-        ).strip()
-        copy_gateway_config(config, subnet)
-        for site in SITES.glob("*.caddy"):
-            (config / "conf.d" / site.name).write_text(site.read_text())
-        docker(
-            "run", "-d", "--name", proxy, "--network", network, "-p", "127.0.0.1::443",
-            *gateway_security_args(),
-            "-v", f"{config}:/etc/caddy:ro",
-            "-v", f"{volume}:{ORIGIN_CERT_DIR}:ro", gateway_image(),
-        )  # fmt: skip
-        port = int(docker("port", proxy, "443/tcp").splitlines()[0].rsplit(":", 1)[1])
-        _wait_for_certificate(port, GOBLINSHIFT)
-        yield OriginGateway(port, config, certificates, volume)
-    finally:
-        subprocess.run(  # noqa: S603 - nomes gerados pelo teste, sem shell
-            ["docker", "rm", "--force", proxy],  # noqa: S607
-            capture_output=True,
-            check=False,
-            timeout=DOCKER_TIMEOUT_SECONDS,
-        )
-        subprocess.run(  # noqa: S603 - nome gerado pelo teste, sem shell
-            ["docker", "volume", "rm", "--force", volume],  # noqa: S607
-            capture_output=True,
-            check=False,
-            timeout=DOCKER_TIMEOUT_SECONDS,
-        )
-        docker("network", "rm", network)
-
-
-@pytest.mark.gateway
-@each_site
-@pytest.mark.parametrize("prefix", ["", "www."], ids=["dominio", "www"])
-def test_gateway_entrega_o_certificado_de_origem(
-    origin_gateway: OriginGateway, host: str, prefix: str
-) -> None:
-    expected = (origin_gateway.certificates / f"{host}.pem").read_text()
-
-    served = _served_certificate(origin_gateway.port, f"{prefix}{host}")
-
-    assert served == ssl.PEM_cert_to_DER_cert(expected)
-
-
-@pytest.mark.gateway
-def test_configuracao_com_os_arquivos_do_certificado_e_valida(
-    origin_gateway: OriginGateway,
-) -> None:
-    result = origin_gateway.validate("-v", f"{origin_gateway.volume}:{ORIGIN_CERT_DIR}:ro")
-
     assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.gateway
-def test_configuracao_sem_os_arquivos_do_certificado_e_recusada(
-    origin_gateway: OriginGateway,
-) -> None:
-    result = origin_gateway.validate()
-
-    assert result.returncode != 0
-    assert ORIGIN_CERT_DIR in result.stderr
 
 
 @pytest.mark.gateway
