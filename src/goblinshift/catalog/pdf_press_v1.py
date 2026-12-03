@@ -6,31 +6,27 @@ apontar o campo sem duplicar a regra. Dentro da versão 1, schema, defaults e en
 
 Duas recusas moram aqui e não na biblioteca, porque dependem do que o cliente enviou de fato:
 `pages_per_document` explícito fora do `split` (como o `name_prefix` do Detox, A13) e, na
-aceitação, a página citada de um upload que não está em `input_upload_ids` (`upload_references`).
+aceitação, a página citada de um upload que não está em `input_upload_ids` (`upload_references`,
+em `pdf_press_common`).
 Por isso parâmetros já resolvidos não devem ser validados de novo por este modelo.
 """
 
-from collections.abc import Mapping
 from typing import Annotated, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, Strict, model_validator
 
-from goblinshift.catalog.references import UploadReference
+from goblinshift.catalog.pdf_press_common import PageNumber
 from goblinshift.processing.pdf_press import (
     DEFAULT_PAGES_PER_DOCUMENT,
-    MAX_INPUT_PAGES,
     MAX_OUTPUT_PAGES,
     InvalidParametersError,
     Operation,
-    PageSelection,
+    PageRange,
     Params,
-    params_from_mapping,
 )
 
 _STRICT = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-type PageNumber = Annotated[int, Field(ge=1, le=MAX_INPUT_PAGES)]
 
 
 class PageSelectionParameters(BaseModel):
@@ -69,14 +65,5 @@ class PdfPressV1Parameters(BaseModel):
     def to_params(self) -> Params:
         select = None
         if self.select is not None:
-            select = tuple(PageSelection(str(p.upload_id), p.page_number) for p in self.select)
+            select = tuple(PageRange.single(str(p.upload_id), p.page_number) for p in self.select)
         return Params(self.operation, self.pages_per_document, select)
-
-
-def upload_references(parameters: Mapping[str, object]) -> tuple[UploadReference, ...]:
-    """Uploads citados pelo `select` dos parâmetros já resolvidos, com o campo de cada um."""
-    selection = params_from_mapping(parameters).select or ()
-    return tuple(
-        UploadReference(("select", str(index), "upload_id"), UUID(page.upload_id))
-        for index, page in enumerate(selection)
-    )

@@ -61,6 +61,7 @@ def _run_row(age: timedelta) -> SimpleNamespace:
         error_code=None,
         parameters=None,
         preset_id=None,
+        preset_revision=None,
         results_expire_at=None,
     )
 

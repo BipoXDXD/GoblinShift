@@ -43,6 +43,12 @@ from goblinshift.entrypoints.api.json_command import (
     body_validation_error,
     json_command,
 )
+from goblinshift.entrypoints.api.presets import (
+    ETAG_PATTERN,
+    if_match_parameter,
+    parse_if_match_revision,
+    stale_preset,
+)
 from goblinshift.entrypoints.api.problems import (
     ApiProblem,
     ProblemCode,
@@ -183,6 +189,9 @@ class RunResponse(BaseModel):
     parameters: dict[str, Any] | None
     # Preset de origem, se houve; nulo também quando o preset foi excluído.
     preset_id: UUID | None
+    # Revisão do preset cujos parâmetros a Run usou; nula sem preset e nas Runs antigas. Fica
+    # mesmo depois de excluir o preset.
+    preset_revision: int | None
     # Vencimento do primeiro resultado ainda disponível; nulo se não há resultado disponível
     # (antes da publicação, sem saídas, excluídos ou vencidos).
     results_expire_at: datetime | None
@@ -220,11 +229,14 @@ class TableComparisonResponse(BaseModel):
 
 
 class PdfComparisonResponse(BaseModel):
-    """PDF Press: páginas da entrada → da saída."""
+    """PDF Press: páginas da entrada → da saída e, na v2 com compressão, o tamanho."""
 
     kind: Literal["pdf"]
     pages_before: int = Field(ge=0)
     pages_after: int = Field(ge=0)
+    # Sem e com a compressão sem perdas (ADR 070); os dois nulos quando não houve compressão.
+    bytes_before: int | None = Field(default=None, ge=0)
+    bytes_after: int | None = Field(default=None, ge=0)
 
 
 class ImageComparisonResponse(BaseModel):
@@ -252,6 +264,9 @@ class MediaComparisonResponse(BaseModel):
     height_after: int | None = Field(ge=1)
     audio_before: AudioCodec | None
     audio_after: AudioFormat | None
+    # Só com corte (Media Mill v2): a duração do vídeo e a do trecho; os dois ou nenhum.
+    duration_before_ms: int | None = Field(ge=1)
+    duration_after_ms: int | None = Field(ge=1)
 
 
 ItemComparisonResponse = Annotated[
@@ -420,8 +435,23 @@ def _preset_run_openapi() -> dict[str, Any]:
         "additionalProperties": False,
     }
     idempotency_key = idempotency_key_parameter(required=True)
+    if_match = {
+        **if_match_parameter(),
+        # Opcional aqui: ausente ou `*` roda a revisão atual do preset.
+        "required": False,
+        "description": 'ETag da leitura do preset (`"3"`); de outra revisão → 412. Ausente ou '
+        "`*`: roda a revisão atual.",
+        # `oneOf` com `const: "*"` deixa o gerador de cobertura produzir `*` como positivo em
+        # vez de cair em fallback inválido quando o regex mistura `*` e aspas.
+        "schema": {
+            "oneOf": [
+                {"type": "string", "const": "*"},
+                {"type": "string", "pattern": f"^{ETAG_PATTERN.pattern}$"},
+            ]
+        },
+    }
     return {
-        "parameters": [idempotency_key],
+        "parameters": [idempotency_key, if_match],
         "requestBody": {"required": True, "content": {JSON_MEDIA_TYPE: {"schema": schema}}},
     }
 
@@ -430,7 +460,7 @@ def _preset_run_openapi() -> dict[str, Any]:
     "/presets/{preset_id}/runs",
     status_code=202,
     operation_id="createRunFromPreset",
-    responses=_problem(400, 404, 409, 413, 415, 429, 503),
+    responses=_problem(400, 404, 409, 412, 413, 415, 429, 503),
     openapi_extra=_preset_run_openapi(),
 )
 def create_run_from_preset(
@@ -445,9 +475,11 @@ def create_run_from_preset(
     """Nova execução com a receita, a versão e os parâmetros guardados no preset (1.1).
 
     Exige também `presets:read`, porque a configuração do preset passa a aparecer na execução.
-    A Run guarda o `preset_id`; editar ou excluir o preset depois não a altera.
+    A Run guarda o `preset_id` e a revisão usada; editar ou excluir o preset depois não a altera.
+    `If-Match` opcional: com o ETag de outra revisão, 412 sem criar a Run.
     """
     idempotency_key = parse_idempotency_header(request)
+    expected_revision = parse_if_match_revision(request, required=False)
     inputs = tuple(command.input_upload_ids)
     try:
         # O replay vem antes de ler o preset: editado ou excluído depois da primeira chamada, o
@@ -464,12 +496,15 @@ def create_run_from_preset(
         raise _preset_not_found() from None
     if replay is not None:
         return _respond_accepted(principal.owner_id, replay, session, request, response)
+    if expected_revision is not None and source.revision != expected_revision:
+        raise stale_preset()
     run_command = RunCommand(
         recipe_id=source.recipe_id,
         recipe_version=source.recipe_version,
         input_upload_ids=inputs,
         parameters=source.parameters,
         preset_id=source.id,
+        preset_revision=source.revision,
     )
     return _accept(principal.owner_id, run_command, idempotency_key, session, request, response)
 
@@ -755,7 +790,11 @@ def _comparison(comparison: ItemComparison | None) -> ItemComparisonResponse | N
             )
         case PdfComparison():
             return PdfComparisonResponse(
-                kind="pdf", pages_before=comparison.pages_before, pages_after=comparison.pages_after
+                kind="pdf",
+                pages_before=comparison.pages_before,
+                pages_after=comparison.pages_after,
+                bytes_before=comparison.bytes_before,
+                bytes_after=comparison.bytes_after,
             )
         case ImageComparison():
             return ImageComparisonResponse(
@@ -778,6 +817,8 @@ def _comparison(comparison: ItemComparison | None) -> ItemComparisonResponse | N
                 height_after=comparison.height_after,
                 audio_before=comparison.audio_before,
                 audio_after=comparison.audio_after,
+                duration_before_ms=comparison.duration_before_ms,
+                duration_after_ms=comparison.duration_after_ms,
             )
 
 
@@ -800,6 +841,7 @@ def _run_response(view: RunView) -> RunResponse:
         error=error,
         parameters=view.parameters,
         preset_id=view.preset_id,
+        preset_revision=view.preset_revision,
         results_expire_at=(
             _utc(view.results_expire_at) if view.results_expire_at is not None else None
         ),

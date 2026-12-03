@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
 
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -49,7 +49,7 @@ from goblinshift.files.retention import (
 )
 from goblinshift.files.states import HolderKind
 from goblinshift.files.storage import FileStorage, ObjectTamperedError
-from goblinshift.platform.db import is_connection_lost, sqlstate_of
+from goblinshift.platform.db import is_connection_lost, sqlstate_of, transaction_now
 from goblinshift.platform.telemetry import exception_fields
 from goblinshift.runs import retention as run_retention
 from goblinshift.runs.lifecycle import (
@@ -58,6 +58,7 @@ from goblinshift.runs.lifecycle import (
     Event,
     ExecutorStopped,
     LeaseExpired,
+    Phase,
     QueueExpired,
     Refused,
     Status,
@@ -72,7 +73,6 @@ from goblinshift.runs.store import (
     RunFinishedHook,
     apply_transition,
     complete_after_commit,
-    db_now,
     load_run_any_owner,
     release_run_holds,
     run_transaction,
@@ -87,8 +87,11 @@ DEFAULT_BATCH_SIZE = 50
 # Quantos objetos ilegíveis (ou adulterados) vão nomeados no log do lote: com o disco inteiro
 # devolvendo erro, a contagem por errno diz o resto sem uma linha por objeto a cada ciclo.
 UNREADABLE_LOG_SAMPLE = 5
-# Alerta de causa (3.7): Run em `stopping` há mais que isto sem confirmar a parada.
+# Alerta de causa (3.7): Run em `stopping` há mais que isto, desde o pedido, sem confirmar a parada.
 STUCK_STOPPING_AFTER = timedelta(minutes=10)
+# Alerta de causa (#442, 21a): Run elegível há mais que isto sem nenhuma tentativa viva no banco.
+# Com pouco tráfego, o SLO de execução não avalia, e a Run venceria em `QUEUE_EXPIRED` sem aviso.
+QUEUE_STALLED_AFTER = timedelta(minutes=10)
 # `run.finished` ao menos uma vez (D5 do #442): a Run terminal sem a marca de reportada é reemitida
 # passada a carência, que deixa quem a concluiu emitir primeiro; mais velha que o horizonte, não
 # volta, para uma falha que se repete não reemitir a mesma Run para sempre.
@@ -869,16 +872,21 @@ class Maintenance:
     def measure(self) -> dict[str, int]:
         """Medidores do evento do ciclo: o tamanho do que acumula e o que os alertas leem."""
         with self._factory() as session, session.begin():
-            now = db_now(session)
+            now = transaction_now(session)
             stuck: int = session.execute(
                 select(func.count()).where(
                     run.c.status == Status.STOPPING,
-                    func.least(run.c.cancel_requested_at, run.c.deadline_at)
+                    # Sem o instante, a Run foi para `stopping` pelo código anterior à 0042.
+                    func.coalesce(
+                        run.c.stop_requested_at,
+                        func.least(run.c.cancel_requested_at, run.c.deadline_at),
+                    )
                     <= now - STUCK_STOPPING_AFTER,
                 )
             ).scalar_one()
             storage = capacity.global_usage(session)
             return {
+                "queue_stalled_runs": _queue_stalled_runs(session, now),
                 **history_backlog(session, now),
                 **file_backlog(session, now),
                 "file_removals_pending": file_removals_pending(session),
@@ -889,8 +897,9 @@ class Maintenance:
             }
 
     def _at_db_now[T](self, step: Callable[[Session, datetime], T]) -> T:
+        """Roda `step` numa transação nova, com o `transaction_now` dela."""
         with self._factory() as session, session.begin():
-            return step(session, db_now(session))
+            return step(session, transaction_now(session))
 
     # Comum -----------------------------------------------------------------------------
 
@@ -1034,7 +1043,27 @@ def _sweep_counts(sweep: MissingSweep) -> dict[str, int]:
 
 
 def _discard_locked(session: Session, run_id: uuid.UUID, attempt_id: uuid.UUID) -> list[str] | None:
-    # Ordem de locks: Run → Attempt → arquivos; Run ocupada fica para o próximo ciclo.
+    # Ordem de locks (ADR 071): Run → Attempt → arquivos; Run ocupada fica para o próximo ciclo.
     if load_run_any_owner(session, run_id, skip_locked=True) is None:
         return None
     return discard_candidates(session, attempt_id)
+
+
+def _queue_stalled_runs(session: Session, now: datetime) -> int:
+    """Runs elegíveis há mais de `QUEUE_STALLED_AFTER` com nenhum worker trabalhando.
+
+    Conta as que esperam claim (`queued`, ou `running` em `retry_wait`) só quando não há tentativa
+    aberta com o lease em dia: o worker ocupado numa Run longa não é fila parada, e qualquer
+    tentativa viva mostra que há worker de pé.
+    """
+    live_attempt = exists().where(attempt.c.ended_at.is_(None), attempt.c.lease_expires_at >= now)
+    waiting = or_(
+        run.c.status == Status.QUEUED,
+        and_(run.c.status == Status.RUNNING, run.c.phase == Phase.RETRY_WAIT),
+    )
+    stalled: int = session.execute(
+        select(func.count()).where(
+            waiting, run.c.eligible_at <= now - QUEUE_STALLED_AFTER, ~live_attempt
+        )
+    ).scalar_one()
+    return stalled

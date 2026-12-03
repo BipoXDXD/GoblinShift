@@ -24,10 +24,14 @@ from pydantic import BaseModel, ValidationError
 from goblinshift.catalog.csv_janitor_v1 import CsvJanitorV1Parameters
 from goblinshift.catalog.csv_janitor_v2 import CsvJanitorV2Parameters
 from goblinshift.catalog.downloads_detox_v1 import DownloadsDetoxV1Parameters
+from goblinshift.catalog.downloads_detox_v2 import DownloadsDetoxV2Parameters
 from goblinshift.catalog.image_forge_v1 import ImageForgeV1Parameters
 from goblinshift.catalog.image_forge_v2 import ImageForgeV2Parameters
 from goblinshift.catalog.media_mill_v1 import MediaMillV1Parameters
-from goblinshift.catalog.pdf_press_v1 import PdfPressV1Parameters, upload_references
+from goblinshift.catalog.media_mill_v2 import MediaMillV2Parameters
+from goblinshift.catalog.pdf_press_common import upload_references
+from goblinshift.catalog.pdf_press_v1 import PdfPressV1Parameters
+from goblinshift.catalog.pdf_press_v2 import PdfPressV2Parameters
 from goblinshift.catalog.references import UploadReference, no_upload_references
 from goblinshift.processing import downloads_detox, image_forge, media_mill, pdf_press
 from goblinshift.processing.csv_janitor import Limits
@@ -258,10 +262,15 @@ CSV_JANITOR_V2 = RecipeVersion(
 
 _IMAGE_LIMITS = image_forge.Limits()
 
+# Prazo de merge da v2 nesta onda (ADR 066/067): o Sunset da v1 sai em 2027-04-01.
+IMAGE_FORGE_V2_MERGE_DEADLINE = date(2026, 12, 31)
+IMAGE_FORGE_V1_SUNSET = sunset_after_merge(IMAGE_FORGE_V2_MERGE_DEADLINE)
+
 IMAGE_FORGE_V1 = RecipeVersion(
     recipe_id=image_forge.RECIPE_ID,
     version=image_forge.VERSION,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
+    sunset_at=IMAGE_FORGE_V1_SUNSET,
     parameters_model=ImageForgeV1Parameters,
     limits={
         "max_inputs": image_forge.MAX_INPUTS,
@@ -272,7 +281,8 @@ IMAGE_FORGE_V1 = RecipeVersion(
     },
 )
 
-# Ao lado da v1, com os mesmos limites (ADR 066): a v1 continua aceita até a Bancada mudar.
+# Ao lado da v1, com os mesmos limites (ADR 066). A Bancada só mostra a v2 e abre nela os
+# parâmetros da v1 (superconjunto); a v1 segue aceita pela API até o `sunset_at`.
 IMAGE_FORGE_V2 = RecipeVersion(
     recipe_id=image_forge.RECIPE_ID,
     version=image_forge.VERSION_2,
@@ -318,56 +328,108 @@ IMAGE_FORGE_V2 = RecipeVersion(
 
 # O teto do lote fica abaixo dos 480 MiB de conteúdo de saída (1.7): o Detox copia cada entrada
 # aceita. A aceitação o impõe (`max_total_input_bytes` → 422) antes de reservar o teto de saída.
+_DOWNLOADS_DETOX_LIMITS: Mapping[str, int] = {
+    "max_inputs": downloads_detox.MAX_INPUTS,
+    "max_input_bytes": COMMON_MAX_INPUT_BYTES,
+    "max_total_input_bytes": downloads_detox.MAX_TOTAL_INPUT_BYTES,
+}
+
+# Prazo de merge das v2 desta onda (ADR 067): o Sunset da v1 sai em 2027-04-01.
+DOWNLOADS_DETOX_V2_MERGE_DEADLINE = date(2026, 12, 31)
+DOWNLOADS_DETOX_V1_SUNSET = sunset_after_merge(DOWNLOADS_DETOX_V2_MERGE_DEADLINE)
+
 DOWNLOADS_DETOX_V1 = RecipeVersion(
     recipe_id=downloads_detox.RECIPE_ID,
     version=downloads_detox.VERSION,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
     parameters_model=DownloadsDetoxV1Parameters,
-    limits={
-        "max_inputs": downloads_detox.MAX_INPUTS,
-        "max_input_bytes": COMMON_MAX_INPUT_BYTES,
-        "max_total_input_bytes": downloads_detox.MAX_TOTAL_INPUT_BYTES,
-    },
+    limits=_DOWNLOADS_DETOX_LIMITS,
+    sunset_at=DOWNLOADS_DETOX_V1_SUNSET,
+)
+
+# Mesmo schema e mesmos defaults da v1; a semântica nova (PDF, WebP e GIF) mora no registro.
+DOWNLOADS_DETOX_V2 = RecipeVersion(
+    recipe_id=downloads_detox.RECIPE_ID,
+    version=downloads_detox.VERSION_2,
+    status=VersionStatus.CURRENT,
+    parameters_model=DownloadsDetoxV2Parameters,
+    limits=_DOWNLOADS_DETOX_LIMITS,
 )
 
 _MEDIA_LIMITS = media_mill.Limits()
+
+# As duas versões publicam os mesmos limites; cada uma leva a própria cópia.
+_MEDIA_MILL_LIMITS: dict[str, int] = {
+    "max_inputs": media_mill.MAX_INPUTS,
+    "max_input_bytes": media_mill.MAX_INPUT_BYTES,
+    "max_total_input_bytes": media_mill.MAX_TOTAL_INPUT_BYTES,
+    "max_duration_s": _MEDIA_LIMITS.max_duration_s,
+    "max_long_side_px": _MEDIA_LIMITS.max_long_side_px,
+    "max_short_side_px": _MEDIA_LIMITS.max_short_side_px,
+    "max_fps": _MEDIA_LIMITS.max_fps,
+    "max_audio_sample_rate_hz": _MEDIA_LIMITS.max_sample_rate_hz,
+    "max_audio_channels": _MEDIA_LIMITS.max_channels,
+    "thumbnail_max_side_px": _MEDIA_LIMITS.thumbnail_max_side_px,
+}
+
+# Prazo de merge da v2 nesta onda (ADR 063/067): o Sunset da v1 sai em 2027-04-01.
+MEDIA_MILL_V2_MERGE_DEADLINE = date(2026, 12, 31)
+MEDIA_MILL_V1_SUNSET = sunset_after_merge(MEDIA_MILL_V2_MERGE_DEADLINE)
 
 # `max_input_bytes` sobe o teto por arquivo do comum para os 256 MiB de vídeo (1.7, ADR 036).
 MEDIA_MILL_V1 = RecipeVersion(
     recipe_id=media_mill.RECIPE_ID,
     version=media_mill.VERSION,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
+    sunset_at=MEDIA_MILL_V1_SUNSET,
     parameters_model=MediaMillV1Parameters,
-    limits={
-        "max_inputs": media_mill.MAX_INPUTS,
-        "max_input_bytes": media_mill.MAX_INPUT_BYTES,
-        "max_total_input_bytes": media_mill.MAX_TOTAL_INPUT_BYTES,
-        "max_duration_s": _MEDIA_LIMITS.max_duration_s,
-        "max_long_side_px": _MEDIA_LIMITS.max_long_side_px,
-        "max_short_side_px": _MEDIA_LIMITS.max_short_side_px,
-        "max_fps": _MEDIA_LIMITS.max_fps,
-        "max_audio_sample_rate_hz": _MEDIA_LIMITS.max_sample_rate_hz,
-        "max_audio_channels": _MEDIA_LIMITS.max_channels,
-        "thumbnail_max_side_px": _MEDIA_LIMITS.thumbnail_max_side_px,
-    },
+    limits=dict(_MEDIA_MILL_LIMITS),
+)
+
+# ADR 063: superconjunto da v1 (áudio com perda e trecho), com os mesmos limites. A Bancada só
+# mostra a v2 e abre nela os parâmetros da v1; a v1 segue aceita pela API até o `sunset_at`.
+MEDIA_MILL_V2 = RecipeVersion(
+    recipe_id=media_mill.RECIPE_ID,
+    version=media_mill.VERSION_2,
+    status=VersionStatus.CURRENT,
+    parameters_model=MediaMillV2Parameters,
+    limits=dict(_MEDIA_MILL_LIMITS),
 )
 
 # ADR 035. O teto do lote é imposto na aceitação, como no Detox; páginas e documentos só se
 # conhecem depois de abrir os PDFs, e o executor os impõe.
+_PDF_PRESS_LIMITS: Mapping[str, int] = {
+    "max_inputs": pdf_press.MAX_INPUTS,
+    # PDF é arquivo comum para o envio (32 MiB); o lote soma até 256 MiB.
+    "max_input_bytes": COMMON_MAX_INPUT_BYTES,
+    "max_total_input_bytes": pdf_press.MAX_TOTAL_INPUT_BYTES,
+    "max_input_pages": pdf_press.MAX_INPUT_PAGES,
+    "max_output_pages": pdf_press.MAX_OUTPUT_PAGES,
+    "max_output_documents": pdf_press.MAX_OUTPUT_DOCUMENTS,
+}
+
+# Último dia de merge da v2 para o qual o Sunset da v1 vale (ADR 070), fixo como o do csv-janitor.
+PDF_PRESS_V2_MERGE_DEADLINE = date(2026, 12, 31)
+PDF_PRESS_V1_SUNSET = sunset_after_merge(PDF_PRESS_V2_MERGE_DEADLINE)
+
 PDF_PRESS_V1 = RecipeVersion(
     recipe_id=pdf_press.RECIPE_ID,
     version=pdf_press.VERSION,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
     parameters_model=PdfPressV1Parameters,
-    limits={
-        "max_inputs": pdf_press.MAX_INPUTS,
-        # PDF é arquivo comum para o envio (teto comum); o lote soma até 256 MiB.
-        "max_input_bytes": COMMON_MAX_INPUT_BYTES,
-        "max_total_input_bytes": pdf_press.MAX_TOTAL_INPUT_BYTES,
-        "max_input_pages": pdf_press.MAX_INPUT_PAGES,
-        "max_output_pages": pdf_press.MAX_OUTPUT_PAGES,
-        "max_output_documents": pdf_press.MAX_OUTPUT_DOCUMENTS,
-    },
+    limits=_PDF_PRESS_LIMITS,
+    upload_references=upload_references,
+    sunset_at=PDF_PRESS_V1_SUNSET,
+)
+
+# Intervalos, rotação, compressão sem perdas e strip_metadata (ADR 070). Os tetos de bytes
+# decodificados da compressão não são publicados: valem dentro do executor.
+PDF_PRESS_V2 = RecipeVersion(
+    recipe_id=pdf_press.RECIPE_ID,
+    version=pdf_press.VERSION_2,
+    status=VersionStatus.CURRENT,
+    parameters_model=PdfPressV2Parameters,
+    limits=_PDF_PRESS_LIMITS,
     upload_references=upload_references,
 )
 
@@ -378,8 +440,11 @@ CATALOG = Catalog(
         IMAGE_FORGE_V1,
         IMAGE_FORGE_V2,
         DOWNLOADS_DETOX_V1,
+        DOWNLOADS_DETOX_V2,
         PDF_PRESS_V1,
+        PDF_PRESS_V2,
         MEDIA_MILL_V1,
+        MEDIA_MILL_V2,
     ]
 )
 

@@ -14,7 +14,7 @@ O `ETag` é a revisão entre aspas (`"3"`), documentado assim para a SPA derivá
 
 import re
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal, overload
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -64,7 +64,7 @@ PRESETS_PATH = "/presets"
 PRESET_PATH = f"{PRESETS_PATH}/{{preset_id}}"
 _IF_MATCH_HEADER = "If-Match"
 # Um ETag forte com a revisão: `"12"`. Teto de dígitos só para não converter texto enorme.
-_ETAG_PATTERN = re.compile(r'"([1-9][0-9]{0,8})"')
+ETAG_PATTERN = re.compile(r'"([1-9][0-9]{0,8})"')
 _ETAG_HEADER_DOC = {
     "ETag": {
         "description": 'Revisão entre aspas (`"3"`); envie-a em `If-Match` para alterar.',
@@ -120,18 +120,18 @@ def _command_openapi(*, with_if_match: bool) -> dict[str, Any]:
         }
     }
     if with_if_match:
-        extra["parameters"] = [_if_match_parameter()]
+        extra["parameters"] = [if_match_parameter()]
     return extra
 
 
-def _if_match_parameter() -> dict[str, Any]:
+def if_match_parameter() -> dict[str, Any]:
     return {
         "name": _IF_MATCH_HEADER,
         "in": "header",
         # Lido à mão: declarado na assinatura, a ausência viraria 422 e não o 428 do contrato.
         "required": True,
         "description": 'ETag da leitura (`"3"`); ausente → 428, de outra revisão → 412.',
-        "schema": {"type": "string", "pattern": f"^{_ETAG_PATTERN.pattern}$"},
+        "schema": {"type": "string", "pattern": f"^{ETAG_PATTERN.pattern}$"},
     }
 
 
@@ -220,7 +220,7 @@ def replace_preset_route(
     except PresetNotFoundError:
         raise _not_found() from None
     except StaleRevisionError:
-        raise _stale() from None
+        raise stale_preset() from None
     except PresetNameTakenError:
         raise _name_taken() from None
     return _respond(response, replaced)
@@ -231,7 +231,7 @@ def replace_preset_route(
     status_code=204,
     operation_id="deletePreset",
     responses=problem_responses(400, 404, 412, 428),
-    openapi_extra={"parameters": [_if_match_parameter()]},
+    openapi_extra={"parameters": [if_match_parameter()]},
 )
 def delete_preset_route(
     principal: WritePresets, session: DbSession, request: Request, preset_id: UUID
@@ -243,7 +243,7 @@ def delete_preset_route(
     except PresetNotFoundError:
         raise _not_found() from None
     except StaleRevisionError:
-        raise _stale() from None
+        raise stale_preset() from None
     return Response(status_code=204)
 
 
@@ -261,14 +261,27 @@ def _parse(command: PresetCommand) -> PresetDraft:
 
 
 def _expected_revision(request: Request) -> int:
-    """Revisão do `If-Match`: um ETag forte desta API; outra forma não casa com a atual."""
+    return parse_if_match_revision(request, required=True)
+
+
+@overload
+def parse_if_match_revision(request: Request, *, required: Literal[True]) -> int: ...
+@overload
+def parse_if_match_revision(request: Request, *, required: bool) -> int | None: ...
+def parse_if_match_revision(request: Request, *, required: bool) -> int | None:
+    """Revisão do `If-Match`: um ETag forte desta API; outra forma não casa com a atual.
+
+    Ausente ou `*`: 428 quando `required`, senão `None` (vale a revisão atual). Forma inválida: 400.
+    """
     raw = request.headers.get(_IF_MATCH_HEADER, "").strip()
     if raw in {"", "*"}:
+        if not required:
+            return None
         raise ApiProblem(
             ProblemCode.PRECONDITION_REQUIRED,
             'Envie If-Match com o ETag lido do preset (por exemplo, "1").',
         )
-    matched = _ETAG_PATTERN.fullmatch(raw)
+    matched = ETAG_PATTERN.fullmatch(raw)
     if matched is None:
         raise ApiProblem(
             ProblemCode.BAD_REQUEST,
@@ -302,7 +315,7 @@ def _not_found() -> ApiProblem:
     return ApiProblem(ProblemCode.NOT_FOUND, "Preset não encontrado.")
 
 
-def _stale() -> ApiProblem:
+def stale_preset() -> ApiProblem:
     return ApiProblem(
         ProblemCode.PRECONDITION_FAILED,
         "O preset mudou desde a leitura; leia de novo e use o ETag atual em If-Match.",

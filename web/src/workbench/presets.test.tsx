@@ -18,10 +18,18 @@ import {
 } from "../test/fakeApi";
 import { presetBody, PRESET_ID } from "../test/presets";
 import { escapeIsBlocked, forceClose } from "../test/dialog";
+import { fakeUploader } from "../test/fakeUploader";
 import { recordDescriptionOnFocus } from "../test/focus";
 import { renderRoutes } from "../test/renderRoutes";
+import { TEXT } from "../text";
 
-await preloadRoutes("/", "/bancada/csv-janitor", "/bancada/image-forge");
+await preloadRoutes(
+  "/",
+  "/bancada/csv-janitor",
+  "/bancada/image-forge",
+  "/bancada/downloads-detox",
+  "/bancada/media-mill",
+);
 
 type Handler = (request: Request) => Response | Promise<Response> | null;
 
@@ -371,7 +379,7 @@ describe("Bancada aberta com um preset", () => {
   it("pré-preenche os parâmetros e diz de qual preset vieram", async () => {
     setup(`/bancada/csv-janitor?preset=${PRESET_ID}`);
 
-    expect(await screen.findByText("Parâmetros do preset Clientes do mês.")).toBeVisible();
+    expect(await screen.findByText(/^Parâmetros do preset Clientes do mês\./)).toBeVisible();
     expect(screen.getByLabelText("Delimitador dos arquivos de saída")).toHaveValue(";");
     expect(screen.getByLabelText("Colunas sem espaços nas pontas")).toHaveValue("nome");
   });
@@ -381,11 +389,38 @@ describe("Bancada aberta com um preset", () => {
       [`GET /api/v1/presets/${PRESET_ID}`]: () => jsonResponse(presetBody({ recipe_version: 1 })),
     });
 
-    expect(await screen.findByText("Parâmetros do preset Clientes do mês.")).toBeVisible();
+    const notice = await screen.findByText(/^Parâmetros do preset Clientes do mês\./);
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
     expect(screen.getByLabelText("Colunas sem espaços nas pontas")).toHaveValue("nome");
     // Os campos da v2 ficam nos defaults dela.
     expect(screen.getByLabelText("Codificação dos arquivos de entrada")).toHaveValue("utf-8");
     expect(screen.getByLabelText("Colunas com espaços internos juntados")).toHaveValue("");
+  });
+
+  it("preset Detox v1 abre na Bancada v2 com o prefixo", async () => {
+    setup(`/bancada/downloads-detox?preset=${PRESET_ID}`, {
+      [`GET /api/v1/presets/${PRESET_ID}`]: () =>
+        jsonResponse(
+          presetBody({
+            recipe_id: "downloads-detox",
+            recipe_version: 1,
+            parameters: {
+              deduplicate: false,
+              group_by: "none",
+              name_mode: "indexed",
+              name_prefix: "foto",
+            },
+          }),
+        ),
+    });
+
+    const notice = await screen.findByText(/^Parâmetros do preset Clientes do mês\./);
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
+    expect(screen.getByRole("textbox", { name: "Prefixo da numeração" })).toHaveValue("foto");
+    expect(screen.getByRole("combobox", { name: "Organização em pastas" })).toHaveValue("none");
+    expect(screen.getByRole("checkbox", { name: "Remover arquivos repetidos" })).not.toBeChecked();
   });
 
   it("anuncia a origem numa região viva que já existia antes de o preset chegar", async () => {
@@ -401,15 +436,16 @@ describe("Bancada aberta com um preset", () => {
     });
     await screen.findByText("Carregando o preset.");
     const regionsBefore = screen.getAllByRole("status");
+    const notice = `${TEXT.presets.loaded("Clientes do mês")} ${TEXT.workbench.olderVersionLoaded(1)}`;
 
     release();
 
     // O leitor de tela só anuncia a mudança numa região que já conhecia: o texto entra num nó
     // que existia (vazio) desde o "Carregando", e não num nó novo que já nasce com ele.
     await waitFor(() => {
-      expect(statusWith("Parâmetros do preset Clientes do mês.")).toHaveLength(1);
+      expect(statusWith(notice)).toHaveLength(1);
     });
-    expect(regionsBefore).toContain(statusWith("Parâmetros do preset Clientes do mês.")[0]);
+    expect(regionsBefore).toContain(statusWith(notice)[0]);
   });
 
   it("o aviso de origem entra na região vazia só depois do atraso do anúncio", async () => {
@@ -425,7 +461,7 @@ describe("Bancada aberta com um preset", () => {
     });
     await screen.findByText("Carregando o preset.");
     installAnnounceClock();
-    const notice = "Parâmetros do preset Clientes do mês.";
+    const notice = `${TEXT.presets.loaded("Clientes do mês")} ${TEXT.workbench.olderVersionLoaded(1)}`;
 
     release();
     await untilFakeClock(() => {
@@ -456,6 +492,27 @@ describe("Bancada aberta com um preset", () => {
     expect(screen.getByLabelText("Delimitador dos arquivos de saída")).toHaveValue(",");
   });
 
+  it("parâmetros da v1 abrem na v2 com aviso", async () => {
+    setup(`/bancada/image-forge?preset=${PRESET_ID}`, {
+      [`GET /api/v1/presets/${PRESET_ID}`]: () =>
+        jsonResponse(
+          presetBody({
+            recipe_id: "image-forge",
+            recipe_version: 1,
+            parameters: { output_format: "jpeg", jpeg_quality: 70 },
+          }),
+        ),
+    });
+
+    const notice = await screen.findByText(/^Parâmetros do preset Clientes do mês\./);
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
+    expect(screen.getByRole("combobox", { name: "Formato de saída" })).toHaveValue("jpeg");
+    expect(screen.getByRole("textbox", { name: "Qualidade do JPEG" })).toHaveValue("70");
+    expect(
+      screen.getByRole("radio", { name: "Caber na caixa (mantém a proporção)" }),
+    ).toBeChecked();
+  });
+
   it("preset de outra versão da receita abre com os parâmetros padrão e avisa", async () => {
     setup(`/bancada/csv-janitor?preset=${PRESET_ID}`, {
       [`GET /api/v1/presets/${PRESET_ID}`]: () => jsonResponse(presetBody({ recipe_version: 3 })),
@@ -465,6 +522,25 @@ describe("Bancada aberta com um preset", () => {
       await screen.findByText(/Este preset é de outra receita ou de uma versão/),
     ).toBeVisible();
     expect(screen.getByLabelText("Delimitador dos arquivos de saída")).toHaveValue(",");
+  });
+
+  it("preset da v1 do Media Mill abre na v2 com os mesmos valores e aviso", async () => {
+    setup(`/bancada/media-mill?preset=${PRESET_ID}`, {
+      [`GET /api/v1/presets/${PRESET_ID}`]: () =>
+        jsonResponse(
+          presetBody({
+            recipe_id: "media-mill",
+            recipe_version: 1,
+            parameters: { extract_audio: true, audio_format: "flac", thumbnail_count: 0 },
+          }),
+        ),
+    });
+
+    const notice = await screen.findByText(/^Parâmetros do preset Clientes do mês\./);
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
+    expect(screen.getByRole("radio", { name: "FLAC (compressão sem perdas)" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Nenhuma" })).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Qualidade do áudio, em kbps" })).toBeDisabled();
   });
 
   it("parâmetros num formato que a interface não conhece abrem os padrões e avisam", async () => {
@@ -479,12 +555,13 @@ describe("Bancada aberta com um preset", () => {
     expect(screen.getByLabelText("Delimitador dos arquivos de saída")).toHaveValue(",");
   });
 
-  it("preset do PDF Press com páginas escolhidas abre sem as páginas e pede para escolhê-las de novo", async () => {
+  it("preset PDF v1 abre na v2 sem o select e com o aviso de páginas descartadas", async () => {
     setup(`/bancada/pdf-press?preset=${PRESET_ID}`, {
       [`GET /api/v1/presets/${PRESET_ID}`]: () =>
         jsonResponse(
           presetBody({
             recipe_id: "pdf-press",
+            recipe_version: 1,
             parameters: {
               operation: "select",
               select: [{ upload_id: "0b9f6c1e-3a2d-4e5f-8a7b-6c5d4e3f2a1b", page_number: 2 }],
@@ -500,6 +577,67 @@ describe("Bancada aberta com um preset", () => {
     );
     expect(screen.queryByText(/Este preset é de outra receita/)).toBeNull();
     expect(screen.getByRole("combobox", { name: "O que fazer com os PDFs" })).toHaveValue("select");
+    expect(screen.queryByRole("textbox", { name: "Páginas do item 1" })).toBeNull();
+    // As opções da v2 ficam nos defaults dela.
+    expect(screen.getByRole("combobox", { name: "Compressão" })).toHaveValue("none");
+    expect(
+      screen.getByRole("checkbox", { name: "Remover autor e datas das anotações" }),
+    ).toBeChecked();
+  });
+
+  it("preset v1 abre e executa depois da v2", async () => {
+    const api = fakeApi(
+      {
+        "GET /api/v1/catalog": catalogHandler(),
+        "POST /api/v1/uploads": uploadIntentsHandler(),
+        "POST /api/v1/runs": () =>
+          jsonResponse({ ...runBody(), idempotency_expires_at: "2026-10-15T12:00:00Z" }, 202),
+        [`GET /api/v1/runs/${RUN_ID}`]: () => jsonResponse(runBody()),
+        [`GET /api/v1/presets/${PRESET_ID}`]: () =>
+          jsonResponse(
+            presetBody({
+              recipe_id: "pdf-press",
+              recipe_version: 1,
+              parameters: { operation: "split", pages_per_document: 5, select: null },
+            }),
+          ),
+      },
+      { csrfToken: CSRF },
+    );
+    const { uploader } = fakeUploader({ autoResolve: true });
+    renderRoutes({
+      routes: appRoutes(api.client, { uploader }),
+      path: `/bancada/pdf-press?preset=${PRESET_ID}`,
+      client: api.client,
+    });
+    const user = userEvent.setup();
+    expect(await screen.findByText(/^Parâmetros do preset Clientes do mês\./)).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Páginas por parte" })).toHaveValue("5");
+
+    await user.upload(
+      screen.getByLabelText("Escolher arquivos"),
+      new File(["%PDF-1.7"], "a.pdf", { type: "application/pdf" }),
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText("Enviado")).toHaveLength(1);
+    });
+    await user.click(screen.getByRole("button", { name: "Executar" }));
+
+    await waitFor(() => {
+      expect(sent(api.requests, "POST /api/v1/runs")).toHaveLength(1);
+    });
+    const [request] = sent(api.requests, "POST /api/v1/runs");
+    expect(await request?.json()).toMatchObject({
+      recipe_id: "pdf-press",
+      recipe_version: 2,
+      parameters: {
+        operation: "split",
+        pages_per_document: 5,
+        rotation: 0,
+        compression: "none",
+        strip_metadata: true,
+      },
+    });
   });
 
   it("preset que não existe mostra a falha e a Bancada com os padrões", async () => {
@@ -573,6 +711,38 @@ describe("Bancada: Atualizar preset", () => {
       parameters: expect.objectContaining({
         output_delimiter: ",",
         trim_columns: ["nome"],
+      }) as unknown,
+    });
+  });
+
+  it("atualizar um preset da v1 aberto na v2 grava recipe_version 2", async () => {
+    const { api, user } = setup(`/bancada/image-forge?preset=${PRESET_ID}`, {
+      [`GET /api/v1/presets/${PRESET_ID}`]: () =>
+        jsonResponse(
+          presetBody({
+            recipe_id: "image-forge",
+            recipe_version: 1,
+            revision: 2,
+            parameters: { output_format: "png", max_width: 800 },
+          }),
+        ),
+      [PUT_PRESET]: nextRevision,
+    });
+
+    await confirmUpdate(user);
+
+    await waitFor(() => {
+      expect(sent(api.requests, PUT_PRESET)).toHaveLength(1);
+    });
+    const [request] = sent(api.requests, PUT_PRESET);
+    expect(request?.headers.get("If-Match")).toBe('"2"');
+    expect(await request?.json()).toMatchObject({
+      recipe_id: "image-forge",
+      recipe_version: 2,
+      parameters: expect.objectContaining({
+        output_format: "png",
+        max_width: 800,
+        fit: "contain",
       }) as unknown,
     });
   });
@@ -851,7 +1021,7 @@ describe("Bancada: Atualizar preset", () => {
   it("parâmetros inválidos pedem correção em vez de abrir o diálogo", async () => {
     const { api, user } = setup(`/bancada/image-forge?preset=${PRESET_ID}`, {
       [`GET /api/v1/presets/${PRESET_ID}`]: () =>
-        jsonResponse(presetBody({ recipe_id: "image-forge", parameters: {} })),
+        jsonResponse(presetBody({ recipe_id: "image-forge", recipe_version: 2, parameters: {} })),
     });
 
     const width = await screen.findByLabelText("Largura máxima, em pixels");

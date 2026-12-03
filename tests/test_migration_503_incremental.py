@@ -20,7 +20,20 @@ from tests.test_migration_0021 import new_attempt
 
 def test_cauda_503_e_alcancavel_de_0031_e_0032() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    expected = ["0040", "0039", "0038", "0037", "0036", "0035", "0034", "0033"]
+    expected = [
+        "0044",
+        "0043",
+        "0042",
+        "0041",
+        "0040",
+        "0039",
+        "0038",
+        "0037",
+        "0036",
+        "0035",
+        "0034",
+        "0033",
+    ]
     assert [r.revision for r in script.iterate_revisions("head", "0032")] == expected
     assert [r.revision for r in script.iterate_revisions("head", "0031")] == [*expected, "0032"]
     assert script.get_revision("0025").down_revision == "0019"
@@ -57,7 +70,20 @@ def test_0031_aplicada_e_instalacao_nova_convergem_com_inversas_exatas(
     run_migrations(db_settings, "0032")
     before = snapshot(engine)
     previous = "0032"
-    for revision in ["0033", "0034", "0035", "0036", "0037", "0038", "0039", "0040"]:
+    for revision in [
+        "0033",
+        "0034",
+        "0035",
+        "0036",
+        "0037",
+        "0038",
+        "0039",
+        "0040",
+        "0041",
+        "0042",
+        "0043",
+        "0044",
+    ]:
         run_migrations(db_settings, revision)
         after = snapshot(engine)
         downgrade_migrations(db_settings, previous, allow_lossy=False)

@@ -63,6 +63,7 @@ RUN_KEYS = {
     "error",
     "parameters",
     "preset_id",
+    "preset_revision",
     "results_expire_at",
 }
 DETAIL_KEYS = RUN_KEYS | {"summary", "items"}
@@ -771,6 +772,34 @@ def test_pdf_press_com_pagina_de_upload_fora_das_entradas_responde_422_no_campo(
     assert str(alheio) not in response.text
 
 
+def test_select_v2_com_upload_fora_das_entradas_e_recusado(
+    client: TestClient, factory: sessionmaker[Session]
+) -> None:
+    # ADR 070: o intervalo da v2 cita só uploads da execução, como a página da v1.
+    account = Account(factory)
+    entrada, alheio = uuid.uuid4(), uuid.uuid4()
+    payload = {
+        "recipe_id": "pdf-press",
+        "recipe_version": 2,
+        "input_upload_ids": [str(entrada)],
+        "parameters": {
+            "operation": "select",
+            "select": [
+                {"upload_id": str(entrada), "first_page": 1, "last_page": None},
+                {"upload_id": str(alheio), "first_page": 2, "last_page": 3, "rotation": 90},
+            ],
+        },
+    }
+
+    response = post_run(client, account, payload, None, "?validate_only=true")
+
+    assert_problem(response, 422, "VALIDATION_FAILED")
+    assert [error["field"] for error in response.json()["errors"]] == [
+        "body.parameters.select.1.upload_id"
+    ]
+    assert str(alheio) not in response.text
+
+
 def test_criar_exige_o_escopo_runs_write(
     client: TestClient, factory: sessionmaker[Session], storage: FileStorage
 ) -> None:
@@ -1332,8 +1361,11 @@ def test_openapi_publica_a_variante_do_catalogo(client: TestClient) -> None:
         ("image-forge", 1),
         ("image-forge", 2),
         ("downloads-detox", 1),
+        ("downloads-detox", 2),
         ("pdf-press", 1),
+        ("pdf-press", 2),
         ("media-mill", 1),
+        ("media-mill", 2),
     ]
     assert schema["unevaluatedProperties"] is False
     assert operation["operationId"] == "createRun"
@@ -1552,7 +1584,15 @@ IMAGE_COMPARISON = {
 
 
 TABLE_COMPARISON = {"kind": "table", "records_before": 10, "records_after": 7}
-PDF_COMPARISON = {"kind": "pdf", "pages_before": 12, "pages_after": 3}
+PDF_COMPARISON = {
+    "kind": "pdf",
+    "pages_before": 12,
+    "pages_after": 3,
+    "bytes_before": None,
+    "bytes_after": None,
+}
+# PDF Press v2 com compressão sem perdas (ADR 070).
+COMPRESSED_PDF_COMPARISON = {**PDF_COMPARISON, "bytes_before": 900, "bytes_after": 600}
 # Vídeo sem miniatura: o par de dimensões de saída é nulo.
 MEDIA_COMPARISON = {
     "kind": "media",
@@ -1563,18 +1603,34 @@ MEDIA_COMPARISON = {
     "audio_before": "aac",
     "audio_after": "wav",
 }
+# Media Mill v2 com corte: MP3 e a duração do vídeo e do trecho.
+MEDIA_V2_COMPARISON = MEDIA_COMPARISON | {
+    "audio_after": "mp3",
+    "duration_before_ms": 125_000,
+    "duration_after_ms": 1000,
+}
+NO_DURATION = {"duration_before_ms": None, "duration_after_ms": None}
 
 
 @pytest.mark.parametrize(
-    "stored",
-    [TABLE_COMPARISON, PDF_COMPARISON, IMAGE_COMPARISON, MEDIA_COMPARISON],
-    ids=["table", "pdf", "image", "media"],
+    ("stored", "expected"),
+    [
+        (TABLE_COMPARISON, TABLE_COMPARISON),
+        (PDF_COMPARISON, PDF_COMPARISON),
+        (COMPRESSED_PDF_COMPARISON, COMPRESSED_PDF_COMPARISON),
+        (IMAGE_COMPARISON, IMAGE_COMPARISON),
+        # Guardada antes da v2, sem as chaves de duração: responde com as duas nulas.
+        (MEDIA_COMPARISON, MEDIA_COMPARISON | NO_DURATION),
+        (MEDIA_V2_COMPARISON, MEDIA_V2_COMPARISON),
+    ],
+    ids=["table", "pdf", "pdf-comprimido", "image", "media", "media-v2"],
 )
 def test_detalhe_traz_a_comparacao_por_item(
     client: TestClient,
     factory: sessionmaker[Session],
     storage: FileStorage,
     stored: dict[str, object],
+    expected: dict[str, object],
 ) -> None:
     account = Account(factory)
     run_id = insert_finished_run(factory, account.id, BASE_TIME)
@@ -1588,7 +1644,26 @@ def test_detalhe_traz_a_comparacao_por_item(
 
     [item] = client.get(f"{RUNS}/{run_id}", headers=account.headers).json()["items"]
 
-    assert item["comparison"] == stored
+    assert item["comparison"] == expected
+
+
+def test_comparacao_do_pdf_gravada_antes_da_v2_responde_o_tamanho_nulo(
+    client: TestClient, factory: sessionmaker[Session], storage: FileStorage
+) -> None:
+    account = Account(factory)
+    run_id = insert_finished_run(factory, account.id, BASE_TIME)
+    old_row = {"kind": "pdf", "pages_before": 12, "pages_after": 3}
+    details: dict[str, Any] = {
+        "warnings": [],
+        "counts": {},
+        "duplicate_of": None,
+        "comparison": old_row,
+    }
+    with_items(factory, storage, account.id, run_id, [{"outcome": "ok", "details": details}])
+
+    [item] = client.get(f"{RUNS}/{run_id}", headers=account.headers).json()["items"]
+
+    assert item["comparison"] == PDF_COMPARISON
 
 
 def test_detalhe_sem_comparacao_responde_nulo(

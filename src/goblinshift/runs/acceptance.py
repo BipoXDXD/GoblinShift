@@ -1,12 +1,12 @@
 """Aceitação de execuções: `POST /runs` sem HTTP (docs/GoblinShiftPlan.md, 1.6, 1.7 e 3.4).
 
 Fora de transação: formato da Idempotency-Key, parâmetros resolvidos pelo catálogo, forma das
-entradas e o hash canônico do comando. Numa transação curta, na ordem de locks de 3.4:
+entradas e o hash canônico do comando. Numa transação curta, na ordem de locks (ADR 071):
 
 1. Trava da chave de idempotência (`pg_try_advisory_xact_lock`, sem espera). Todo escritor de uma
    chave passa por ela, então outra requisição com a mesma chave em andamento é detectada na
    hora (409 `IDEMPOTENCY_IN_PROGRESS`), em vez de esperar ou criar uma segunda Run. Por não
-   esperar, essa trava fica fora da ordem de 3.4 sem risco de deadlock.
+   esperar, essa trava fica fora da ordem do ADR 071 sem risco de deadlock.
 2. Registro de idempotência vigente: mesmo hash → replay; hash diferente → recusa. Nada é escrito.
 3. Capacidade global: `pg_advisory_xact_lock` numa chave constante serializa as aceitações antes
    de contar a fila, para que duas réplicas não vejam 9 aguardando e entrem as duas (contar e
@@ -54,7 +54,7 @@ from goblinshift.catalog import (
 from goblinshift.files import objects
 from goblinshift.files.states import HolderKind
 from goblinshift.files.uploads import ReadyUpload, lock_ready_uploads
-from goblinshift.platform.db import is_lock_timeout
+from goblinshift.platform.db import is_lock_timeout, transaction_now
 from goblinshift.processing.executor.report_file import REPORT_MAX_BYTES
 from goblinshift.processing.output_dir import DEFAULT_MAX_BYTES
 from goblinshift.processing.packaging import PackageLimits
@@ -66,7 +66,6 @@ from goblinshift.runs.quotas import (
     daily_usage,
     quota_for,
 )
-from goblinshift.runs.store import db_now
 from goblinshift.runs.tables import idempotency_record, run, run_input
 
 # Operação gravada no registro de idempotência; a chave é por conta e por operação (1.6).
@@ -159,6 +158,8 @@ class RunCommand:
     parameters: object
     # Preset de origem (`POST /presets/{id}/runs`), já lido da conta; só fica registrado na Run.
     preset_id: UUID | None = None
+    # Revisão do preset de onde vieram os parâmetros; só fica registrada na Run.
+    preset_revision: int | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +170,7 @@ class ValidatedRun:
     input_upload_ids: tuple[UUID, ...]
     parameters: dict[str, object]
     preset_id: UUID | None = None
+    preset_revision: int | None = None
 
     @property
     def command_hash(self) -> bytes:
@@ -267,7 +269,13 @@ def validate_run(command: RunCommand) -> ValidatedRun:
         ) from None
     _check_input_shape(command.input_upload_ids, recipe.limits["max_inputs"])
     _check_upload_references(recipe, parameters, command.input_upload_ids)
-    return ValidatedRun(recipe, command.input_upload_ids, parameters, command.preset_id)
+    return ValidatedRun(
+        recipe,
+        command.input_upload_ids,
+        parameters,
+        command.preset_id,
+        command.preset_revision,
+    )
 
 
 def accept_run(
@@ -306,7 +314,7 @@ def accept_run(
         if validated.preset_id is not None:
             presets.hold_for_run(session, owner_id, validated.preset_id)
         _lock_global_queue(session)
-        now = db_now(session)
+        now = transaction_now(session)
         usage = daily_usage(session, owner_id, now)
         quota = quota_for(session, owner_id, quota_defaults)
         _check_run_quota(usage, quota, now)
@@ -482,6 +490,7 @@ def _insert_run(
             parameters=validated.parameters,
             limits=dict(recipe.limits),
             preset_id=validated.preset_id,
+            preset_revision=validated.preset_revision,
             status=Status.QUEUED,
             queue_expires_at=func.now() + QUEUE_WINDOW,
             traceparent=traceparent,

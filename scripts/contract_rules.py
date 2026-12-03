@@ -262,6 +262,12 @@ _RULES = (
         "PRECONDITION_FAILED",
         lambda rejection: rejection.has_header("If-Match"),
     ),
+    _Rule(
+        "POST /api/v1/presets/{preset_id}/runs",
+        _PRECONDITION_FAILED,
+        "PRECONDITION_FAILED",
+        lambda rejection: rejection.has_header("If-Match"),
+    ),
     # Execução a partir de preset: os mesmos limites de entradas e a mesma existência de uploads
     # de `POST /runs`.
     _Rule(

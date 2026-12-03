@@ -70,15 +70,18 @@ const JOURNEYS: readonly Journey[] = [
     files: PDF_FILES,
     fillParameters: async (bancada) => {
       await bancada.choose("O que fazer com os PDFs", "Montar um PDF com as páginas escolhidas");
-      await bancada.press("Adicionar página");
-      await bancada.choose("PDF da página 1", "contrato.pdf");
+      await bancada.press("Adicionar item");
+      await bancada.choose("PDF do item 1", "contrato.pdf");
       // Um PDF sem nenhuma página escolhida conclui com aviso na API real: os dois entram.
-      await bancada.press("Adicionar página");
-      await bancada.choose("PDF da página 2", "anexo.pdf");
+      await bancada.press("Adicionar item");
+      await bancada.choose("PDF do item 2", "anexo.pdf");
     },
     expectedParameters: {
       operation: "select",
-      select: [{ page_number: 1 }, { page_number: 1 }],
+      select: [
+        { first_page: 1, last_page: 1, rotation: 0 },
+        { first_page: 1, last_page: 1, rotation: 0 },
+      ],
     },
     singleDownload: null,
   },
@@ -121,7 +124,7 @@ for (const journey of JOURNEYS) {
   });
 }
 
-test("media-mill: vídeos → áudio FLAC e três miniaturas → executar → ver miniaturas → baixar @fake-api", async ({
+test("media-mill: vídeos → áudio FLAC, três miniaturas e trecho → executar → ver miniaturas → baixar @fake-api", async ({
   page,
   fakeApi,
 }) => {
@@ -133,6 +136,7 @@ test("media-mill: vídeos → áudio FLAC e três miniaturas → executar → ve
   await expect(page.locator("video, audio, img[src^='blob:']")).toHaveCount(0);
   await bancada.pick("FLAC (compressão sem perdas)");
   await bancada.pick("Três, em 10%, 50% e 90% da duração");
+  await bancada.fill("Fim do trecho", "1:30,5");
   await bancada.run();
 
   const execucao = new ExecucaoPage(page);
@@ -143,10 +147,19 @@ test("media-mill: vídeos → áudio FLAC e três miniaturas → executar → ve
       recipeId: "media-mill",
       files: MP4_FILES,
       fillParameters: () => Promise.resolve(),
-      expectedParameters: { audio_format: "flac", thumbnail_count: 3, extract_audio: true },
+      expectedParameters: {
+        audio_format: "flac",
+        thumbnail_count: 3,
+        extract_audio: true,
+        audio_bitrate_kbps: 192,
+        trim_start_ms: 0,
+        trim_end_ms: 90500,
+      },
     },
     MP4_FILES.map((file) => file.name),
   );
+  // A Bancada escreve a versão 2; a v1 só abre nela (preset ou execução antiga).
+  expect(fakeApi.createdRuns[0]?.recipe_version).toBe(2);
   // Pelo preview genérico (ADR 037): `<img>` na rota de preview, nunca fetch → Blob.
   await expect
     .poll(() => execucao.imagePreviews())

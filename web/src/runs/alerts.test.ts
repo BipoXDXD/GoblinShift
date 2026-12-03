@@ -39,6 +39,7 @@ function run(status: RunStatus): RunDetail {
     error: null,
     parameters: {},
     preset_id: null,
+    preset_revision: null,
     results_expire_at: null,
     summary: null,
     items: [item(0), item(1), item(2)],

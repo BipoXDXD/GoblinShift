@@ -419,6 +419,33 @@ describe("Execução: detalhe por arquivo", () => {
       expect(definitions(group)).toEqual([["Páginas", "12 → para 5"]]);
     });
 
+    it("PDF comprimido mostra a linha de tamanho", async () => {
+      const group = await comparisonOf({
+        kind: "pdf",
+        pages_before: 3,
+        pages_after: 3,
+        bytes_before: 5_242_880,
+        bytes_after: 838_861,
+      });
+
+      expect(definitions(group)).toEqual([
+        ["Páginas", "3 → para 3"],
+        ["Tamanho, sem e com compressão", "5 MB → para 819,2 KB"],
+      ]);
+    });
+
+    it("PDF sem compressão não mostra a linha de tamanho", async () => {
+      const group = await comparisonOf({
+        kind: "pdf",
+        pages_before: 3,
+        pages_after: 1,
+        bytes_before: null,
+        bytes_after: null,
+      });
+
+      expect(definitions(group)).toEqual([["Páginas", "3 → para 1"]]);
+    });
+
     it("vídeo com miniatura e áudio: o vídeo contra a miniatura, depois o áudio", async () => {
       const group = await comparisonOf({
         kind: "media",
@@ -428,6 +455,8 @@ describe("Execução: detalhe por arquivo", () => {
         height_after: 180,
         audio_before: "pcm_s24le",
         audio_after: "flac",
+        duration_before_ms: null,
+        duration_after_ms: null,
       });
 
       expect(definitions(group)).toEqual([
@@ -445,9 +474,27 @@ describe("Execução: detalhe por arquivo", () => {
         height_after: null,
         audio_before: "aac",
         audio_after: "wav",
+        duration_before_ms: null,
+        duration_after_ms: null,
       });
 
       expect(definitions(group)).toEqual([["Áudio", "AAC → para WAV"]]);
+    });
+
+    it("Media Mill v2: o áudio extraído em MP3", async () => {
+      const group = await comparisonOf({
+        kind: "media",
+        width_before: 1920,
+        height_before: 1080,
+        width_after: null,
+        height_after: null,
+        audio_before: "aac",
+        audio_after: "mp3",
+        duration_before_ms: 125000,
+        duration_after_ms: 1000,
+      });
+
+      expect(definitions(group)).toEqual([["Áudio", "AAC → para MP3"]]);
     });
 
     it("mídia sem miniatura e sem áudio não mostra um bloco vazio", async () => {
@@ -463,6 +510,8 @@ describe("Execução: detalhe por arquivo", () => {
               height_after: null,
               audio_before: null,
               audio_after: null,
+              duration_before_ms: null,
+              duration_after_ms: null,
             },
           }),
         ],

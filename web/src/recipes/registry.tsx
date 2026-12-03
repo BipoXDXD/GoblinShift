@@ -53,7 +53,7 @@ export interface RecipeModule<K extends RecipeId = RecipeId> {
    */
   readonly uploadBoundParameters?: readonly string[];
   /** Versões anteriores cujos parâmetros este formulário aceita como estão, sobre os defaults da
-   * versão atual. */
+   * versão atual (a atual é superconjunto delas): um preset ou execução da v1 abre na Bancada da v2. */
   readonly reusableVersions?: readonly number[];
 }
 
@@ -102,10 +102,13 @@ const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   },
   "image-forge": {
     id: "image-forge",
-    version: 1,
+    version: 2,
     title: RECIPE_TITLES["image-forge"],
-    // MPO (fotos de celular) costuma vir com extensão .jpg; .mpo cobre o resto (1.2).
-    accept: ".jpg,.jpeg,.png,.mpo,image/jpeg,image/png",
+    // MPO (fotos de celular) costuma vir com extensão .jpg; .mpo cobre o resto (1.2). WebP e GIF
+    // estáticos entram na v2; a animação é recusada no executor.
+    accept: ".jpg,.jpeg,.png,.mpo,.webp,.gif,image/jpeg,image/png,image/webp,image/gif",
+    // A v2 é superconjunto da v1 (catalog/image_forge_v2.py): os mesmos campos, faixas e defaults.
+    reusableVersions: [1],
     formFor: catalogForm({
       settingsOf: imageForgeSettings,
       initialDraft: (settings) => parseImageForge(settings.defaults, settings),
@@ -115,7 +118,8 @@ const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   },
   "downloads-detox": {
     id: "downloads-detox",
-    version: 1,
+    version: 2,
+    reusableVersions: [1],
     title: RECIPE_TITLES["downloads-detox"],
     // Aceita tipos variados e classifica pelo conteúdo (1.4); recusa o que não reconhece.
     accept: null,
@@ -128,7 +132,8 @@ const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   },
   "pdf-press": {
     id: "pdf-press",
-    version: 1,
+    version: 2,
+    reusableVersions: [1],
     title: RECIPE_TITLES["pdf-press"],
     // A assinatura %PDF- é conferida no executor; aqui é só o filtro da janela de arquivos.
     accept: ".pdf,application/pdf",
@@ -143,10 +148,12 @@ const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   },
   "media-mill": {
     id: "media-mill",
-    version: 1,
+    version: 2,
     title: RECIPE_TITLES["media-mill"],
     // Só os contêineres da allowlist (1.5); o conteúdo é conferido pelo ffprobe no executor.
     accept: ".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm",
+    // A v2 é superconjunto da v1 (catalog/media_mill_v2.py): os mesmos campos, faixas e defaults.
+    reusableVersions: [1],
     formFor: catalogForm({
       settingsOf: mediaMillSettings,
       initialDraft: (settings) => parseMediaMill(settings.defaults, settings),

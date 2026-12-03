@@ -14,8 +14,14 @@ import {
 } from "../test/fakeApi";
 import { presetBody, PRESET_ID } from "../test/presets";
 import { renderRoutes } from "../test/renderRoutes";
+import { TEXT } from "../text";
 
-await preloadRoutes("/bancada/csv-janitor", "/historico");
+await preloadRoutes(
+  "/bancada/csv-janitor",
+  "/bancada/image-forge",
+  "/bancada/media-mill",
+  "/historico",
+);
 
 const PARAMETERS = {
   input_delimiter: ",",
@@ -85,6 +91,36 @@ describe("Bancada aberta pela execução (reutilizar parâmetros)", () => {
 
     expect(await screen.findByText(/não estão mais guardados/)).toBeVisible();
     expect(screen.getByLabelText("Delimitador dos arquivos de saída")).toHaveValue(",");
+  });
+
+  it("parâmetros da v1 abrem na v2 com aviso", async () => {
+    setup(
+      () =>
+        jsonResponse(
+          runBody({
+            recipe_id: "image-forge",
+            recipe_version: 1,
+            status: "succeeded",
+            parameters: {
+              max_width: 800,
+              max_height: 1600,
+              output_format: "png",
+              jpeg_quality: 85,
+              jpeg_background: "#FFFFFF",
+              make_thumbnails: false,
+            },
+          }),
+        ),
+      `/bancada/image-forge?execucao=${RUN_ID}`,
+    );
+
+    const notice = await screen.findByText(/^Parâmetros da execução de /);
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
+    expect(screen.getByRole("combobox", { name: "Formato de saída" })).toHaveValue("png");
+    expect(screen.getByRole("textbox", { name: "Largura máxima, em pixels" })).toHaveValue("800");
+    expect(
+      screen.getByRole("radio", { name: "Caber na caixa (mantém a proporção)" }),
+    ).toBeChecked();
   });
 
   it("execução de outra receita abre os padrões e avisa", async () => {
@@ -166,10 +202,37 @@ describe("Bancada aberta pela execução (reutilizar parâmetros)", () => {
       `/bancada/csv-janitor?execucao=${RUN_ID}&preset=${PRESET_ID}`,
     );
 
-    expect(await screen.findByText("Parâmetros do preset Clientes do mês.")).toBeVisible();
+    expect(await screen.findByText(/^Parâmetros do preset Clientes do mês\./)).toBeVisible();
     expect(screen.getByLabelText("Colunas sem espaços nas pontas")).toHaveValue("nome");
     expect(
       screenRequests(api.requests).filter((request) => request.url.includes("/runs/")),
     ).toEqual([]);
+  });
+
+  it("parâmetros da v1 do Media Mill abrem na v2 com aviso", async () => {
+    setup(
+      () =>
+        jsonResponse(
+          runBody({
+            recipe_id: "media-mill",
+            recipe_version: 1,
+            status: "succeeded",
+            parameters: {
+              extract_audio: true,
+              audio_format: "flac",
+              audio_stream_index: 1,
+              thumbnail_count: 3,
+            },
+          }),
+        ),
+      `/bancada/media-mill?execucao=${RUN_ID}`,
+    );
+
+    const notice = await screen.findByText(/^Parâmetros da execução de /);
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(1));
+    expect(screen.getByRole("radio", { name: "FLAC (compressão sem perdas)" })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Faixa de áudio" })).toHaveValue("1");
+    expect(screen.getByRole("radio", { name: "Três, em 10%, 50% e 90% da duração" })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Fim do trecho" })).toHaveValue("");
   });
 });

@@ -777,6 +777,172 @@
               }
             }
           }
+        },
+        "deprecated": true
+      }
+    },
+    "/api/v1/me/terms/accept": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Accept Current Terms",
+        "operationId": "acceptCurrentTerms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9._-]+$",
+                    "title": "Version"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "title": "AcceptTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedTermsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos até poder repetir a requisição.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos até poder repetir a requisição.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -2919,6 +3085,60 @@
                       {
                         "properties": {
                           "recipe_id": {
+                            "const": "downloads-detox"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "properties": {
+                              "deduplicate": {
+                                "type": "boolean",
+                                "title": "Deduplicate",
+                                "default": true
+                              },
+                              "group_by": {
+                                "type": "string",
+                                "enum": [
+                                  "kind",
+                                  "none"
+                                ],
+                                "title": "GroupBy",
+                                "default": "kind"
+                              },
+                              "name_mode": {
+                                "type": "string",
+                                "enum": [
+                                  "preserve",
+                                  "indexed"
+                                ],
+                                "title": "NameMode",
+                                "default": "preserve"
+                              },
+                              "name_prefix": {
+                                "type": "string",
+                                "maxLength": 40,
+                                "minLength": 1,
+                                "title": "Name Prefix",
+                                "default": "file"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "type": "object",
+                            "title": "DownloadsDetoxV2Parameters"
+                          }
+                        },
+                        "type": "object",
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ],
+                        "title": "downloads-detox v2"
+                      },
+                      {
+                        "properties": {
+                          "recipe_id": {
                             "const": "pdf-press"
                           },
                           "recipe_version": {
@@ -2994,6 +3214,128 @@
                       {
                         "properties": {
                           "recipe_id": {
+                            "const": "pdf-press"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "properties": {
+                              "operation": {
+                                "type": "string",
+                                "enum": [
+                                  "merge",
+                                  "split",
+                                  "select"
+                                ],
+                                "title": "Operation",
+                                "default": "merge"
+                              },
+                              "pages_per_document": {
+                                "type": "integer",
+                                "maximum": 200.0,
+                                "minimum": 1.0,
+                                "default": 1
+                              },
+                              "select": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "properties": {
+                                        "upload_id": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "title": "Upload Id"
+                                        },
+                                        "first_page": {
+                                          "type": "integer",
+                                          "maximum": 200.0,
+                                          "minimum": 1.0
+                                        },
+                                        "last_page": {
+                                          "anyOf": [
+                                            {
+                                              "type": "integer",
+                                              "maximum": 200.0,
+                                              "minimum": 1.0
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "rotation": {
+                                          "type": "integer",
+                                          "enum": [
+                                            0,
+                                            90,
+                                            180,
+                                            270
+                                          ],
+                                          "default": 0
+                                        }
+                                      },
+                                      "additionalProperties": false,
+                                      "type": "object",
+                                      "required": [
+                                        "upload_id",
+                                        "first_page",
+                                        "last_page"
+                                      ],
+                                      "title": "PageRangeParameters",
+                                      "description": "Páginas `first_page`..`last_page` de um upload; `last_page` nulo vai até o fim."
+                                    },
+                                    "type": "array",
+                                    "maxItems": 400,
+                                    "minItems": 1
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Select"
+                              },
+                              "rotation": {
+                                "type": "integer",
+                                "enum": [
+                                  0,
+                                  90,
+                                  180,
+                                  270
+                                ],
+                                "default": 0
+                              },
+                              "compression": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "lossless"
+                                ],
+                                "title": "Compression",
+                                "default": "none"
+                              },
+                              "strip_metadata": {
+                                "type": "boolean",
+                                "title": "Strip Metadata",
+                                "default": true
+                              }
+                            },
+                            "additionalProperties": false,
+                            "type": "object",
+                            "title": "PdfPressV2Parameters"
+                          }
+                        },
+                        "type": "object",
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ],
+                        "title": "pdf-press v2"
+                      },
+                      {
+                        "properties": {
+                          "recipe_id": {
                             "const": "media-mill"
                           },
                           "recipe_version": {
@@ -3050,6 +3392,179 @@
                           "parameters"
                         ],
                         "title": "media-mill v1"
+                      },
+                      {
+                        "properties": {
+                          "recipe_id": {
+                            "const": "media-mill"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "mp3"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        128,
+                                        160,
+                                        192,
+                                        256,
+                                        320
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "aac"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        96,
+                                        128,
+                                        160,
+                                        192,
+                                        256
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "opus"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        64,
+                                        96,
+                                        128,
+                                        160,
+                                        192
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "extract_audio": {
+                                "type": "boolean",
+                                "title": "Extract Audio",
+                                "default": true
+                              },
+                              "audio_format": {
+                                "type": "string",
+                                "enum": [
+                                  "wav",
+                                  "flac",
+                                  "mp3",
+                                  "aac",
+                                  "opus"
+                                ],
+                                "title": "AudioFormatV2",
+                                "default": "wav"
+                              },
+                              "audio_stream_index": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "maximum": 15.0,
+                                    "minimum": 0.0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Audio Stream Index"
+                              },
+                              "thumbnail_count": {
+                                "type": "integer",
+                                "enum": [
+                                  0,
+                                  1,
+                                  3
+                                ],
+                                "default": 1
+                              },
+                              "audio_bitrate_kbps": {
+                                "type": "integer",
+                                "enum": [
+                                  64,
+                                  96,
+                                  128,
+                                  160,
+                                  192,
+                                  256,
+                                  320
+                                ],
+                                "default": 192
+                              },
+                              "trim_start_ms": {
+                                "type": "integer",
+                                "maximum": 300000.0,
+                                "minimum": 0.0,
+                                "title": "Trim Start Ms",
+                                "default": 0
+                              },
+                              "trim_end_ms": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "maximum": 300000.0,
+                                    "minimum": 1.0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Trim End Ms"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "type": "object",
+                            "title": "MediaMillV2Parameters"
+                          }
+                        },
+                        "type": "object",
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ],
+                        "title": "media-mill v2"
                       }
                     ]
                   }
@@ -4120,6 +4635,60 @@
                         ]
                       },
                       {
+                        "title": "downloads-detox v2",
+                        "type": "object",
+                        "properties": {
+                          "recipe_id": {
+                            "const": "downloads-detox"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "deduplicate": {
+                                "default": true,
+                                "title": "Deduplicate",
+                                "type": "boolean"
+                              },
+                              "group_by": {
+                                "enum": [
+                                  "kind",
+                                  "none"
+                                ],
+                                "title": "GroupBy",
+                                "type": "string",
+                                "default": "kind"
+                              },
+                              "name_mode": {
+                                "enum": [
+                                  "preserve",
+                                  "indexed"
+                                ],
+                                "title": "NameMode",
+                                "type": "string",
+                                "default": "preserve"
+                              },
+                              "name_prefix": {
+                                "default": "file",
+                                "maxLength": 40,
+                                "minLength": 1,
+                                "title": "Name Prefix",
+                                "type": "string"
+                              }
+                            },
+                            "title": "DownloadsDetoxV2Parameters",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ]
+                      },
+                      {
                         "title": "pdf-press v1",
                         "type": "object",
                         "properties": {
@@ -4195,6 +4764,128 @@
                         ]
                       },
                       {
+                        "title": "pdf-press v2",
+                        "type": "object",
+                        "properties": {
+                          "recipe_id": {
+                            "const": "pdf-press"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "operation": {
+                                "enum": [
+                                  "merge",
+                                  "split",
+                                  "select"
+                                ],
+                                "title": "Operation",
+                                "type": "string",
+                                "default": "merge"
+                              },
+                              "pages_per_document": {
+                                "maximum": 200,
+                                "minimum": 1,
+                                "type": "integer",
+                                "default": 1
+                              },
+                              "select": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "description": "Páginas `first_page`..`last_page` de um upload; `last_page` nulo vai até o fim.",
+                                      "properties": {
+                                        "upload_id": {
+                                          "format": "uuid",
+                                          "title": "Upload Id",
+                                          "type": "string"
+                                        },
+                                        "first_page": {
+                                          "maximum": 200,
+                                          "minimum": 1,
+                                          "type": "integer"
+                                        },
+                                        "last_page": {
+                                          "anyOf": [
+                                            {
+                                              "maximum": 200,
+                                              "minimum": 1,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "rotation": {
+                                          "enum": [
+                                            0,
+                                            90,
+                                            180,
+                                            270
+                                          ],
+                                          "type": "integer",
+                                          "default": 0
+                                        }
+                                      },
+                                      "required": [
+                                        "upload_id",
+                                        "first_page",
+                                        "last_page"
+                                      ],
+                                      "title": "PageRangeParameters",
+                                      "type": "object"
+                                    },
+                                    "maxItems": 400,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Select"
+                              },
+                              "rotation": {
+                                "enum": [
+                                  0,
+                                  90,
+                                  180,
+                                  270
+                                ],
+                                "type": "integer",
+                                "default": 0
+                              },
+                              "compression": {
+                                "enum": [
+                                  "none",
+                                  "lossless"
+                                ],
+                                "title": "Compression",
+                                "type": "string",
+                                "default": "none"
+                              },
+                              "strip_metadata": {
+                                "default": true,
+                                "title": "Strip Metadata",
+                                "type": "boolean"
+                              }
+                            },
+                            "title": "PdfPressV2Parameters",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ]
+                      },
+                      {
                         "title": "media-mill v1",
                         "type": "object",
                         "properties": {
@@ -4245,6 +4936,179 @@
                               }
                             },
                             "title": "MediaMillV1Parameters",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ]
+                      },
+                      {
+                        "title": "media-mill v2",
+                        "type": "object",
+                        "properties": {
+                          "recipe_id": {
+                            "const": "media-mill"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "additionalProperties": false,
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "mp3"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        128,
+                                        160,
+                                        192,
+                                        256,
+                                        320
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "aac"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        96,
+                                        128,
+                                        160,
+                                        192,
+                                        256
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "opus"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        64,
+                                        96,
+                                        128,
+                                        160,
+                                        192
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "extract_audio": {
+                                "default": true,
+                                "title": "Extract Audio",
+                                "type": "boolean"
+                              },
+                              "audio_format": {
+                                "enum": [
+                                  "wav",
+                                  "flac",
+                                  "mp3",
+                                  "aac",
+                                  "opus"
+                                ],
+                                "title": "AudioFormatV2",
+                                "type": "string",
+                                "default": "wav"
+                              },
+                              "audio_stream_index": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 15,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Audio Stream Index"
+                              },
+                              "thumbnail_count": {
+                                "enum": [
+                                  0,
+                                  1,
+                                  3
+                                ],
+                                "type": "integer",
+                                "default": 1
+                              },
+                              "audio_bitrate_kbps": {
+                                "enum": [
+                                  64,
+                                  96,
+                                  128,
+                                  160,
+                                  192,
+                                  256,
+                                  320
+                                ],
+                                "type": "integer",
+                                "default": 192
+                              },
+                              "trim_start_ms": {
+                                "default": 0,
+                                "maximum": 300000,
+                                "minimum": 0,
+                                "title": "Trim Start Ms",
+                                "type": "integer"
+                              },
+                              "trim_end_ms": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 300000,
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Trim End Ms"
+                              }
+                            },
+                            "title": "MediaMillV2Parameters",
                             "type": "object"
                           }
                         },
@@ -5186,6 +6050,60 @@
                         ]
                       },
                       {
+                        "title": "downloads-detox v2",
+                        "type": "object",
+                        "properties": {
+                          "recipe_id": {
+                            "const": "downloads-detox"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "deduplicate": {
+                                "default": true,
+                                "title": "Deduplicate",
+                                "type": "boolean"
+                              },
+                              "group_by": {
+                                "enum": [
+                                  "kind",
+                                  "none"
+                                ],
+                                "title": "GroupBy",
+                                "type": "string",
+                                "default": "kind"
+                              },
+                              "name_mode": {
+                                "enum": [
+                                  "preserve",
+                                  "indexed"
+                                ],
+                                "title": "NameMode",
+                                "type": "string",
+                                "default": "preserve"
+                              },
+                              "name_prefix": {
+                                "default": "file",
+                                "maxLength": 40,
+                                "minLength": 1,
+                                "title": "Name Prefix",
+                                "type": "string"
+                              }
+                            },
+                            "title": "DownloadsDetoxV2Parameters",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ]
+                      },
+                      {
                         "title": "pdf-press v1",
                         "type": "object",
                         "properties": {
@@ -5261,6 +6179,128 @@
                         ]
                       },
                       {
+                        "title": "pdf-press v2",
+                        "type": "object",
+                        "properties": {
+                          "recipe_id": {
+                            "const": "pdf-press"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "operation": {
+                                "enum": [
+                                  "merge",
+                                  "split",
+                                  "select"
+                                ],
+                                "title": "Operation",
+                                "type": "string",
+                                "default": "merge"
+                              },
+                              "pages_per_document": {
+                                "maximum": 200,
+                                "minimum": 1,
+                                "type": "integer",
+                                "default": 1
+                              },
+                              "select": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "description": "Páginas `first_page`..`last_page` de um upload; `last_page` nulo vai até o fim.",
+                                      "properties": {
+                                        "upload_id": {
+                                          "format": "uuid",
+                                          "title": "Upload Id",
+                                          "type": "string"
+                                        },
+                                        "first_page": {
+                                          "maximum": 200,
+                                          "minimum": 1,
+                                          "type": "integer"
+                                        },
+                                        "last_page": {
+                                          "anyOf": [
+                                            {
+                                              "maximum": 200,
+                                              "minimum": 1,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "rotation": {
+                                          "enum": [
+                                            0,
+                                            90,
+                                            180,
+                                            270
+                                          ],
+                                          "type": "integer",
+                                          "default": 0
+                                        }
+                                      },
+                                      "required": [
+                                        "upload_id",
+                                        "first_page",
+                                        "last_page"
+                                      ],
+                                      "title": "PageRangeParameters",
+                                      "type": "object"
+                                    },
+                                    "maxItems": 400,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Select"
+                              },
+                              "rotation": {
+                                "enum": [
+                                  0,
+                                  90,
+                                  180,
+                                  270
+                                ],
+                                "type": "integer",
+                                "default": 0
+                              },
+                              "compression": {
+                                "enum": [
+                                  "none",
+                                  "lossless"
+                                ],
+                                "title": "Compression",
+                                "type": "string",
+                                "default": "none"
+                              },
+                              "strip_metadata": {
+                                "default": true,
+                                "title": "Strip Metadata",
+                                "type": "boolean"
+                              }
+                            },
+                            "title": "PdfPressV2Parameters",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ]
+                      },
+                      {
                         "title": "media-mill v1",
                         "type": "object",
                         "properties": {
@@ -5311,6 +6351,179 @@
                               }
                             },
                             "title": "MediaMillV1Parameters",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ]
+                      },
+                      {
+                        "title": "media-mill v2",
+                        "type": "object",
+                        "properties": {
+                          "recipe_id": {
+                            "const": "media-mill"
+                          },
+                          "recipe_version": {
+                            "const": 2
+                          },
+                          "parameters": {
+                            "additionalProperties": false,
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "mp3"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        128,
+                                        160,
+                                        192,
+                                        256,
+                                        320
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "aac"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        96,
+                                        128,
+                                        160,
+                                        192,
+                                        256
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "opus"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        64,
+                                        96,
+                                        128,
+                                        160,
+                                        192
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "extract_audio": {
+                                "default": true,
+                                "title": "Extract Audio",
+                                "type": "boolean"
+                              },
+                              "audio_format": {
+                                "enum": [
+                                  "wav",
+                                  "flac",
+                                  "mp3",
+                                  "aac",
+                                  "opus"
+                                ],
+                                "title": "AudioFormatV2",
+                                "type": "string",
+                                "default": "wav"
+                              },
+                              "audio_stream_index": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 15,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Audio Stream Index"
+                              },
+                              "thumbnail_count": {
+                                "enum": [
+                                  0,
+                                  1,
+                                  3
+                                ],
+                                "type": "integer",
+                                "default": 1
+                              },
+                              "audio_bitrate_kbps": {
+                                "enum": [
+                                  64,
+                                  96,
+                                  128,
+                                  160,
+                                  192,
+                                  256,
+                                  320
+                                ],
+                                "type": "integer",
+                                "default": 192
+                              },
+                              "trim_start_ms": {
+                                "default": 0,
+                                "maximum": 300000,
+                                "minimum": 0,
+                                "title": "Trim Start Ms",
+                                "type": "integer"
+                              },
+                              "trim_end_ms": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 300000,
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Trim End Ms"
+                              }
+                            },
+                            "title": "MediaMillV2Parameters",
                             "type": "object"
                           }
                         },
@@ -5544,7 +6757,7 @@
           "runs"
         ],
         "summary": "Create Run From Preset",
-        "description": "Nova execução com a receita, a versão e os parâmetros guardados no preset (1.1).\n\nExige também `presets:read`, porque a configuração do preset passa a aparecer na execução.\nA Run guarda o `preset_id`; editar ou excluir o preset depois não a altera.",
+        "description": "Nova execução com a receita, a versão e os parâmetros guardados no preset (1.1).\n\nExige também `presets:read`, porque a configuração do preset passa a aparecer na execução.\nA Run guarda o `preset_id` e a revisão usada; editar ou excluir o preset depois não a altera.\n`If-Match` opcional: com o ETag de outra revisão, 412 sem criar a Run.",
         "operationId": "createRunFromPreset",
         "parameters": [
           {
@@ -5564,6 +6777,24 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{16,64}$"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "ETag da leitura do preset (`\"3\"`); de outra revisão → 412. Ausente ou `*`: roda a revisão atual.",
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "const": "*"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\"([1-9][0-9]{0,8})\"$"
+                }
+              ]
             }
           }
         ],
@@ -5687,6 +6918,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Precondition Failed"
           },
           "413": {
             "content": {
@@ -6331,6 +7572,17 @@
             ],
             "title": "Preset Id"
           },
+          "preset_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Revision"
+          },
           "results_expire_at": {
             "anyOf": [
               {
@@ -6364,6 +7616,7 @@
           "error",
           "parameters",
           "preset_id",
+          "preset_revision",
           "results_expire_at",
           "idempotency_expires_at"
         ],
@@ -6606,10 +7859,13 @@
         "type": "string",
         "enum": [
           "wav",
-          "flac"
+          "flac",
+          "mp3",
+          "aac",
+          "opus"
         ],
         "title": "AudioFormat",
-        "description": "Formato do áudio extraído pelo Media Mill."
+        "description": "Formato do áudio extraído pelo Media Mill; MP3, AAC e Opus vêm da v2 (ADR 063)."
       },
       "AuditEventType": {
         "type": "string",
@@ -7374,7 +8630,9 @@
       "ItemNoticeCode": {
         "type": "string",
         "enum": [
-          "IMAGE_P3_CONVERTED"
+          "IMAGE_P3_CONVERTED",
+          "AUDIO_RESAMPLED",
+          "MEDIA_TRIM_CLAMPED"
         ],
         "title": "ItemNoticeCode",
         "description": "Fatos sobre o item que a interface mostra, mas que não são aviso (A2: não mudam o estado\npara `succeeded_with_warnings`). Lista fechada: vão para o banco e para a API."
@@ -7390,7 +8648,8 @@
           "FIELD_LIMIT_EXCEEDED",
           "MEDIA_TOO_LARGE",
           "AUDIO_LIMIT_EXCEEDED",
-          "AUDIO_STREAM_NOT_FOUND"
+          "AUDIO_STREAM_NOT_FOUND",
+          "TRIM_OUT_OF_RANGE"
         ],
         "title": "ItemRejectionCode",
         "description": "Códigos de rejeição por item do catálogo de 1.6: lista fechada.\n\nCada receita usa um subconjunto. A coleta do worker recusa no `report.json` qualquer outro\ncódigo, porque o relatório vem do sandbox e o código vai para o banco e para a API."
@@ -7595,6 +8854,30 @@
                 "type": "null"
               }
             ]
+          },
+          "duration_before_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Before Ms"
+          },
+          "duration_after_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration After Ms"
           }
         },
         "type": "object",
@@ -7605,7 +8888,9 @@
           "width_after",
           "height_after",
           "audio_before",
-          "audio_after"
+          "audio_after",
+          "duration_before_ms",
+          "duration_after_ms"
         ],
         "title": "MediaComparisonResponse",
         "description": "Media Mill: vídeo → miniatura e áudio de origem → extraído; cada par vem inteiro ou nulo."
@@ -7626,6 +8911,30 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Pages After"
+          },
+          "bytes_before": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Before"
+          },
+          "bytes_after": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes After"
           }
         },
         "type": "object",
@@ -7635,7 +8944,7 @@
           "pages_after"
         ],
         "title": "PdfComparisonResponse",
-        "description": "PDF Press: páginas da entrada → da saída."
+        "description": "PDF Press: páginas da entrada → da saída e, na v2 com compressão, o tamanho."
       },
       "Phase": {
         "type": "string",
@@ -8167,6 +9476,17 @@
             ],
             "title": "Preset Id"
           },
+          "preset_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Revision"
+          },
           "results_expire_at": {
             "anyOf": [
               {
@@ -8212,6 +9532,7 @@
           "error",
           "parameters",
           "preset_id",
+          "preset_revision",
           "results_expire_at",
           "summary",
           "items"
@@ -8477,6 +9798,17 @@
             ],
             "title": "Preset Id"
           },
+          "preset_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Revision"
+          },
           "results_expire_at": {
             "anyOf": [
               {
@@ -8505,6 +9837,7 @@
           "error",
           "parameters",
           "preset_id",
+          "preset_revision",
           "results_expire_at"
         ],
         "title": "RunResponse"

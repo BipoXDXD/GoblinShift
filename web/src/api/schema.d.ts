@@ -99,8 +99,28 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept Current Terms */
+        /**
+         * Accept Current Terms
+         * @deprecated
+         */
         post: operations["acceptTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/terms/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept Current Terms */
+        post: operations["acceptCurrentTerms"];
         delete?: never;
         options?: never;
         head?: never;
@@ -327,7 +347,8 @@ export interface paths {
          * @description Nova execução com a receita, a versão e os parâmetros guardados no preset (1.1).
          *
          *     Exige também `presets:read`, porque a configuração do preset passa a aparecer na execução.
-         *     A Run guarda o `preset_id`; editar ou excluir o preset depois não a altera.
+         *     A Run guarda o `preset_id` e a revisão usada; editar ou excluir o preset depois não a altera.
+         *     `If-Match` opcional: com o ETag de outra revisão, 412 sem criar a Run.
          */
         post: operations["createRunFromPreset"];
         delete?: never;
@@ -444,6 +465,8 @@ export interface components {
             } | null;
             /** Preset Id */
             preset_id: string | null;
+            /** Preset Revision */
+            preset_revision: number | null;
             /** Results Expire At */
             results_expire_at: string | null;
             /**
@@ -547,10 +570,10 @@ export interface components {
         AudioCodec: "aac" | "pcm_s16le" | "pcm_s16be" | "pcm_s24le" | "pcm_s24be" | "opus" | "vorbis";
         /**
          * AudioFormat
-         * @description Formato do áudio extraído pelo Media Mill.
+         * @description Formato do áudio extraído pelo Media Mill; MP3, AAC e Opus vêm da v2 (ADR 063).
          * @enum {string}
          */
-        AudioFormat: "wav" | "flac";
+        AudioFormat: "wav" | "flac" | "mp3" | "aac" | "opus";
         /**
          * AuditEventType
          * @description Tipos aceitos pelo CHECK `audit_event_event_type_check` (0006, 0008, 0016 e 0032).
@@ -878,7 +901,7 @@ export interface components {
          *     para `succeeded_with_warnings`). Lista fechada: vão para o banco e para a API.
          * @enum {string}
          */
-        ItemNoticeCode: "IMAGE_P3_CONVERTED";
+        ItemNoticeCode: "IMAGE_P3_CONVERTED" | "AUDIO_RESAMPLED" | "MEDIA_TRIM_CLAMPED";
         /**
          * ItemRejectionCode
          * @description Códigos de rejeição por item do catálogo de 1.6: lista fechada.
@@ -887,7 +910,7 @@ export interface components {
          *     código, porque o relatório vem do sandbox e o código vai para o banco e para a API.
          * @enum {string}
          */
-        ItemRejectionCode: "UNSUPPORTED_FORMAT" | "UNSUPPORTED_BIT_DEPTH" | "UNSUPPORTED_COLOR_PROFILE" | "IMAGE_TOO_LARGE" | "CSV_STRUCTURE_INVALID" | "FIELD_LIMIT_EXCEEDED" | "MEDIA_TOO_LARGE" | "AUDIO_LIMIT_EXCEEDED" | "AUDIO_STREAM_NOT_FOUND";
+        ItemRejectionCode: "UNSUPPORTED_FORMAT" | "UNSUPPORTED_BIT_DEPTH" | "UNSUPPORTED_COLOR_PROFILE" | "IMAGE_TOO_LARGE" | "CSV_STRUCTURE_INVALID" | "FIELD_LIMIT_EXCEEDED" | "MEDIA_TOO_LARGE" | "AUDIO_LIMIT_EXCEEDED" | "AUDIO_STREAM_NOT_FOUND" | "TRIM_OUT_OF_RANGE";
         /**
          * ItemStatus
          * @enum {string}
@@ -969,10 +992,14 @@ export interface components {
             height_after: number | null;
             audio_before: components["schemas"]["AudioCodec"] | null;
             audio_after: components["schemas"]["AudioFormat"] | null;
+            /** Duration Before Ms */
+            duration_before_ms: number | null;
+            /** Duration After Ms */
+            duration_after_ms: number | null;
         };
         /**
          * PdfComparisonResponse
-         * @description PDF Press: páginas da entrada → da saída.
+         * @description PDF Press: páginas da entrada → da saída e, na v2 com compressão, o tamanho.
          */
         PdfComparisonResponse: {
             /**
@@ -984,6 +1011,10 @@ export interface components {
             pages_before: number;
             /** Pages After */
             pages_after: number;
+            /** Bytes Before */
+            bytes_before?: number | null;
+            /** Bytes After */
+            bytes_after?: number | null;
         };
         /**
          * Phase
@@ -1208,6 +1239,8 @@ export interface components {
             } | null;
             /** Preset Id */
             preset_id: string | null;
+            /** Preset Revision */
+            preset_revision: number | null;
             /** Results Expire At */
             results_expire_at: string | null;
             summary: components["schemas"]["RunSummaryResponse"] | null;
@@ -1294,6 +1327,8 @@ export interface components {
             } | null;
             /** Preset Id */
             preset_id: string | null;
+            /** Preset Revision */
+            preset_revision: number | null;
             /** Results Expire At */
             results_expire_at: string | null;
         };
@@ -1948,6 +1983,127 @@ export interface operations {
         };
     };
     acceptTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Version */
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedTermsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description Segundos até poder repetir a requisição. */
+                    "Retry-After": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    /** @description Segundos até poder repetir a requisição. */
+                    "Retry-After": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    acceptCurrentTerms: {
         parameters: {
             query?: never;
             header?: never;
@@ -3429,6 +3585,36 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "downloads-detox";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** DownloadsDetoxV2Parameters */
+                    parameters: {
+                        /**
+                         * Deduplicate
+                         * @default true
+                         */
+                        deduplicate?: boolean;
+                        /**
+                         * GroupBy
+                         * @default kind
+                         * @enum {string}
+                         */
+                        group_by?: "kind" | "none";
+                        /**
+                         * NameMode
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_mode?: "preserve" | "indexed";
+                        /**
+                         * Name Prefix
+                         * @default file
+                         */
+                        name_prefix?: string;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "pdf-press";
                     /** @constant */
                     recipe_version: 1;
@@ -3451,6 +3637,53 @@ export interface operations {
                             upload_id: string;
                             page_number: number;
                         }[] | null;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** PdfPressV2Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
                     };
                 } | {
                     /** @constant */
@@ -3478,6 +3711,44 @@ export interface operations {
                          */
                         thumbnail_count?: 0 | 1 | 3;
                     };
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** MediaMillV2Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                    } & (unknown & unknown & unknown);
                 });
             };
         };
@@ -3933,6 +4204,36 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "downloads-detox";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** DownloadsDetoxV2Parameters */
+                    parameters: {
+                        /**
+                         * Deduplicate
+                         * @default true
+                         */
+                        deduplicate?: boolean;
+                        /**
+                         * GroupBy
+                         * @default kind
+                         * @enum {string}
+                         */
+                        group_by?: "kind" | "none";
+                        /**
+                         * NameMode
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_mode?: "preserve" | "indexed";
+                        /**
+                         * Name Prefix
+                         * @default file
+                         */
+                        name_prefix?: string;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "pdf-press";
                     /** @constant */
                     recipe_version: 1;
@@ -3955,6 +4256,53 @@ export interface operations {
                             upload_id: string;
                             page_number: number;
                         }[] | null;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** PdfPressV2Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
                     };
                 } | {
                     /** @constant */
@@ -3982,6 +4330,44 @@ export interface operations {
                          */
                         thumbnail_count?: 0 | 1 | 3;
                     };
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** MediaMillV2Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                    } & (unknown & unknown & unknown);
                 });
             };
         };
@@ -4585,6 +4971,36 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "downloads-detox";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** DownloadsDetoxV2Parameters */
+                    parameters: {
+                        /**
+                         * Deduplicate
+                         * @default true
+                         */
+                        deduplicate?: boolean;
+                        /**
+                         * GroupBy
+                         * @default kind
+                         * @enum {string}
+                         */
+                        group_by?: "kind" | "none";
+                        /**
+                         * NameMode
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_mode?: "preserve" | "indexed";
+                        /**
+                         * Name Prefix
+                         * @default file
+                         */
+                        name_prefix?: string;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "pdf-press";
                     /** @constant */
                     recipe_version: 1;
@@ -4607,6 +5023,53 @@ export interface operations {
                             upload_id: string;
                             page_number: number;
                         }[] | null;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** PdfPressV2Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
                     };
                 } | {
                     /** @constant */
@@ -4634,6 +5097,44 @@ export interface operations {
                          */
                         thumbnail_count?: 0 | 1 | 3;
                     };
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 2;
+                    /** MediaMillV2Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                    } & (unknown & unknown & unknown);
                 });
             };
         };
@@ -4757,6 +5258,8 @@ export interface operations {
             query?: never;
             header: {
                 "Idempotency-Key": string;
+                /** @description ETag da leitura do preset (`"3"`); de outra revisão → 412. Ausente ou `*`: roda a revisão atual. */
+                "If-Match"?: "*" | string;
             };
             path: {
                 preset_id: string;
@@ -4819,6 +5322,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -138,7 +138,7 @@ export const TEXT = {
       "image-forge":
         "Reduz e converte imagens em lote, mantendo a proporção, e gera miniaturas se você quiser.",
       "downloads-detox":
-        "Organiza uma pasta bagunçada: tira os repetidos, separa por tipo e renomeia em ordem.",
+        "Organiza uma pasta bagunçada: tira os repetidos, separa por tipo, inclusive PDF, WebP e GIF, e renomeia em ordem.",
       "pdf-press":
         "Junta, separa ou escolhe páginas de PDFs, com o mapa de cada página, sem abrir o arquivo no navegador.",
       "media-mill":
@@ -209,6 +209,13 @@ export const TEXT = {
   },
   workbench: {
     title: (recipe: string) => `Bancada: ${recipe}`,
+    systemPresets: {
+      title: "Ajustes prontos",
+      hint: "Preenchem o formulário; você pode mudar antes de executar.",
+      applied: (name: string) => `Ajuste pronto ${name} aplicado.`,
+    },
+    olderVersionLoaded: (version: number) =>
+      `Vieram da versão ${String(version)} da receita e abriram na versão atual com os mesmos valores.`,
     backHome: "Oficina",
     filesHeading: "Arquivos de entrada",
     chooseFiles: "Escolher arquivos",
@@ -399,6 +406,7 @@ export const TEXT = {
           "O vídeo passa de 300 s, de 1920 × 1080 ou de 60 fps, tem áudio mais longo que o vídeo, gera arquivo grande demais ou demorou demais para processar.",
         AUDIO_LIMIT_EXCEEDED: "A faixa de áudio passa de 48 kHz ou de 2 canais.",
         AUDIO_STREAM_NOT_FOUND: "O vídeo não tem a faixa de áudio pedida.",
+        TRIM_OUT_OF_RANGE: "O início do trecho fica depois do fim do vídeo.",
       },
       warnings: {
         CSV_ALL_RECORDS_FILTERED: "Os filtros tiraram todos os registros desta tabela.",
@@ -421,6 +429,8 @@ export const TEXT = {
       },
       notices: {
         IMAGE_P3_CONVERTED: "A imagem estava em Display P3 e foi convertida para sRGB.",
+        AUDIO_RESAMPLED: "O áudio foi reamostrado para 48 kHz, a taxa que o formato pede.",
+        MEDIA_TRIM_CLAMPED: "O fim do trecho passava do fim do vídeo e foi ajustado.",
       },
       unknownNotice: (code: string) => `Nota desconhecida (${code}).`,
       duplicateOf: (position: number) =>
@@ -431,6 +441,7 @@ export const TEXT = {
         dimensions: "Dimensões",
         format: "Formato",
         size: "Tamanho",
+        pdfSize: "Tamanho, sem e com compressão",
         records: "Registros",
         pages: "Páginas",
         audio: "Áudio",
@@ -445,6 +456,7 @@ export const TEXT = {
           vorbis: "Vorbis",
           wav: "WAV",
           flac: "FLAC",
+          mp3: "MP3",
         },
       },
       // Singular e plural, como em `nouns`.
@@ -663,12 +675,36 @@ export const TEXT = {
     maxWidth: "Largura máxima, em pixels",
     maxHeight: "Altura máxima, em pixels",
     sideHint: (min: number, max: number) =>
-      `De ${String(min)} a ${String(max)}. A imagem é reduzida para caber, mantendo a proporção; nunca é ampliada.`,
+      `De ${String(min)} a ${String(max)}. A imagem nunca é ampliada.`,
     outputFormat: "Formato de saída",
     outputFormats: {
-      preserve: "Manter o formato (PNG continua PNG; JPEG continua JPEG)",
+      preserve: "Manter o formato (PNG e GIF saem PNG; JPEG sai JPEG; WebP sai WebP)",
       jpeg: "JPEG",
       png: "PNG",
+      webp: "WebP",
+    },
+    fit: "Ajuste",
+    fitModes: {
+      contain: "Caber na caixa (mantém a proporção)",
+      cover: "Preencher e cortar o centro",
+      pad: "Caixa exata com margem",
+      scale: "Escala em porcentagem",
+    },
+    fitHints: {
+      cover: "Corta o que sobra nas bordas para preencher a caixa; nunca amplia.",
+      pad: "A margem fica transparente em PNG e WebP, e na cor de fundo em JPEG.",
+    },
+    scalePercent: "Escala, em %",
+    scaleHint: (min: number, max: number) => `De ${String(min)} a ${String(max)}.`,
+    webpQuality: "Qualidade do WebP",
+    webpQualityHint: (min: number, max: number) => `De ${String(min)} a ${String(max)}.`,
+    webpLossless: "WebP sem perdas",
+    // Motivo de cada controle desabilitado (D4); o campo mostra o valor que vai no envio.
+    disabledHints: {
+      box: "Escolha outro ajuste para usar este campo.",
+      mode: (mode: string) => `Escolha ${mode} para usar este campo.`,
+      webpOnly: "Vale só com saída WebP ou Manter.",
+      lossless: "Desmarque WebP sem perdas para usar este campo.",
     },
     jpegQuality: "Qualidade do JPEG",
     jpegQualityHint: (min: number, max: number) =>
@@ -689,9 +725,10 @@ export const TEXT = {
     deduplicateHint: "Arquivos com o mesmo conteúdo ficam uma vez só, na primeira ocorrência.",
     groupBy: "Organização em pastas",
     groupByOptions: {
-      kind: "Separar por tipo (imagens, tabelas, textos e arquivos compactados)",
+      kind: "Separar por tipo (imagens, documentos, tabelas, textos e arquivos compactados)",
       none: "Tudo numa pasta só",
     },
+    acceptedHint: "Aceita JPEG, PNG, WebP, GIF, PDF, CSV, TXT e ZIP, reconhecidos pelo conteúdo.",
     nameMode: "Nomes dos arquivos",
     nameModes: {
       preserve: "Manter os nomes originais",
@@ -721,18 +758,36 @@ export const TEXT = {
     pagesPerDocument: "Páginas por parte",
     pagesPerDocumentHint: (max: number) =>
       `De 1 a ${String(max)}. Com 1, cada página vira um PDF; com 3, as partes têm 3 páginas, e a última pode ter menos.`,
+    rotation: "Girar as páginas",
+    rotations: {
+      0: "Não girar",
+      90: "90° no sentido horário",
+      180: "180°",
+      270: "90° no sentido anti-horário (270°)",
+    },
+    compression: "Compressão",
+    compressions: {
+      none: "Sem compressão",
+      lossless:
+        "Sem perdas: reorganiza o arquivo e recomprime o que der, sem mexer na qualidade das imagens",
+    },
+    stripMetadata: "Remover autor e datas das anotações",
+    stripMetadataHint:
+      "Título, autor e programa do documento original nunca passam para o PDF gerado.",
     select: "Páginas escolhidas",
     selectHint: (max: number) =>
-      `Cada cartão é uma página do PDF final, na ordem da lista. A mesma página pode aparecer mais de uma vez. Até ${String(max)} páginas.`,
-    selectWaitingFiles: "Envie os PDFs primeiro: cada cartão escolhe uma página de um deles.",
-    selectOrder: "Ordem das páginas",
-    addCard: "Adicionar página",
-    cardName: (position: number) => `página ${String(position)} da seleção`,
+      `Cada cartão escolhe páginas de um PDF, na ordem da lista. As mesmas páginas podem aparecer mais de uma vez. Até ${String(max)} páginas.`,
+    selectWaitingFiles: "Envie os PDFs primeiro: cada cartão escolhe páginas de um deles.",
+    selectOrder: "Ordem dos itens",
+    addCard: "Adicionar item",
+    cardName: (position: number) => `item ${String(position)} da seleção`,
     cardTitle: (position: number) => `${String(position)}.`,
-    cardFile: (position: number) => `PDF da página ${String(position)}`,
-    cardPage: (position: number) => `Número da página ${String(position)} no PDF`,
+    cardFile: (position: number) => `PDF do item ${String(position)}`,
+    cardPages: (position: number) => `Páginas do item ${String(position)}`,
+    cardPagesHint: "Como 1-3, 7, 10- (do 10 até o fim)",
+    cardRotation: (position: number) => `Girar as páginas do item ${String(position)}`,
     noFileChosen: "Escolha um PDF",
-    removeCard: (position: number) => `Remover a página ${String(position)}`,
+    removeCard: (position: number) => `Remover o item ${String(position)}`,
     preview: {
       heading: "Mapa de páginas previsto",
       empty: "O mapa aparece quando houver PDFs enviados ou páginas escolhidas.",
@@ -741,6 +796,12 @@ export const TEXT = {
       pages: ["página", "páginas"],
       groups: (size: string, pages: string) => `partes de ${size} ${pages}, na ordem`,
       page: (name: string, page: string) => `${name}, página ${page}`,
+      range: (name: string, first: number, last: number) =>
+        `${name}, páginas ${String(first)} a ${String(last)}`,
+      toEnd: (name: string, first: number) => `${name}, da página ${String(first)} até o fim`,
+      // Uma página (prévia do resultado ou página avulsa) e várias ou todas (intervalos, merge, split).
+      rotated: (angle: number) => (angle === 0 ? "" : `, girada ${String(angle)}°`),
+      rotatedMany: (angle: number) => (angle === 0 ? "" : `, giradas ${String(angle)}°`),
       noFile: "PDF não escolhido",
     },
     errors: {
@@ -749,21 +810,48 @@ export const TEXT = {
       chooseFile: "Escolha um dos PDFs enviados.",
       noPages: "Adicione ao menos uma página.",
       tooManyPages: (max: number) => `Escolha no máximo ${String(max)} páginas.`,
+      tooManyRanges: (max: number) => `Use no máximo ${String(max)} intervalos.`,
+    },
+    ranges: {
+      empty: "Informe as páginas, como 1-3, 7, 10-.",
+      invalidPart: (part: string) =>
+        `“${part}” não é uma página nem um intervalo. Use 7, 1-3 ou 10-.`,
+      emptyPart: "Há uma vírgula sem página depois dela.",
+      startsAtOne: "As páginas começam em 1.",
+      beyondLimit: (page: number, max: number) =>
+        `A página ${String(page)} passa do limite de ${String(max)}.`,
+      reversed: (part: string) => `No intervalo ${part}, o fim vem antes do início.`,
     },
   },
   mediaMill: {
     title: "Media Mill",
     extractAudio: "Extrair o áudio",
     extractAudioHint: (maxRateKhz: string, maxChannels: number) =>
-      `Uma faixa de áudio por vídeo, na taxa e nos canais de origem: sem reamostrar nem misturar canais. Vídeo com áudio acima de ${maxRateKhz} kHz ou de ${String(maxChannels)} canais é recusado.`,
+      `Uma faixa de áudio por vídeo, nos canais de origem, sem misturar canais. Vídeo com áudio acima de ${maxRateKhz} kHz ou de ${String(maxChannels)} canais é recusado.`,
     audioFormat: "Formato do áudio",
+    // Só para WAV e FLAC (D9).
     audioFormatHint:
       "Os dois saem com amostras de 16 bits, uma conversão declarada: o FLAC não recupera qualidade que o vídeo já perdeu.",
+    lossyFormatHint:
+      "Com perda: o arquivo fica menor, mas o som perde um pouco de qualidade. Áudio fora de 44,1 e 48 kHz sai em 48 kHz.",
+    opusHint: "O Opus sai sempre em 48 kHz.",
     audioFormats: {
       wav: "WAV (PCM, sem compressão)",
       flac: "FLAC (compressão sem perdas)",
+      mp3: "MP3 (com perda, toca em qualquer lugar)",
+      aac: "AAC em M4A (com perda, padrão de celulares)",
+      opus: "Opus (com perda, menor tamanho; sai em 48 kHz)",
     },
     audioDisabledHint: "Marque Extrair o áudio para escolher o formato e a faixa.",
+    audioBitrate: "Qualidade do áudio, em kbps",
+    audioBitrateLosslessHint: "Só vale para MP3, AAC e Opus.",
+    audioBitrateDisabledHint: "Marque Extrair o áudio para escolher formato, qualidade e faixa.",
+    trimStart: "Início do trecho",
+    trimStartHint:
+      "Vazio começa do início. Use m:ss, como 1:15, ou segundos, como 75; décimos depois da vírgula, como 1:15,5.",
+    trimEnd: "Fim do trecho",
+    trimEndHint:
+      "Vazio no fim vai até o final do vídeo. O trecho vale para o áudio e para as miniaturas.",
     audioStreamIndex: "Faixa de áudio",
     audioStreamIndexHint: (max: number) =>
       `Deixe vazio para usar a primeira faixa de cada vídeo. Para outra, informe o número de 0 a ${String(max)}, contando só as faixas de áudio a partir de 0.`,
@@ -779,6 +867,8 @@ export const TEXT = {
       streamIndex: (max: number) =>
         `Deixe vazio ou informe um número inteiro de 0 a ${String(max)}.`,
       noOutput: "Peça ao menos uma saída: extraia o áudio ou escolha uma ou três miniaturas.",
+      trim: (max: string) => `Use m:ss, como 1:15, ou segundos, como 75. O máximo é ${max}.`,
+      trimEndBeforeStart: "O fim do trecho precisa vir depois do início.",
     },
   },
   /** O prazo dos resultados (D5): até quando ficam e quanto falta para serem apagados. */

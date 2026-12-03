@@ -1,14 +1,23 @@
-"""Receita pdf-press v1 sobre o contrato de 3.2 (docs/GoblinShiftPlan.md, 1.5 e 1.7; ADR 035)."""
+"""Receita pdf-press sobre o contrato de 3.2 (docs/GoblinShiftPlan.md, 1.5 e 1.7; ADR 035)."""
 
+import hashlib
 import io
 import json
+import zlib
 
 import pikepdf
 import pytest
 
 from goblinshift.processing.output_dir import FileSystemOutputDir
-from goblinshift.processing.pdf_press import RECIPE_ID, Limits, Operation, PageSelection, Params
-from goblinshift.processing.pdf_press.recipe import PdfPressV1
+from goblinshift.processing.pdf_press import (
+    RECIPE_ID,
+    Compression,
+    Limits,
+    Operation,
+    PageRange,
+    Params,
+)
+from goblinshift.processing.pdf_press.recipe import PdfPress
 from goblinshift.processing.recipe import (
     FailureCode,
     InputContractError,
@@ -30,7 +39,7 @@ NOT_SELECTED = ReportWarning("INPUT_NOT_SELECTED", "nenhuma página desta entrad
 def select(*pages: tuple[str, int]) -> Params:
     return Params(
         operation=Operation.SELECT,
-        select=tuple(PageSelection(upload_id, number) for upload_id, number in pages),
+        select=tuple(PageRange.single(upload_id, number) for upload_id, number in pages),
     )
 
 
@@ -210,6 +219,24 @@ def test_mapa_de_paginas_descreve_entradas_e_documentos(work: Workspace) -> None
     }
 
 
+def test_mapa_de_paginas_registra_a_rotacao_so_quando_ha(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2), UPLOAD_A)
+
+    work.run(
+        Params(
+            Operation.SELECT,
+            select=(PageRange(UPLOAD_A, 1, 1, 90), PageRange(UPLOAD_A, 2, 2)),
+        )
+    )
+
+    expected = [
+        {"input_position": 0, "page_number": 1, "rotation": 90},
+        {"input_position": 0, "page_number": 2},
+    ]
+    assert work.page_map()["documents"][0]["pages"] == expected  # type: ignore[index]
+    assert json.loads(work.read("previews/selection.json"))["pages"] == expected
+
+
 def test_saida_usa_a_maior_versao_das_entradas(work: Workspace) -> None:
     work.add("a.pdf", samples.document("a", version="1.4"))
     work.add("b.pdf", samples.document("b", version="1.7"))
@@ -276,7 +303,7 @@ def test_paginas_de_entrada_somadas_acima_do_teto_falham(work: Workspace) -> Non
     work.add("b.pdf", samples.document("b", pages=2))
 
     with pytest.raises(RecipeFailure) as caught:
-        work.run(recipe=PdfPressV1(limits=Limits(max_input_pages=3)))
+        work.run(recipe=PdfPress(limits=Limits(max_input_pages=3)))
 
     assert caught.value.code is FailureCode.INPUT_LIMIT_EXCEEDED
     assert "entrada 2" in caught.value.detail
@@ -286,7 +313,7 @@ def test_paginas_de_entrada_no_teto_passam(work: Workspace) -> None:
     work.add("a.pdf", samples.document("a", pages=2))
     work.add("b.pdf", samples.document("b", pages=1))
 
-    report = work.run(recipe=PdfPressV1(limits=Limits(max_input_pages=3)))
+    report = work.run(recipe=PdfPress(limits=Limits(max_input_pages=3)))
 
     assert report.details["output_pages"] == 3
 
@@ -296,7 +323,7 @@ def test_saidas_acima_do_teto_de_bytes_falham(work: Workspace) -> None:
     out = FileSystemOutputDir(work.out_dir, max_bytes=100)
 
     with pytest.raises(RecipeFailure) as caught:
-        PdfPressV1().run(Params(), work.inputs, out, work.progress)
+        PdfPress().run(Params(), work.inputs, out, work.progress)
 
     assert caught.value.code is FailureCode.OUTPUT_LIMIT_EXCEEDED
 
@@ -306,7 +333,7 @@ def test_entradas_acima_do_teto_da_versao_sao_job_fora_do_contrato(work: Workspa
         work.add(f"{position}.pdf", samples.document(str(position)))
 
     with pytest.raises(InputContractError, match="2"):
-        work.run(recipe=PdfPressV1(max_inputs=2))
+        work.run(recipe=PdfPress(max_inputs=2))
 
 
 def test_select_sem_upload_id_das_entradas_e_job_fora_do_contrato(work: Workspace) -> None:
@@ -348,3 +375,273 @@ def test_preview_do_select_segue_a_ordem_e_as_repeticoes(work: Workspace) -> Non
         {"input_position": 0, "page_number": 2},
         {"input_position": 1, "page_number": 1},
     ]
+
+
+# --- v2: rotação relativa e anotações sem autor nem datas (ADR 070) ----------------------------
+
+# Saída do merge v1 de document("a", 2) + document("b", 1), calculada com o código da main antes
+# da rotação e do strip_metadata: a v1 tem de continuar gerando exatamente estes bytes.
+V1_SAMPLE_SHA256 = "bc4336b6e64f69abfb934eb02c9e050ee427fc294e360014741dc4018cbd8ff6"
+ANNOTATION_METADATA = ("/T", "/M", "/CreationDate")
+
+
+def rotations(data: bytes) -> list[int | None]:
+    with pikepdf.open(io.BytesIO(data)) as pdf:
+        return [None if "/Rotate" not in page.obj else int(page.obj.Rotate) for page in pdf.pages]
+
+
+def annotation_keys(data: bytes) -> list[set[str]]:
+    """As chaves de cada anotação da primeira página, na ordem de `/Annots`."""
+    with pikepdf.open(io.BytesIO(data)) as pdf:
+        return [set(annotation.keys()) for annotation in pdf.pages[0].obj.Annots]
+
+
+def test_v1_continua_gerando_os_mesmos_bytes(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2))
+    work.add("b.pdf", samples.document("b", pages=1))
+
+    work.run()
+
+    assert hashlib.sha256(work.read("merged.pdf")).hexdigest() == V1_SAMPLE_SHA256
+
+
+def test_rotacao_gira_so_as_paginas_pedidas(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2), UPLOAD_A)
+
+    work.run(
+        Params(Operation.SELECT, select=(PageRange(UPLOAD_A, 1, 1, 90), PageRange(UPLOAD_A, 2, 2)))
+    )
+
+    assert rotations(work.read("selection.pdf")) == [90, None]
+
+
+def test_rotacao_soma_a_rotacao_herdada(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2, mutate=samples.inherited_rotation(90)))
+
+    work.run(Params(rotation=90))
+
+    assert rotations(work.read("merged.pdf")) == [180, 180]
+
+
+def test_rotacao_de_270_sobre_90_volta_a_zero(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", mutate=samples.inherited_rotation(90)))
+
+    work.run(Params(rotation=270))
+
+    assert rotations(work.read("merged.pdf")) in ([0], [None])
+
+
+@pytest.mark.parametrize(
+    ("inherited", "ranges", "expected"),
+    [
+        # Intervalos sobrepostos com rotações diferentes: a página 2 sai duas vezes.
+        (None, ((1, 2, 90), (2, 2, 0)), [90, 90, None]),
+        (None, ((1, 1, 90), (1, 1, 0)), [90, None]),
+        # A mesma rotação repetida não acumula.
+        (None, ((1, 1, 90), (1, 1, 90)), [90, 90]),
+        (None, ((1, 1, 0), (1, 1, 180)), [None, 180]),
+        # Com /Rotate herdado da árvore, cada cópia parte da rotação da origem.
+        (90, ((1, 1, 90), (1, 1, 0), (1, 1, 90)), [180, 90, 180]),
+        (90, ((1, 1, 0), (1, 1, 270)), [90, None]),
+    ],
+)
+def test_repeticao_com_rotacoes_diferentes(
+    work: Workspace,
+    inherited: int | None,
+    ranges: tuple[tuple[int, int, int], ...],
+    expected: list[int | None],
+) -> None:
+    mutate = None if inherited is None else samples.inherited_rotation(inherited)
+    work.add("a.pdf", samples.document("a", pages=2, mutate=mutate), UPLOAD_A)
+
+    work.run(
+        Params(
+            Operation.SELECT,
+            select=tuple(PageRange(UPLOAD_A, first, last, turn) for first, last, turn in ranges),
+        )
+    )
+
+    data = work.read("selection.pdf")
+    # 0 explícito e ausência são a mesma rotação.
+    assert [turn or None for turn in rotations(data)] == expected
+    assert samples.markers(data) == [
+        f"a:{page}" for first, last, _ in ranges for page in range(first, last + 1)
+    ]
+
+
+def _invalid_rotations(pdf: pikepdf.Pdf) -> None:
+    """`/Rotate` não numérico: Name na página 1 e String na página 2."""
+    pdf.pages[0].obj.Rotate = pikepdf.Name("/Noventa")
+    pdf.pages[1].obj.Rotate = pikepdf.String("90")
+
+
+def raw_rotations(data: bytes) -> list[str]:
+    with pikepdf.open(io.BytesIO(data)) as pdf:
+        return [repr(page.obj.get("/Rotate")) for page in pdf.pages]
+
+
+INVALID_ROTATIONS = ['pikepdf.Name("/Noventa")', 'pikepdf.String("90")']
+
+
+def test_v1_grava_rotate_nao_numerico_como_esta(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2, mutate=_invalid_rotations), UPLOAD_A)
+
+    work.run(select((UPLOAD_A, 1), (UPLOAD_A, 2), (UPLOAD_A, 1)))
+
+    assert raw_rotations(work.read("selection.pdf")) == [*INVALID_ROTATIONS, INVALID_ROTATIONS[0]]
+
+
+def test_v2_sem_rotacao_deixa_rotate_nao_numerico_intocado(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2, mutate=_invalid_rotations), UPLOAD_A)
+
+    work.run(Params())
+
+    assert raw_rotations(work.read("merged.pdf")) == INVALID_ROTATIONS
+
+
+def test_v2_girando_rotate_nao_numerico_parte_de_zero(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2, mutate=_invalid_rotations), UPLOAD_A)
+
+    work.run(Params(rotation=90))
+
+    assert rotations(work.read("merged.pdf")) == [90, 90]
+
+
+def test_split_girado_gira_cada_parte(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2))
+
+    work.run(Params(Operation.SPLIT, rotation=180))
+
+    assert rotations(work.read("a-p001.pdf")) == [180]
+    assert rotations(work.read("a-p002.pdf")) == [180]
+
+
+def test_strip_metadata_tira_autor_e_datas_das_anotacoes(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", mutate=samples.markup_annotation_with_author()))
+
+    work.run(Params(strip_metadata=True))
+
+    note, popup = annotation_keys(work.read("merged.pdf"))
+    assert not note & set(ANNOTATION_METADATA)
+    assert not popup & set(ANNOTATION_METADATA)
+    assert "/Contents" in note
+    with pikepdf.open(work.out_dir / "merged.pdf") as pdf:
+        assert str(pdf.pages[0].obj.Annots[0].Contents) == "Nota"
+
+
+def test_sem_strip_metadata_a_anotacao_fica_como_esta(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", mutate=samples.markup_annotation_with_author()))
+
+    work.run()
+
+    note, popup = annotation_keys(work.read("merged.pdf"))
+    assert set(ANNOTATION_METADATA) <= note
+    assert {"/T", "/M"} <= popup
+
+
+@pytest.mark.parametrize("strip_metadata", [False, True])
+def test_documento_composto_nunca_traz_info_nem_xmp_do_catalogo(
+    work: Workspace, strip_metadata: bool
+) -> None:
+    work.add("a.pdf", samples.document("a", mutate=samples.document_info_and_catalog_xmp))
+
+    work.run(Params(strip_metadata=strip_metadata))
+
+    with pikepdf.open(work.out_dir / "merged.pdf") as pdf:
+        assert "/Info" not in pdf.trailer
+        assert "/Metadata" not in pdf.Root
+
+
+# --- v2: compressão sem perdas e tamanho antes/depois (ADR 070) -------------------------------
+
+LOSSLESS = Params(compression=Compression.LOSSLESS)
+
+
+def test_lossless_relata_tamanho_antes_e_depois(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2, compress=False))
+    work.add("b.pdf", samples.document("b", compress=False))
+
+    report = work.run(LOSSLESS)
+
+    first, second = report.items
+    assert isinstance(first, ItemOk)
+    assert isinstance(second, ItemOk)
+    before = first.counts["bytes_before_compression"]
+    after = first.counts["bytes_after_compression"]
+    assert before > after == len(work.read("merged.pdf"))
+    assert set(second.counts) == {"pages", "output_pages"}
+    assert report.details["compression"] == "lossless"
+    assert {"streams_recompressed", "streams_kept"} <= set(report.details)
+
+
+def test_lossless_soma_os_documentos_do_item(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", pages=2, compress=False))
+
+    report = work.run(Params(Operation.SPLIT, compression=Compression.LOSSLESS))
+
+    [item] = report.items
+    assert isinstance(item, ItemOk)
+    sizes = len(work.read("a-p001.pdf")) + len(work.read("a-p002.pdf"))
+    assert item.counts["bytes_after_compression"] == sizes
+
+
+def test_lossless_conta_streams_recomprimidos_e_mantidos(work: Workspace) -> None:
+    def poorly_compressed(pdf: pikepdf.Pdf) -> None:
+        content = pdf.pages[0].obj.Contents
+        content.write(zlib.compress(content.read_bytes() * 500, 0), filter=pikepdf.Name.FlateDecode)
+
+    work.add("a.pdf", samples.document("a", mutate=poorly_compressed))
+
+    report = work.run(LOSSLESS)
+
+    assert report.details["streams_recompressed"] == 1
+    assert report.details["streams_kept"] == 0
+
+
+def test_lossless_gera_object_streams_e_versao_1_5(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", version="1.4"))
+
+    work.run(LOSSLESS)
+
+    merged = work.read("merged.pdf")
+    assert merged.startswith(b"%PDF-1.5")
+    with pikepdf.open(io.BytesIO(merged)) as pdf:
+        assert (
+            any(
+                isinstance(o, pikepdf.Stream) and o.get("/Type") == pikepdf.Name.ObjStm
+                for o in pdf.objects
+            )
+            or b"/ObjStm" in merged
+        )
+
+
+def test_sem_compressao_relatorio_igual_ao_da_v1(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a"))
+
+    report = work.run()
+
+    [item] = report.items
+    assert isinstance(item, ItemOk)
+    assert set(item.counts) == {"pages", "output_pages"}
+    assert "compression" not in report.details
+
+
+def test_lossless_continua_deterministico(
+    work: Workspace, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    other = Workspace(tmp_path_factory.mktemp("outra"))
+    for workspace in (work, other):
+        workspace.add("a.pdf", samples.document("a", pages=2, compress=False))
+        workspace.run(LOSSLESS)
+
+    assert work.read("merged.pdf") == other.read("merged.pdf")
+
+
+def test_lossless_respeita_o_teto_de_objetos(work: Workspace) -> None:
+    work.add("a.pdf", samples.document("a", mutate=samples.extra_objects(50)))
+
+    with pytest.raises(RecipeFailure) as caught:
+        work.run(LOSSLESS, recipe=PdfPress(limits=Limits(max_objects_per_document=20)))
+
+    assert caught.value.code is FailureCode.INPUT_LIMIT_EXCEEDED
+    assert work.output_paths() == []
