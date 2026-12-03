@@ -876,7 +876,7 @@ class Maintenance:
             stuck: int = session.execute(
                 select(func.count()).where(
                     run.c.status == Status.STOPPING,
-                    # Sem o instante, a Run foi para `stopping` pelo código anterior à 0032.
+                    # Sem o instante, a Run foi para `stopping` pelo código anterior à 0042.
                     func.coalesce(
                         run.c.stop_requested_at,
                         func.least(run.c.cancel_requested_at, run.c.deadline_at),

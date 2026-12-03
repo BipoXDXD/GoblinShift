@@ -14,6 +14,7 @@ export type RecipeCommand = DistributiveOmit<RunCommand, "input_upload_ids">;
  * Versão que o formulário escreve, nas receitas com mais de uma versão no catálogo. A Bancada só
  * mostra a mais nova; a anterior abre nela (`RecipeModule.reusableVersions`).
  */
+// `csv-janitor`, `downloads-detox` e `pdf-press` usam `RecipeParametersAt` (e `types.test.ts` trava `1 | 2`).
 type FormVersions = Record<RecipeId, number> & {
   readonly "image-forge": 2;
   readonly "media-mill": 2;

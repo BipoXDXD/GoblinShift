@@ -207,6 +207,7 @@ def test_manutencao_abre_e_fecha_na_ordem_de_sempre(
         tracer: Tracer,
         cycles: Sequence[Cycle],
         should_stop: Callable[[], bool] = lambda: False,
+        trend: object = None,
     ) -> None:
         events.add("volta")
         assert [name for name, _cycle in cycles] == ["execuções", "contas"]

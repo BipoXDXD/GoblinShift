@@ -1387,7 +1387,9 @@ def test_comandos_gravam_o_now_injetado(
         _, token, _ = run(capsys, "issue-key", "--user", user_id, "--scopes", "files:read")
         argv = ["--key", token.split("_")[1]]
     elif command == "unblock":
-        run(capsys, "block", "--user", user_id)
+        assert run(capsys, "block", "--user", user_id, "--yes")[0] == EXIT_OK
+    elif command in {"block", "request-deletion"}:
+        argv += ["--yes"]
     elif command == "set-limits":
         argv += ["--runs-per-24h", "5"]
 
