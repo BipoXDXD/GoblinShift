@@ -71,7 +71,10 @@ para os titulares. Conferido contra o código e contra a produção na mesma dat
   gravado em produção é o do usuário ou o da borda. O Aviso continua correto como limite do que
   guardamos, mas, se for o da borda, a auditoria perde utilidade antiabuso.
   Resolvido em 2026-11-05 ([ADR 041](../adr/041-ip-do-cliente-atras-da-cloudflare.md)): o IP
-  gravado é o do cliente, truncado, e `179.197.70.102` saiu do `Caddyfile` versionado.
+  gravado é o do cliente, truncado, e `179.197.70.102` saiu do `Caddyfile` versionado; em
+  2026-12-02 ([ADR 043](../adr/043-confianca-no-gateway.md)), o gateway passou a confiar apenas no
+  IP estável do Traefik na rede dedicada `edge-ingress` (`10.64.250.3/32`), substituindo
+  `172.16.1.6`.
 - **healthchecks.io e alertas.** Recebem só pings e o texto do alerta, sem dado pessoal
   (`deploy/backup/lib.sh`, `deploy/openobserve/provision.py`). O canal urgente ainda não está
   configurado. Discord, Telegram e Slack são só opções do README.

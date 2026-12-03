@@ -7,7 +7,7 @@
   listener_wrappers {
    proxy_protocol {
     timeout 2s
-    allow 172.16.1.6/32
+    allow 10.64.250.3/32
     fallback_policy reject
    }
    tls
@@ -15,7 +15,7 @@
  }
  servers {
   protocols h1 h2
-  trusted_proxies static 172.16.1.6/32
+  trusted_proxies static 10.64.250.3/32
   trusted_proxies_strict
   client_ip_headers X-Forwarded-For
  }
