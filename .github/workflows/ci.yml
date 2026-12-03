@@ -77,12 +77,29 @@ jobs:
         # Os do OpenObserve rodam no job próprio, em paralelo, para caber no orçamento do commit
         # stage (5 min): só o cenário do agendador leva cerca de 2 min.
         # A imagem do executor compila o FFmpeg (ADR 036): os testes dela rodam só no job gvisor,
-        # sob runsc, que depende deste; aqui ficariam minutos acima do orçamento.
+        # sob runsc, que também roda em paralelo; aqui ficariam minutos acima do orçamento.
         # `--fail-on-skip`: teste pulado reprova (tests/skip_guard.py). O que só roda como root fica
         # fora daqui (`needs_root`) e roda no passo seguinte. Os da arte (`arte`) precisam de Blender
         # e ImageMagick locais e não rodam na CI. Os do `oasdiff` rodam aqui mesmo: baixam a imagem
         # fixada em scripts/openapi-breaking.sh e levam segundos.
-        run: uv run pytest --fail-on-skip -m "not openobserve and not executor_image and not needs_root and not real_clock and not arte"
+        # Integração (Testcontainers/Postgres) e unitários rodam em paralelo no mesmo runner para
+        # reduzir o tempo total mantendo a semântica idêntica ao filtro único anterior.
+        run: |
+          uv run pytest -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest-int" --fail-on-skip -m "integration and not openobserve and not executor_image and not needs_root and not real_clock and not arte" > "$RUNNER_TEMP/pytest-int.log" 2>&1 &
+          pid_int=$!
+          uv run pytest -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest-unit" --fail-on-skip -m "not integration and not openobserve and not executor_image and not needs_root and not real_clock and not arte" > "$RUNNER_TEMP/pytest-unit.log" 2>&1 &
+          pid_unit=$!
+          rc_int=0
+          wait "$pid_int" || rc_int=$?
+          rc_unit=0
+          wait "$pid_unit" || rc_unit=$?
+          echo "=== Testes de integração ==="
+          cat "$RUNNER_TEMP/pytest-int.log"
+          echo "=== Testes unitários ==="
+          cat "$RUNNER_TEMP/pytest-unit.log"
+          if [ "$rc_int" -ne 0 ] || [ "$rc_unit" -ne 0 ]; then
+            exit 1
+          fi
       - name: Testes que exigem root (runner descartável, sudo sem senha)
         # Política nativa de imagens e troca de UID na área de trabalho do executor-ctl. O runner
         # hospedado é descartado no fim do job; nada disso roda como root fora dele. Sem bytecode
@@ -391,7 +408,6 @@ jobs:
 
   gvisor:
     name: Executor sob gVisor
-    needs: [checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
