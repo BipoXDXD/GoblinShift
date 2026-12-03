@@ -52,11 +52,13 @@
         "edge": {
           "ipv4_address": "172.31.0.2"
         },
-        "coolify": {}
+        "edge-ingress": {
+          "ipv4_address": "10.64.250.2"
+        }
       },
       "labels": [
         "traefik.enable=true",
-        "traefik.docker.network=coolify",
+        "traefik.docker.network=edge-ingress",
         "traefik.http.routers.migrated-sites-http.rule=Host(`goblinshift.dev`) || Host(`stillon.tech`) || Host(`www.goblinshift.dev`) || Host(`www.stillon.tech`)",
         "traefik.http.routers.migrated-sites-http.entrypoints=http",
         "traefik.http.routers.migrated-sites-http.service=migrated-sites-http",
@@ -91,9 +93,9 @@
       "external": true,
       "name": "edge"
     },
-    "coolify": {
+    "edge-ingress": {
       "external": true,
-      "name": "coolify"
+      "name": "edge-ingress"
     }
   },
   "volumes": {

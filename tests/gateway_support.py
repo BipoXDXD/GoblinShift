@@ -29,8 +29,6 @@ PROXY_V2_TCP6 = 0x21
 HTTPS_PORT = 443
 SOURCE_PORT = 45678
 TEST_ISSUER = " local_certs\n skip_install_trust\n"
-ORIGIN_CERT_DIR = "/data/origin-ca"
-ORIGIN_CERT_LINE = re.compile(rf"^ *tls {ORIGIN_CERT_DIR}/.*\n", re.MULTILINE)
 
 
 def docker(*args: str) -> str:
@@ -72,10 +70,6 @@ def _replace_once(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-def without_origin_certificate(site: str) -> str:
-    return ORIGIN_CERT_LINE.sub("", site)
-
-
 def copy_gateway_config(target: Path, subnet: str) -> None:
     """Copia a configuração versionada, adaptada só no que depende do ambiente de teste."""
     sites = target / "conf.d"
@@ -84,11 +78,14 @@ def copy_gateway_config(target: Path, subnet: str) -> None:
     caddyfile = _replace_once(
         caddyfile, " cert_issuer acme {\n  disable_http_challenge\n }\n", TEST_ISSUER
     )
-    caddyfile = _replace_once(caddyfile, "allow 172.16.1.6/32", f"allow {subnet}")
+    caddyfile = _replace_once(caddyfile, "allow 10.64.250.3/32", f"allow {subnet}")
+    caddyfile = _replace_once(
+        caddyfile, "trusted_proxies static 10.64.250.3/32", f"trusted_proxies static {subnet}"
+    )
     (target / "Caddyfile").write_text(caddyfile)
     for site in SITES.iterdir():
         text = re.sub(r"172\.31\.0\.[34]:80", "eco:80", site.read_text())
-        (sites / site.name).write_text(without_origin_certificate(text))
+        (sites / site.name).write_text(text)
 
 
 def proxy_header(source: str) -> bytes:
