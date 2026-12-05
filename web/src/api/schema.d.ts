@@ -425,6 +425,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/telemetry/client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report Client Telemetry */
+        post: operations["reportClientTelemetry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5721,6 +5738,155 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description Segundos até poder repetir a requisição. */
+                    "Retry-After": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    /** @description Segundos até poder repetir a requisição. */
+                    "Retry-After": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    reportClientTelemetry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Version
+                     * @constant
+                     */
+                    version: 1;
+                    /** Events */
+                    events: {
+                        /**
+                         * ClientStage
+                         * @enum {string}
+                         */
+                        stage: "upload" | "processing" | "result";
+                        /**
+                         * ClientOutcome
+                         * @enum {string}
+                         */
+                        outcome: "success" | "rejected" | "canceled" | "technical_failure" | "download_started" | "observation_ended";
+                        /** Duration Ms */
+                        duration_ms: number;
+                        /**
+                         * ClientObservation
+                         * @enum {string}
+                         */
+                        observation: "complete" | "partial";
+                        /** Request Id */
+                        request_id?: string | null;
+                        /** Run Id */
+                        run_id?: string | null;
+                        failure_kind?: ("network" | "timeout" | "unexpected_response" | "api_problem" | "internal") | null;
+                        /** Error Code */
+                        error_code?: ("BAD_REQUEST" | "JSON_INVALID" | "IDEMPOTENCY_KEY_INVALID" | "AUTHENTICATION_REQUIRED" | "REAUTH_REQUIRED" | "INSUFFICIENT_SCOPE" | "FORBIDDEN" | "CSRF_FAILED" | "TERMS_NOT_ACCEPTED" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "REQUEST_TIMEOUT" | "STATE_CONFLICT" | "IDEMPOTENCY_IN_PROGRESS" | "ACTIVE_RUN_LIMIT" | "GONE" | "PRECONDITION_FAILED" | "BODY_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "IDEMPOTENCY_KEY_REUSED" | "INPUT_NOT_AVAILABLE" | "RECIPE_VERSION_RETIRED" | "PRECONDITION_REQUIRED" | "QUOTA_EXCEEDED" | "RATE_LIMITED" | "INTERNAL_ERROR" | "QUEUE_FULL" | "SERVICE_UNAVAILABLE") | ("NO_VALID_OUTPUTS" | "OUTPUT_LIMIT_EXCEEDED" | "REPORT_LIMIT_EXCEEDED" | "RESOURCE_LIMIT_EXCEEDED" | "INPUT_LIMIT_EXCEEDED" | "PDF_INVALID" | "PDF_UNSUPPORTED_FEATURE" | "PDF_PAGE_NOT_FOUND" | "EXECUTOR_UNAVAILABLE" | "QUEUE_EXPIRED" | "DEADLINE_EXCEEDED" | "INFRA_POISON" | "INPUT_TAMPERED" | "CANCELED") | "UNKNOWN" | null;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };
