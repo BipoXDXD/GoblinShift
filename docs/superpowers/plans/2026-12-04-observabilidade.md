@@ -22,7 +22,7 @@
 - Download nativo: disponibilidade/início no cliente, transferência no servidor. Início não é sucesso nem prova de gravação em disco.
 - CI: coleta na VPS do workflow `CI`, evento `push`, repositório esperado e `main`; Collector privado. Falhas analíticas não alteram conclusões ou gates obrigatórios.
 - Python/Node e dependências seguem manifests e locks atuais. A orientação histórica de Node 24 não autoriza executar gates fora de `>=26.13.1 <27`.
-- Antes de bootstrap/gates, aplicar `~/.codex/docs/TASK_CLEANUP.md`: medir livre/swap, estimar pico+folga e manter `livre - pico - folga > 140000000000` bytes. Uma suíte pesada local por vez.
+- Antes de bootstrap/gates, aplicar `~/.codex/docs/TASK_CLEANUP.md`: medir livre/swap, estimar pico+folga e manter `livre - pico - folga > 140000000000` bytes. Conforme autorização posterior do usuário, suítes independentes podem rodar em paralelo com monitoramento de memória; bancos e volumes compartilhados continuam exigindo isolamento.
 - Todos os subagentes autores, implementadores e revisores: `gpt-6.1-sol`, esforço `xhigh`, parâmetros reais e `fork_turns="none"` nos novos despachos. A seleção da conversa principal não é alterável pelas ferramentas disponíveis.
 - Testes obrigatórios sem skips/bypass, no estado efetivamente integrado. Fonte local não impõe TDD; usar testes de resultado e erro adequados.
 - Dados amostrados exigem probabilidade efetiva verificável e análise ponderada; não misturar contagem observada, estimativa e SLI principal. Ausência de evento cliente ou CI incompleta continua desconhecida.
@@ -79,7 +79,7 @@ flowchart TD
   R --> G[Gates completos e evidências]
 ```
 
-Na onda 1, A e B podem avançar em código/testes leves enquanto D trabalha no pacote CI isolado. Somente um dono utiliza Docker/banco/benchmark pesado de cada vez. Quando B concluir e a revisão de seu contrato estiver limpa, C recebe o contrato e os tipos gerados, sem depender de leitura do plano inteiro.
+Na onda 1, A e B podem avançar em código/testes leves enquanto D trabalha no pacote CI isolado. Os responsáveis coordenam recursos e cadência dos benchmarks; suítes independentes podem executar em paralelo com memória monitorada, sem escrita concorrente no mesmo banco ou volume. Quando B concluir e a revisão de seu contrato estiver limpa, C recebe o contrato e os tipos gerados, sem depender de leitura do plano inteiro.
 
 As revisões das tarefas liberadas ocupam vagas depois de seus autores concluírem. Se uma correção for necessária, retomar o mesmo autor com `followup_task` e confirmar atividade. O coordenador não encerra uma execução autorizada enquanto houver trabalho independente útil ou subagentes indispensáveis pendentes.
 
