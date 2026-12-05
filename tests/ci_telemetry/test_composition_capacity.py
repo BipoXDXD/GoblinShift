@@ -4,6 +4,7 @@ Light contract tests run without Docker. Three ``openobserve`` pairs use real SD
 CI leaf, authenticated Collector and OpenObserve, with separate offer/drain windows.
 """
 
+import gc
 import hashlib
 import http.client
 import json
@@ -654,7 +655,9 @@ def cleanup_steps(
         except BaseException as error:
             failures.append(error)
     if failures:
-        receipt["cleanup_failure_types"] = [type(error).__name__ for error in failures]
+        receipt.setdefault("cleanup_failure_types", []).extend(
+            type(error).__name__ for error in failures
+        )
         if primary_failure is None:
             raise failures[0]
 
@@ -846,13 +849,6 @@ def exercise_cohort(
             watch = ConsumerWatch(docker_client, own_ids, resources["probe_id"])
             receipt["phase"] = "coverage_start"
             watch.start()
-            start_utc = time.time() + 1
-            start = time.monotonic() + start_utc - time.time()
-            receipt["start_utc_s"] = start_utc
-            receipt["start_monotonic_s"] = start
-            receipt["offering_deadline_utc_s"] = start_utc + WINDOW_S
-            if composed:
-                write_json(directory / "ci/start.json", {"start_utc_s": start_utc})
 
             def sample() -> None:
                 while not stopped.is_set():
@@ -864,299 +860,348 @@ def exercise_cohort(
 
             sampler = threading.Thread(target=sample, daemon=True)
             sampler.start()
+            gc_was_enabled = gc.isenabled()
+            inner_failure: BaseException | None = None
+            try:
+                gc.collect()
+                gc.disable()
+                start_utc = time.time() + 1
+                start = time.monotonic() + start_utc - time.time()
+                receipt["start_utc_s"] = start_utc
+                receipt["start_monotonic_s"] = start
+                receipt["offering_deadline_utc_s"] = start_utc + WINDOW_S
+                if composed:
+                    write_json(directory / "ci/start.json", {"start_utc_s": start_utc})
 
-            def produce_client() -> None:
-                try:
-                    tracer = provider.get_tracer("goblinshift.composition.client")
-                    for index in range(MAIN_BATCHES):
-                        scheduled = index * WINDOW_S / MAIN_BATCHES
-                        time.sleep(max(0, start + scheduled - time.monotonic()))
-                        if time.monotonic() >= start + WINDOW_S:
-                            break
-                        began = time.monotonic() - start
-                        client = clients[index]
-                        emit_prepared_client(tracer, client, batches[index][0])
-                        offers["client"].append(
-                            Offer(
-                                index,
-                                scheduled,
-                                began,
-                                time.monotonic() - start,
-                                3,
-                                client.body_bytes,
-                                True,
-                            )
-                        )
-                except Exception as error:
-                    errors.append("client_" + type(error).__name__)
-
-            def produce_server() -> None:
-                admission = threading.BoundedSemaphore(4)
-
-                def send(
-                    index: int, scheduled: float, submitted: float
-                ) -> tuple[Offer, dict[str, Any]]:
+                def produce_client() -> None:
                     try:
-                        return send_server_request(
-                            harness.address,
-                            bodies[index],
-                            count=len(batches[index]),
-                            index=index,
-                            scheduled_s=scheduled,
-                            submitted_s=submitted,
-                            start=start,
-                            window_s=WINDOW_S,
-                        )
-                    finally:
-                        admission.release()
-
-                try:
-                    with ThreadPoolExecutor(max_workers=4) as requests:
-                        pending = []
+                        tracer = provider.get_tracer("goblinshift.composition.client")
                         for index in range(MAIN_BATCHES):
                             scheduled = index * WINDOW_S / MAIN_BATCHES
                             time.sleep(max(0, start + scheduled - time.monotonic()))
                             if time.monotonic() >= start + WINDOW_S:
                                 break
-                            if not admission.acquire(blocking=False):
-                                receipt["server_dropped_slots"].append(index)
-                                continue
-                            pending.append(
-                                requests.submit(send, index, scheduled, time.monotonic() - start)
+                            began = time.monotonic() - start
+                            client = clients[index]
+                            emit_prepared_client(tracer, client, batches[index][0])
+                            offers["client"].append(
+                                Offer(
+                                    index,
+                                    scheduled,
+                                    began,
+                                    time.monotonic() - start,
+                                    3,
+                                    client.body_bytes,
+                                    True,
+                                )
                             )
-                        # ACKs can finish after the offer window; no new offer is made here.
-                        for future in pending:
-                            offer, record = future.result()
-                            offers["server"].append(offer)
-                            receipt["server_http"].append(record)
-                except Exception as error:
-                    errors.append("server_" + type(error).__name__)
+                    except Exception as error:
+                        errors.append("client_" + type(error).__name__)
 
-            with observe_logs(harness) as captured_logs:
-                receipt["phase"] = "offering"
-                producers = [threading.Thread(target=produce_server)]
-                if composed:
-                    producers.append(threading.Thread(target=produce_client))
-                for producer in producers:
-                    producer.start()
-                for producer in producers:
-                    producer.join(timeout=WINDOW_S + 25)
-                    assert not producer.is_alive(), "producer did not finish"
-                # All producer futures are joined; release bounded preparation before drain.
-                bodies, clients = (), ()
-                time.sleep(max(0, start + WINDOW_S - time.monotonic()))
-                receipt["drain_started_utc_s"] = time.time()
-                receipt["phase"] = "sdk_drain"
-                receipt["sdk_flush_completed"] = provider.force_flush(timeout_millis=30000)
-                exporter.finish_measurements()
-                client_spans = decode_spans(
-                    sdk_encode(memory.get_finished_spans()).SerializeToString()
-                )
-                expected = {span.key for span in [*server, *client_spans]}
-                cohort = "composition" if composed else "control"
-                receipt["phase"] = "capture_wait"
-                wait_until(
-                    lambda: True if expected <= {span.key for span in harness.received()} else None,
-                    cohort + " captured trace IDs",
-                    90,
-                )
+                def produce_server() -> None:
+                    admission = threading.BoundedSemaphore(4)
 
-                def backend_complete() -> bool | None:
-                    actual_ids = backend_ids(harness, expected)
-                    receipt["diagnostic_backend_trace_ids"] = sorted(
-                        ":".join(key) for key in actual_ids
+                    def send(
+                        index: int, scheduled: float, submitted: float
+                    ) -> tuple[Offer, dict[str, Any]]:
+                        try:
+                            return send_server_request(
+                                harness.address,
+                                bodies[index],
+                                count=len(batches[index]),
+                                index=index,
+                                scheduled_s=scheduled,
+                                submitted_s=submitted,
+                                start=start,
+                                window_s=WINDOW_S,
+                            )
+                        finally:
+                            admission.release()
+
+                    try:
+                        with ThreadPoolExecutor(max_workers=4) as requests:
+                            pending = []
+                            for index in range(MAIN_BATCHES):
+                                scheduled = index * WINDOW_S / MAIN_BATCHES
+                                time.sleep(max(0, start + scheduled - time.monotonic()))
+                                if time.monotonic() >= start + WINDOW_S:
+                                    break
+                                if not admission.acquire(blocking=False):
+                                    receipt["server_dropped_slots"].append(index)
+                                    continue
+                                pending.append(
+                                    requests.submit(
+                                        send, index, scheduled, time.monotonic() - start
+                                    )
+                                )
+                            # ACKs can finish after the offer window; no new offer is made here.
+                            for future in pending:
+                                offer, record = future.result()
+                                offers["server"].append(offer)
+                                receipt["server_http"].append(record)
+                    except Exception as error:
+                        errors.append("server_" + type(error).__name__)
+
+                with observe_logs(harness) as captured_logs:
+                    receipt["phase"] = "offering"
+                    producers = [threading.Thread(target=produce_server)]
+                    if composed:
+                        producers.append(threading.Thread(target=produce_client))
+                    for producer in producers:
+                        producer.start()
+                    for producer in producers:
+                        producer.join(timeout=WINDOW_S + 25)
+                        assert not producer.is_alive(), "producer did not finish"
+                    if gc_was_enabled:
+                        gc.enable()
+                    # All producer futures are joined; release bounded preparation before drain.
+                    bodies, clients = (), ()
+                    time.sleep(max(0, start + WINDOW_S - time.monotonic()))
+                    receipt["drain_started_utc_s"] = time.time()
+                    receipt["phase"] = "sdk_drain"
+                    receipt["sdk_flush_completed"] = provider.force_flush(timeout_millis=30000)
+                    exporter.finish_measurements()
+                    client_spans = decode_spans(
+                        sdk_encode(memory.get_finished_spans()).SerializeToString()
                     )
-                    return True if actual_ids == expected else None
-
-                receipt["phase"] = "backend_wait"
-                wait_until(backend_complete, cohort + " persisted trace IDs", 120)
-                ci_receipt: dict[str, Any] = {}
-                if composed:
-                    receipt["phase"] = "ci_receipt"
+                    expected = {span.key for span in [*server, *client_spans]}
+                    cohort = "composition" if composed else "control"
+                    receipt["phase"] = "capture_wait"
                     wait_until(
-                        lambda: True if (directory / "ci/ci-receipt.json").exists() else None,
-                        "CI process receipt",
-                        30,
+                        lambda: (
+                            True if expected <= {span.key for span in harness.received()} else None
+                        ),
+                        cohort + " captured trace IDs",
+                        90,
                     )
-                    ci_receipt = json.loads((directory / "ci/ci-receipt.json").read_text())
-                    expected_logs = ci_receipt["expected_ids"]
 
-                    def logs_complete() -> bool | None:
-                        actual_logs = backend_counts(harness, expected_logs, logs=True)
-                        receipt["diagnostic_backend_log_ids"] = sorted(actual_logs)
-                        return True if set(actual_logs) == set(expected_logs) else None
+                    def backend_complete() -> bool | None:
+                        actual_ids = backend_ids(harness, expected)
+                        receipt["diagnostic_backend_trace_ids"] = sorted(
+                            ":".join(key) for key in actual_ids
+                        )
+                        return True if actual_ids == expected else None
 
-                    receipt["phase"] = "backend_log_wait"
-                    wait_until(logs_complete, "composition persisted CI log IDs", 120)
-                else:
-                    expected_logs = []
-                harness.wait_for_sent(len(expected), timeout_s=30)
-                samples.append(pipeline_snapshot(harness.snapshot()))
-                receipt["drain_finished_utc_s"] = time.time()
-                receipt["phase"] = "identity_check"
-                captured = harness.received()
-                assert {span.key: span for span in captured} == {
-                    span.key: span for span in [*server, *client_spans]
-                }
-                assert all(
-                    span.attributes["main"] is False and span.parent_span_id is not None
-                    for span in client_spans
-                )
-                trace_counts = Counter(span.key[1] for span in captured)
-                log_counts = Counter(
-                    str(row["event_id"]) for row in captured_logs if row["status"] == 200
-                )
-                persisted_traces = backend_counts(
-                    harness, sorted(key[1] for key in expected), logs=False
-                )
-                persisted_logs = (
-                    backend_counts(harness, expected_logs, logs=True) if composed else {}
-                )
-                assert set(trace_counts) == {key[1] for key in expected}
-                assert set(log_counts) == set(expected_logs)
-                receipt["reconciliation"] = {
-                    "expected_trace_ids": sorted([list(key) for key in expected]),
-                    "captured_trace_copies": dict(trace_counts),
-                    "backend_trace_copies": persisted_traces,
-                    "expected_log_ids": expected_logs,
-                    "captured_log_copies": dict(log_counts),
-                    "backend_log_copies": persisted_logs,
-                    "trace_duplicate_copies": sum(count - 1 for count in trace_counts.values()),
-                    "log_duplicate_copies": sum(count - 1 for count in log_counts.values()),
-                }
-                assert trace_counts == Counter(persisted_traces)
-                assert log_counts == Counter(persisted_logs)
-                assert harness.api is not None
-                declare_columns(harness.api, harness.stream)
-                slis: dict[str, list[int]] = {}
-                receipt["slis"] = slis
-                receipt["phase"] = "sli_check"
-                for case, (slo, expected_sli) in SLI_CASES.items():
-                    fixture_trace = sli_fixture(case, base_ns)[0].key[0]
-                    sql = slo_named(slo).sli_sql(harness.stream)
-                    assert sql.count("WHERE main =") == 1
-                    sql = sql.replace(
-                        "WHERE main =", f"WHERE trace_id = '{fixture_trace}' AND main =", 1
-                    )
-                    rows = query_rows(harness, sql, "traces")
-                    slis[case] = [int(rows[0]["eligible"]), int(rows[0]["good"])]
-                    assert tuple(slis[case]) == expected_sli
-                receipt["slis"] = slis
-                receipt["global_slis"] = {
-                    slo: list(harness.query_sli(slo))
-                    for slo in ("aceitacao", "download", "execucao")
-                }
-                assert receipt["global_slis"] == {
-                    "aceitacao": [6, 2],
-                    "download": [6, 3],
-                    "execucao": [10, 4],
-                }
-                receipt["server_corpus_sha256"] = hashlib.sha256(encode_spans(server)).hexdigest()
-                receipt["ci"] = ci_receipt
-                receipt["sdk_exports"] = exporter.results
-                receipt["phase"] = "health_check"
-                assert receipt["sdk_flush_completed"] is True
-                assert all(result["result"] == "SUCCESS" for result in exporter.results)
-                assert not snapshot_problems(samples, composed=composed)
-                for signal, count in (("traces", len(expected)), ("logs", len(expected_logs))):
-                    if count:
-                        observed = samples[-1]["signals"][signal]
-                        assert observed["accepted"] == observed["sent"] == count
-                # Variable-sized server sentinels are checked separately from the 1200 cadence.
-                normalized = [replace(offer, count=1) for offer in offers["server"]]
-                receipt["phase"] = "cadence_check"
-                assert not cadence_problems(
-                    normalized,
-                    batches=MAIN_BATCHES,
-                    batch_size=1,
-                    window_s=WINDOW_S,
-                )
-                assert not receipt["server_dropped_slots"]
-                assert all(
-                    row["http_started_s"] is not None
-                    and row["ack_s"] is not None
-                    and row["error_type"] is None
-                    for row in receipt["server_http"]
-                )
-                timeline = sorted(
-                    event
-                    for row in receipt["server_http"]
-                    for event in ((row["submitted_s"], 1), (row["ack_s"], -1))
-                )
-                in_flight = peak = 0
-                for _, change in timeline:
-                    in_flight += change
-                    peak = max(peak, in_flight)
-                receipt["server_peak_admitted"] = peak
-                assert 0 < peak <= 4
-                if composed:
-                    receipt["phase"] = "ci_budget_check"
-                    assert not cadence_problems(
-                        offers["client"], batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S
-                    )
-                    assert len(client_spans) == MAIN_BATCHES * 3
-                    assert not cadence_problems(
-                        [Offer(**offer) for offer in ci_receipt["offers"]],
-                        batches=CI_BATCHES,
-                        batch_size=32,
-                        window_s=CI_WINDOW_S,
-                    )
-                    assert ci_receipt["prefill"]["pending"] == CI_EVENTS
-                    assert ci_receipt["after_offering"]["pending"] == 0
-                    assert ci_receipt["after_offering"]["quarantined"] == 0
-                    assert ci_receipt["after_offering"]["delivered"] == CI_EVENTS
-                    assert set(ci_receipt["acknowledged_ids"]) == set(expected_logs)
-                    assert ci_receipt["github_calls"] == 0
-                    assert all(row["attributes"]["main"] is True for row in captured_logs)
-                    assert all(
-                        0 < value["peak_rss_bytes"] <= 42 * 1024 * 1024
-                        for value in ci_receipt["samples"]
-                    )
-                    assert all(
-                        0 < value["memory_peak_bytes"] <= 64 * 1024 * 1024
-                        for value in ci_receipt["samples"]
-                    )
-                    assert all(
-                        value["memory_events"]["oom_kill"] == 0 for value in ci_receipt["samples"]
-                    )
-                    assert ci is not None
-                    wrapped = ci.get_wrapped_container()
-                    wrapped.reload()
-                    details = wrapped.attrs
-                    receipt["ci_runtime"] = {
-                        "id": wrapped.id,
-                        "image_id": details["Image"],
-                        "state": details["State"],
-                        "restarts": details["RestartCount"],
-                        "limits": {
-                            key: details["HostConfig"][key]
-                            for key in ("Memory", "NanoCpus", "PidsLimit")
-                        },
+                    receipt["phase"] = "backend_wait"
+                    wait_until(backend_complete, cohort + " persisted trace IDs", 120)
+                    ci_receipt: dict[str, Any] = {}
+                    if composed:
+                        receipt["phase"] = "ci_receipt"
+                        wait_until(
+                            lambda: True if (directory / "ci/ci-receipt.json").exists() else None,
+                            "CI process receipt",
+                            30,
+                        )
+                        ci_receipt = json.loads((directory / "ci/ci-receipt.json").read_text())
+                        expected_logs = ci_receipt["expected_ids"]
+
+                        def logs_complete() -> bool | None:
+                            actual_logs = backend_counts(harness, expected_logs, logs=True)
+                            receipt["diagnostic_backend_log_ids"] = sorted(actual_logs)
+                            return True if set(actual_logs) == set(expected_logs) else None
+
+                        receipt["phase"] = "backend_log_wait"
+                        wait_until(logs_complete, "composition persisted CI log IDs", 120)
+                    else:
+                        expected_logs = []
+                    harness.wait_for_sent(len(expected), timeout_s=30)
+                    samples.append(pipeline_snapshot(harness.snapshot()))
+                    receipt["drain_finished_utc_s"] = time.time()
+                    receipt["phase"] = "identity_check"
+                    captured = harness.received()
+                    assert {span.key: span for span in captured} == {
+                        span.key: span for span in [*server, *client_spans]
                     }
-                    assert details["State"]["OOMKilled"] is False and details["RestartCount"] == 0
-                    assert details["State"]["ExitCode"] == 0
-                    assert details["HostConfig"]["Tmpfs"] == {"/tmp": "size=16m,mode=1777"}  # noqa: S108
-                    assert list(receipt["ci_runtime"]["limits"].values()) == [
-                        67108864,
-                        100000000,
-                        32,
-                    ]
-                    sources = ROOT / "src/goblinshift/entrypoints/ci_telemetry"
-                    assert ci_receipt["source_hashes"] == {
-                        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                        for path in sorted(sources.glob("*.py"))
+                    assert all(
+                        span.attributes["main"] is False and span.parent_span_id is not None
+                        for span in client_spans
+                    )
+                    trace_counts = Counter(span.key[1] for span in captured)
+                    log_counts = Counter(
+                        str(row["event_id"]) for row in captured_logs if row["status"] == 200
+                    )
+                    persisted_traces = backend_counts(
+                        harness, sorted(key[1] for key in expected), logs=False
+                    )
+                    persisted_logs = (
+                        backend_counts(harness, expected_logs, logs=True) if composed else {}
+                    )
+                    assert set(trace_counts) == {key[1] for key in expected}
+                    assert set(log_counts) == set(expected_logs)
+                    receipt["reconciliation"] = {
+                        "expected_trace_ids": sorted([list(key) for key in expected]),
+                        "captured_trace_copies": dict(trace_counts),
+                        "backend_trace_copies": persisted_traces,
+                        "expected_log_ids": expected_logs,
+                        "captured_log_copies": dict(log_counts),
+                        "backend_log_copies": persisted_logs,
+                        "trace_duplicate_copies": sum(count - 1 for count in trace_counts.values()),
+                        "log_duplicate_copies": sum(count - 1 for count in log_counts.values()),
                     }
+                    assert trace_counts == Counter(persisted_traces)
+                    assert log_counts == Counter(persisted_logs)
+                    assert harness.api is not None
+                    declare_columns(harness.api, harness.stream)
+                    slis: dict[str, list[int]] = {}
+                    receipt["slis"] = slis
+                    receipt["phase"] = "sli_check"
+                    for case, (slo, expected_sli) in SLI_CASES.items():
+                        fixture_trace = sli_fixture(case, base_ns)[0].key[0]
+                        sql = slo_named(slo).sli_sql(harness.stream)
+                        assert sql.count("WHERE main =") == 1
+                        sql = sql.replace(
+                            "WHERE main =", f"WHERE trace_id = '{fixture_trace}' AND main =", 1
+                        )
+                        rows = query_rows(harness, sql, "traces")
+                        slis[case] = [int(rows[0]["eligible"]), int(rows[0]["good"])]
+                        assert tuple(slis[case]) == expected_sli
+                    receipt["slis"] = slis
+                    receipt["global_slis"] = {
+                        slo: list(harness.query_sli(slo))
+                        for slo in ("aceitacao", "download", "execucao")
+                    }
+                    assert receipt["global_slis"] == {
+                        "aceitacao": [6, 2],
+                        "download": [6, 3],
+                        "execucao": [10, 4],
+                    }
+                    receipt["server_corpus_sha256"] = hashlib.sha256(
+                        encode_spans(server)
+                    ).hexdigest()
+                    receipt["ci"] = ci_receipt
+                    receipt["sdk_exports"] = exporter.results
+                    receipt["phase"] = "health_check"
+                    assert receipt["sdk_flush_completed"] is True
+                    assert all(result["result"] == "SUCCESS" for result in exporter.results)
+                    assert not snapshot_problems(samples, composed=composed)
+                    for signal, count in (("traces", len(expected)), ("logs", len(expected_logs))):
+                        if count:
+                            observed = samples[-1]["signals"][signal]
+                            assert observed["accepted"] == observed["sent"] == count
+                    # Variable-sized server sentinels are checked separately from the 1200 cadence.
+                    normalized = [replace(offer, count=1) for offer in offers["server"]]
+                    receipt["phase"] = "cadence_check"
+                    assert not cadence_problems(
+                        normalized,
+                        batches=MAIN_BATCHES,
+                        batch_size=1,
+                        window_s=WINDOW_S,
+                    )
+                    assert not receipt["server_dropped_slots"]
+                    assert all(
+                        row["http_started_s"] is not None
+                        and row["ack_s"] is not None
+                        and row["error_type"] is None
+                        for row in receipt["server_http"]
+                    )
+                    timeline = sorted(
+                        event
+                        for row in receipt["server_http"]
+                        for event in ((row["submitted_s"], 1), (row["ack_s"], -1))
+                    )
+                    in_flight = peak = 0
+                    for _, change in timeline:
+                        in_flight += change
+                        peak = max(peak, in_flight)
+                    receipt["server_peak_admitted"] = peak
+                    assert 0 < peak <= 4
+                    if composed:
+                        receipt["phase"] = "ci_budget_check"
+                        assert not cadence_problems(
+                            offers["client"], batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S
+                        )
+                        assert len(client_spans) == MAIN_BATCHES * 3
+                        assert not cadence_problems(
+                            [Offer(**offer) for offer in ci_receipt["offers"]],
+                            batches=CI_BATCHES,
+                            batch_size=32,
+                            window_s=CI_WINDOW_S,
+                        )
+                        assert ci_receipt["prefill"]["pending"] == CI_EVENTS
+                        assert ci_receipt["after_offering"]["pending"] == 0
+                        assert ci_receipt["after_offering"]["quarantined"] == 0
+                        assert ci_receipt["after_offering"]["delivered"] == CI_EVENTS
+                        assert set(ci_receipt["acknowledged_ids"]) == set(expected_logs)
+                        assert ci_receipt["github_calls"] == 0
+                        assert all(row["attributes"]["main"] is True for row in captured_logs)
+                        assert all(
+                            0 < value["peak_rss_bytes"] <= 42 * 1024 * 1024
+                            for value in ci_receipt["samples"]
+                        )
+                        assert all(
+                            0 < value["memory_peak_bytes"] <= 64 * 1024 * 1024
+                            for value in ci_receipt["samples"]
+                        )
+                        assert all(
+                            value["memory_events"]["oom_kill"] == 0
+                            for value in ci_receipt["samples"]
+                        )
+                        assert ci is not None
+                        wrapped = ci.get_wrapped_container()
+                        wrapped.reload()
+                        details = wrapped.attrs
+                        receipt["ci_runtime"] = {
+                            "id": wrapped.id,
+                            "image_id": details["Image"],
+                            "state": details["State"],
+                            "restarts": details["RestartCount"],
+                            "limits": {
+                                key: details["HostConfig"][key]
+                                for key in ("Memory", "NanoCpus", "PidsLimit")
+                            },
+                        }
+                        assert (
+                            details["State"]["OOMKilled"] is False and details["RestartCount"] == 0
+                        )
+                        assert details["State"]["ExitCode"] == 0
+                        assert details["HostConfig"]["Tmpfs"] == {"/tmp": "size=16m,mode=1777"}  # noqa: S108
+                        assert list(receipt["ci_runtime"]["limits"].values()) == [
+                            67108864,
+                            100000000,
+                            32,
+                        ]
+                        sources = ROOT / "src/goblinshift/entrypoints/ci_telemetry"
+                        assert ci_receipt["source_hashes"] == {
+                            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                            for path in sorted(sources.glob("*.py"))
+                        }
+                    stopped.set()
+                    sampler.join(timeout=5)
+                    assert not errors
+                    receipt["phase"] = "coverage_finish"
+                    receipt["coverage_finalized_with_runtime"] = True
+                    watch.finish()
+                    receipt["consumer_coverage"] = asdict(watch.coverage)
+                    receipt["external_consumers"] = watch.external_consumers()
+                    assert watch.coverage.state == "complete"
+                    watch = None
+                    receipt["phase"] = "runtime_exit"
+            except BaseException as error:
+                inner_failure = error
+                primary_failure = error
+                receipt["failure_phase"] = receipt.get("phase")
+                raise
+            finally:
+                if gc_was_enabled:
+                    gc.enable()
                 stopped.set()
-                sampler.join(timeout=5)
-                assert not errors
-                receipt["phase"] = "coverage_finish"
-                receipt["coverage_finalized_with_runtime"] = True
-                watch.finish()
-                receipt["consumer_coverage"] = asdict(watch.coverage)
-                receipt["external_consumers"] = watch.external_consumers()
-                assert watch.coverage.state == "complete"
-                watch = None
-                receipt["phase"] = "runtime_exit"
+                inner_actions: list[Callable[[], object]] = [lambda: sampler.join(timeout=5)]
+                if watch is not None:
+
+                    def close_watch_with_runtime() -> None:
+                        nonlocal watch
+                        active_watch = watch
+                        assert active_watch is not None
+                        watch = None
+                        try:
+                            active_watch.finish()
+                        finally:
+                            receipt["coverage_finalized_with_runtime"] = True
+                            receipt["consumer_coverage"] = asdict(active_watch.coverage)
+                            receipt["external_consumers"] = active_watch.external_consumers()
+
+                    inner_actions.append(close_watch_with_runtime)
+                cleanup_steps(inner_actions, receipt, inner_failure)
     except BaseException as error:
         primary_failure = error
         receipt["failure_phase"] = receipt.get("phase")
@@ -1347,6 +1392,188 @@ def test_cadence_rejects_underload_and_drain_compensation(fault: str) -> None:
         }
         offers[0] = replace(offers[0], **updates[fault])
     assert cadence_problems(offers, batches=4, batch_size=32, window_s=1)
+
+
+def _nominal_main_offers() -> list[Offer]:
+    slot = WINDOW_S / MAIN_BATCHES
+    return [
+        Offer(index, index * slot, index * slot, index * slot + 0.01, 3, 400, True)
+        for index in range(MAIN_BATCHES)
+    ]
+
+
+def test_cadence_allows_up_to_one_percent_over_slot_and_rejects_excess_or_spikes() -> None:
+    slot = WINDOW_S / MAIN_BATCHES
+
+    accepted = _nominal_main_offers()
+    accepted[0] = replace(accepted[0], started_s=0.054, finished_s=0.064)
+    accepted[1] = replace(accepted[1], started_s=slot + 0.262, finished_s=slot + 0.272)
+    for index in range(2, 12):
+        scheduled = index * slot
+        accepted[index] = replace(
+            accepted[index], started_s=scheduled + 0.06, finished_s=scheduled + 0.07
+        )
+    assert cadence_problems(accepted, batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S) == []
+
+    too_many_over_slot = list(accepted)
+    too_many_over_slot[12] = replace(
+        too_many_over_slot[12],
+        started_s=12 * slot + 0.06,
+        finished_s=12 * slot + 0.07,
+    )
+    assert cadence_problems(
+        too_many_over_slot, batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S
+    ) == ["late_or_early_offer"]
+
+    single_spike = _nominal_main_offers()
+    single_spike[0] = replace(single_spike[0], started_s=0.51, finished_s=0.52)
+    assert cadence_problems(
+        single_spike, batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S
+    ) == ["late_or_early_offer"]
+
+    early_offer = _nominal_main_offers()
+    early_offer[10] = replace(early_offer[10], started_s=10 * slot - 0.001, finished_s=10 * slot)
+    assert cadence_problems(early_offer, batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S) == [
+        "late_or_early_offer"
+    ]
+
+    outside_window = _nominal_main_offers()
+    outside_window[-1] = replace(outside_window[-1], finished_s=WINDOW_S + 0.001)
+    assert cadence_problems(
+        outside_window, batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S
+    ) == ["offering_outside_window"]
+
+
+@pytest.mark.parametrize("watch_finish_fails", [False, True])
+def test_inner_teardown_on_failure_stops_sampler_and_finishes_watch_with_runtime(
+    watch_finish_fails: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[tuple[str, bool]] = []
+    sampler_alive_at_finish: list[bool] = []
+    runtime_active = False
+    sampled = threading.Event()
+    sampler_threads: list[threading.Thread] = []
+    real_thread_cls = threading.Thread
+
+    def track_thread(*args: Any, **kwargs: Any) -> threading.Thread:
+        thread = real_thread_cls(*args, **kwargs)
+        if kwargs.get("target") is not None and kwargs["target"].__name__ == "sample":
+            sampler_threads.append(thread)
+        return thread
+
+    @contextmanager
+    def fake_runtime(runtime_dir: Path, *_args: object, **_kwargs: object) -> Iterator[Any]:
+        nonlocal runtime_active
+        runtime_dir.mkdir(parents=True, exist_ok=True)
+        write_json(
+            runtime_dir / "runtime-resources.json",
+            {"probe_id": "probe-1", "network_ids": [], "exclusive_volumes": []},
+        )
+        wrapped = SimpleNamespace(
+            id="collector-1",
+            reload=lambda: None,
+            attrs={"HostConfig": {"Memory": 268435456, "NanoCpus": 250000000, "PidsLimit": 64}},
+        )
+
+        def snapshot() -> CollectorSnapshot:
+            events.append(("snapshot", runtime_active))
+            sampled.set()
+            return CollectorSnapshot(
+                monotonic_s=time.monotonic(),
+                memory_current_bytes=1,
+                memory_limit_bytes=268435456,
+                rss_bytes=1.0,
+                heap_alloc_bytes=1.0,
+                cpu_usage_ns=0,
+                throttled_periods=0,
+                throttled_ns=0,
+                oom_killed=False,
+                restart_count=0,
+                metrics={},
+            )
+
+        runtime_active = True
+        try:
+            yield SimpleNamespace(
+                container=SimpleNamespace(get_wrapped_container=lambda: wrapped),
+                stream="synthetic",
+                address=("127.0.0.1", 1),
+                config={
+                    "processors": {
+                        "memory_limiter": {
+                            "check_interval": "1s",
+                            "limit_mib": 180,
+                            "spike_limit_mib": 40,
+                        }
+                    }
+                },
+                snapshot=snapshot,
+                received=lambda: [],
+            )
+        finally:
+            runtime_active = False
+            events.append(("runtime_exit", runtime_active))
+
+    class FakeWatch:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            self.coverage = ConsumerCoverage(own_container_count=2)
+
+        def start(self) -> None:
+            events.append(("watch_start", runtime_active))
+
+        def finish(self) -> None:
+            events.append(("watch_finish", runtime_active))
+            sampler_alive_at_finish.append(any(thread.is_alive() for thread in sampler_threads))
+            if watch_finish_fails:
+                raise OSError("synthetic_watch_finish_failure")
+            self.coverage.state = "complete"
+            self.coverage.reader_finished = True
+
+        def external_consumers(self) -> list[dict[str, Any]]:
+            return []
+
+    @contextmanager
+    def failing_observe_logs(_harness: object) -> Iterator[list[dict[str, Any]]]:
+        assert sampled.wait(timeout=2)
+        events.append(("gc_during_offering", gc.isenabled()))
+        raise RuntimeError("synthetic_inner_failure")
+
+    gc_initial = gc.isenabled()
+    monkeypatch.setattr(__name__ + ".collector_runtime", fake_runtime)
+    monkeypatch.setattr(__name__ + ".ConsumerWatch", FakeWatch)
+    monkeypatch.setattr(__name__ + ".observe_logs", failing_observe_logs)
+    monkeypatch.setattr(
+        __name__ + ".from_env",
+        lambda: SimpleNamespace(containers=SimpleNamespace(list=lambda: [])),
+    )
+    monkeypatch.setattr(
+        __name__ + ".prepare_workload",
+        lambda *_args, **_kwargs: PreparedWorkload((), (), (), 0, 0),
+    )
+    monkeypatch.setattr(__name__ + ".threading.Thread", track_thread)
+
+    directory = tmp_path / "inner-teardown"
+    try:
+        with pytest.raises(RuntimeError, match="synthetic_inner_failure"):
+            run_cohort(directory, composed=False, base_ns=time.time_ns(), image="synthetic")
+        assert gc.isenabled() is gc_initial
+    finally:
+        if gc_initial:
+            gc.enable()
+    receipt = json.loads((directory / "receipt.json").read_text())
+    assert receipt["status"] == "inconclusive"
+    assert receipt["failure_type"] == "RuntimeError"
+    assert receipt["coverage_finalized_with_runtime"] is True
+    assert receipt["errors"] == []
+    assert ("gc_during_offering", False) in events
+    assert ("watch_finish", True) in events
+    assert sampler_alive_at_finish == [False]
+    assert events.index(("watch_finish", True)) < events.index(("runtime_exit", False))
+    assert all(active for name, active in events if name == "snapshot")
+    if watch_finish_fails:
+        assert receipt["cleanup_failure_types"] == ["OSError"]
+    else:
+        assert receipt["consumer_coverage"]["state"] == "complete"
 
 
 def test_missing_pipeline_evidence_is_not_zero() -> None:

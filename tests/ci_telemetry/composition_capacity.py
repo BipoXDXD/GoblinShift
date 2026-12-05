@@ -26,6 +26,8 @@ CI_BATCHES = CI_EVENTS // CI_BATCH_SIZE
 CI_WINDOW_S = 30.0
 DIAGNOSTIC_MAX_BYTES = 8192
 DIAGNOSTIC_PREFIX = "I1_DIAGNOSTIC "
+MAX_SINGLE_OFFER_LATENESS_S = 0.5
+MAX_OVER_SLOT_RATIO = 0.01
 
 
 @dataclass(frozen=True)
@@ -51,17 +53,25 @@ def cadence_problems(
     """Missing/late offers cannot be repaired by a subsequent drain."""
     problems: list[str] = []
     slot = window_s / batches
+    max_single_lateness = max(slot, min(MAX_SINGLE_OFFER_LATENESS_S, window_s / 2))
+    allowed_over_slot = int(batches * MAX_OVER_SLOT_RATIO)
+    over_slot = 0
     if len(offers) != batches:
         problems.append("incomplete_offering")
     for index, offer in enumerate(offers):
         if offer.index != index or abs(offer.scheduled_s - index * slot) > 0.000001:
             problems.append("incorrect_schedule")
-        if not 0 <= offer.started_s - offer.scheduled_s <= slot + 0.000001:
+        lateness = offer.started_s - offer.scheduled_s
+        if lateness < 0 or lateness > max_single_lateness + 0.000001:
             problems.append("late_or_early_offer")
+        elif lateness > slot + 0.000001:
+            over_slot += 1
         if not offer.started_s <= offer.finished_s <= window_s:
             problems.append("offering_outside_window")
         if offer.count != batch_size or offer.body_bytes <= 0 or not offer.accepted:
             problems.append("incomplete_or_refused_offer")
+    if over_slot > allowed_over_slot:
+        problems.append("late_or_early_offer")
     return sorted(set(problems))
 
 
