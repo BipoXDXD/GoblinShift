@@ -4,11 +4,13 @@ import http.client
 import json
 import re
 import ssl
+import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from .deadline import DeadlineWorker, ensure_active, inside_worker
 from .model import (
     REPOSITORY,
     REPOSITORY_ID,
@@ -32,6 +34,9 @@ class HttpReply:
     status: int
     headers: Mapping[str, str]
     body: bytes
+
+
+_DIRECT_WORKER = DeadlineWorker[HttpReply]("ci-github-direct")
 
 
 class GitHubError(CiError):
@@ -108,13 +113,28 @@ def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def https_request(path: str, headers: Mapping[str, str], timeout: float) -> HttpReply:
+    try:
+        if inside_worker():
+            return _https_request(path, headers, timeout)
+        return _DIRECT_WORKER.call(lambda: _https_request(path, headers, timeout), timeout)
+    except OSError, http.client.HTTPException:
+        raise GitHubError("github_transport") from None
+
+
+def _https_request(path: str, headers: Mapping[str, str], timeout: float) -> HttpReply:
+    ensure_active()
     connection = http.client.HTTPSConnection(
         "api.github.com", 443, timeout=timeout, context=ssl.create_default_context()
     )
     try:
+        ensure_active()
+        connection.connect()
+        ensure_active()
         connection.request("GET", path, headers=dict(headers))
         response = connection.getresponse()
+        ensure_active()
         body = response.read(MAX_BODY + 1)
+        ensure_active()
         if len(body) > MAX_BODY:
             raise CiError("response_too_large")
         allowed = {"link", "retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"}
@@ -171,6 +191,7 @@ class GitHubClient:
         token: str = "",
         transport: Callable[[str, Mapping[str, str], float], HttpReply] = https_request,
         workflow_id: int | None = None,
+        request_timeout: Callable[[], float] = lambda: 5.0,
     ) -> None:
         if any(ord(char) < 33 or ord(char) > 126 for char in token):
             raise CiError("invalid_token_file")
@@ -178,6 +199,9 @@ class GitHubClient:
         self.transport = transport
         self.workflow_id = workflow_id
         self.last_headers: Mapping[str, str] = {}
+        self._timeout = request_timeout
+        self._worker = DeadlineWorker[HttpReply]("ci-github-http")
+        self._finalizer = weakref.finalize(self, self._worker.close)
         self._headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "goblinshift-ci-telemetry",
@@ -190,7 +214,13 @@ class GitHubClient:
         _validate_path(path)
         if not self.reserve():
             raise GitHubError("request_budget")
-        reply = self.transport(path, self._headers, 5.0)
+        seconds = self._timeout()
+        if not 0 < seconds <= 5:
+            raise GitHubError("request_deadline")
+        try:
+            reply = self._worker.call(lambda: self.transport(path, self._headers, seconds), seconds)
+        except OSError, http.client.HTTPException:
+            raise GitHubError("github_transport") from None
         self.last_headers = reply.headers
         if len(reply.body) > MAX_BODY:
             raise GitHubError("response_too_large")
@@ -198,6 +228,9 @@ class GitHubClient:
             # Do not retain or expose error bodies in the exception.
             raise GitHubError("github_http", HttpReply(reply.status, reply.headers, b""))
         return reply
+
+    def close(self) -> None:
+        self._finalizer()
 
     def validate_source(self) -> int:
         repo = decode_metadata(self.request(ROOT).body)
