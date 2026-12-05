@@ -190,6 +190,8 @@ def _post_sink(sink: OtlpSink, body: bytes, *, token: bool = True, compressed: b
 
 
 def test_sink_503_nao_captura_e_recuperacao_preserva_protobuf_comprimido() -> None:
+    from tests.openobserve.conftest import wait_until
+
     span = synthetic_span()
     with OtlpSink() as sink:
         sink.set_mode("unavailable")
@@ -199,6 +201,11 @@ def test_sink_503_nao_captura_e_recuperacao_preserva_protobuf_comprimido() -> No
         assert _post_sink(sink, encode_spans([span]), compressed=True) == 200
         assert sink.received() == [span]
         assert len(sink.attempts()) == 2
+        wait_until(
+            lambda: True if [a.status_code for a in sink.attempts()] == [503, 200] else None,
+            "registro final das duas respostas do sink",
+            timeout_s=5,
+        )
         assert [a.status_code for a in sink.attempts()] == [503, 200]
         assert all(a.completed_monotonic_s is not None for a in sink.attempts())
 

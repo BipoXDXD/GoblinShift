@@ -714,6 +714,15 @@ lote de 2048 SQL com 2 KiB, principais tardios, pressão, 503 e ACK perdido. Iss
 tráfego real nem a capacidade da VPS. Os limites permanecem 256 MiB, 0,25 CPU e 64 processos,
 com limiter 180/40 MiB a cada segundo. O baseline conserva 100%, `ALWAYS_ON`, probabilidade 1,0.
 
+Os três fluxos precisam demonstrar a oferta prescrita: exatamente 1200 principais, variantes de
+1200/20400 spans e mistura de erro com 20420 IDs, em janela de 60 s. A margem de agendamento é
+um slot de 20/s, **50 ms**, tanto no atraso máximo quanto no prolongamento da janela (até 60,05 s);
+há 1 microssegundo de tolerância numérica nas comparações. É margem local de ~0,083% da janela,
+não uma taxa substituta escolhida pelo resultado. Subcarga, campos ausentes/não finitos ou
+atrasos maiores dão `inconclusive`, mesmo com todos os IDs chegando e drenagem rápida. Respostas
+lentas que oferecem 1200 eventos em 240 s não demonstram o orçamento de 20/s. Oferta, duração
+sintética dos spans e drenagem após o último ingresso têm medições separadas.
+
 O catálogo auxiliar é estritamente o corpus SQL sintético capturado em T2: scope SQLAlchemy,
 PostgreSQL e atributos/tipos declarados. Chave nova, `main` inválido, browser/CI ou outro produtor
 fica desconhecido e é conservado. `main=true`, nomes principais, ERROR e atributos SLO/alerta
@@ -744,6 +753,23 @@ um banco leve ativo permite concluir que a coleta integral funcionou nessa janel
 capacidade isolada. Déficit auxiliar repetido nas três rodadas, ausente sem SQL, só resulta em
 `investigate_auxiliary` quando sua atribuição está livre de contenção externa. Falta de métrica,
 rodada, gate ou reconciliação resulta em `inconclusive`; o percentual preliminar é sempre `null`.
+
+Para atribuição, snapshots antes/depois não bastam: um consumidor pode nascer e terminar durante
+a carga. Cada rodada observa um stream Docker ao vivo, iniciado antes da oferta e mantido até
+depois da drenagem/consulta. Duas execuções de `true` no probe próprio delimitam o feed; seus
+eventos confirmados funcionam como barreiras, sem emitir spans ou métricas da aplicação. IDs
+inteiros dos recursos da sessão e do reaper próprio definem a exclusão, sem regra por nome ou
+imagem. Consumidores alheios ficam apenas em contagens, estados normalizados e digests de ID;
+Args, env, nomes e headers não são registrados. O feed/armazenamento é limitado a 4096 eventos
+e identidades por rodada. Desconexão, barreira ausente, cobertura incompleta ou truncamento
+impedem atribuição/T4; coleta integral saudável continua podendo resultar em `keep_all` com
+consumidores observados. O [SDK fixado](https://github.com/docker/docker-py/blob/7.2.0/docs/client.rst)
+expõe o stream cancelável; a observação ao vivo evita inferir a janela a partir do
+[histórico Docker limitado a 256 eventos](https://docs.docker.com/reference/cli/docker/system/events/).
+
+Os negativos unitários injetam somente o preflight necessário ao erro que exercitam. O CLI
+real continua exigindo livre −10 GB de pico −12 GB de margem **>140 GB**; o teste dedicado de
+disco controlado preserva essa fronteira estrita e verifica que Docker não é chamado antes dela.
 O resultado real desta matriz ainda está pendente; nenhuma taxa de redução foi escolhida.
 
 ## Testes

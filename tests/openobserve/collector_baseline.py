@@ -17,6 +17,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
+from math import isfinite
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,6 +28,8 @@ if __name__ == "__main__":
 
 from docker.client import from_env  # type: ignore[import-not-found]  # noqa: E402
 from docker.errors import DockerException as DockerException  # type: ignore[import-not-found]  # noqa: E402
+from testcontainers.core.container import Reaper  # noqa: E402
+from testcontainers.core.labels import LABEL_SESSION_ID, SESSION_ID  # noqa: E402
 
 from openobserve.catalog import DISK_STREAM  # noqa: E402
 from tests.openobserve.collector_harness import (  # noqa: E402
@@ -93,6 +96,13 @@ REQUIRED_OBSERVATIONS = (
     "http_requests",
 )
 FAULT_SCENARIOS = {"pressure", "destination_503", "ack_lost"}
+FLOW_SCENARIOS = {"flow_no_aux", "flow_aux", "error_majority"}
+FLOW_RATE_HZ = 20
+FLOW_WINDOW_S = 60.0
+FLOW_EVENTS = 1200
+# Um slot de oferta (50 ms), ~0,083% da janela; não é uma taxa menor substituta.
+FLOW_SLOT_S = 1 / FLOW_RATE_HZ
+FLOW_NUMERIC_EPSILON_S = 1e-6
 EXPECTED_COUNTS = {
     "idle": (0, 0, 0),
     "mixed": (10, 20, 0),
@@ -123,6 +133,22 @@ class Observation:
 class GateEvidence:
     status: str
     evidence_sha256: str | None
+
+
+@dataclass
+class ConsumerCoverage:
+    state: Literal["complete", "unavailable", "truncated"] = "unavailable"
+    method: str = "docker_event_stream_probe_barriers"
+    window_started_s: float | None = None
+    window_ended_s: float | None = None
+    start_barrier_s: float | None = None
+    end_barrier_s: float | None = None
+    events_seen: int = 0
+    event_limit: int = 4096
+    own_container_count: int = 0
+    running_external_peak_count: int = 0
+    reader_finished: bool = False
+    reason_codes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -168,6 +194,7 @@ class RoundResult:
     memory_preflight: dict[str, Any] = field(default_factory=dict)
     effective_platform: str | None = None
     collector_image_id: str | None = None
+    consumer_coverage: ConsumerCoverage | None = None
 
 
 @dataclass(frozen=True)
@@ -253,6 +280,68 @@ def _deficit(result: RoundResult) -> bool:
     )
 
 
+def _workload_demonstrated(result: RoundResult) -> bool:
+    duration, lateness = result.offered_duration_s, result.max_schedule_lateness_s
+    return (
+        result.offered_events == FLOW_EVENTS
+        and isfinite(duration)
+        and isfinite(lateness)
+        and FLOW_WINDOW_S - FLOW_NUMERIC_EPSILON_S
+        <= duration
+        <= FLOW_WINDOW_S + FLOW_SLOT_S + FLOW_NUMERIC_EPSILON_S
+        and 0 <= lateness <= FLOW_SLOT_S + FLOW_NUMERIC_EPSILON_S
+    )
+
+
+def _coverage_valid(coverage: ConsumerCoverage | None) -> bool:
+    if coverage is None:
+        return False
+    times = (
+        coverage.start_barrier_s,
+        coverage.window_started_s,
+        coverage.window_ended_s,
+        coverage.end_barrier_s,
+    )
+    return (
+        coverage.state == "complete"
+        and coverage.method == "docker_event_stream_probe_barriers"
+        and not coverage.reason_codes
+        and coverage.reader_finished
+        and coverage.own_container_count >= 2
+        and coverage.event_limit > 0
+        and 2 <= coverage.events_seen <= coverage.event_limit
+        and all(t is not None and isfinite(t) for t in times)
+        and coverage.start_barrier_s is not None
+        and coverage.window_started_s is not None
+        and coverage.window_ended_s is not None
+        and coverage.end_barrier_s is not None
+        and coverage.start_barrier_s
+        <= coverage.window_started_s
+        <= coverage.window_ended_s
+        <= coverage.end_barrier_s
+    )
+
+
+def _round_coverage_valid(result: RoundResult) -> bool:
+    coverage = result.consumer_coverage
+    if not _coverage_valid(coverage) or coverage is None:
+        return False
+    start, end = coverage.window_started_s, coverage.window_ended_s
+    if start is None or end is None or result.drain_s is None:
+        return False
+    required = result.offered_duration_s if result.scenario in FLOW_SCENARIOS else 0
+    if end - start + FLOW_NUMERIC_EPSILON_S < max(required, result.drain_s):
+        return False
+    if sum(result.expected.values()):
+        last = result.last_ingress_monotonic_s
+        return (
+            last is not None
+            and start <= last <= end
+            and last + result.drain_s <= end + FLOW_NUMERIC_EPSILON_S
+        )
+    return True
+
+
 def decide_reduction(report: BaselineReport) -> SamplingDecision:
     reasons = set(report.errors)
     hashes = report.source.get("file_hashes", {})
@@ -280,6 +369,8 @@ def decide_reduction(report: BaselineReport) -> SamplingDecision:
     ):
         reasons.add("gate_failed")
     for result in report.rounds:
+        if result.scenario in FLOW_SCENARIOS and not _workload_demonstrated(result):
+            reasons.add("workload_not_demonstrated")
         prescribed = EXPECTED_COUNTS.get(result.scenario)
         if prescribed is not None and tuple(result.expected.get(c) for c in CLASSES) != prescribed:
             reasons.add("matrix_count_mismatch")
@@ -331,7 +422,13 @@ def decide_reduction(report: BaselineReport) -> SamplingDecision:
         return SamplingDecision("inconclusive", sorted(reasons))
     auxiliary = [r for r in report.rounds if r.scenario == "flow_aux"]
     if all(_deficit(r) for r in auxiliary):
-        if not report.capacity_isolated:
+        if not all(_round_coverage_valid(r) for r in report.rounds):
+            return SamplingDecision("inconclusive", ["monitoring_incomplete"])
+        if (
+            not report.capacity_isolated
+            or report.external_consumers
+            or any(r.external_consumers for r in report.rounds)
+        ):
             return SamplingDecision("inconclusive", ["external_contention", "unattributed_deficit"])
         return SamplingDecision("investigate_auxiliary", ["auxiliary_attributed_deficit"])
     if any(_deficit(r) for r in auxiliary):
@@ -472,20 +569,242 @@ def _load_gates() -> dict[str, GateEvidence]:
     return result
 
 
+def _own_container_ids(client: Any) -> set[str]:
+    # A sessão é deste processo Python; depois disso a exclusão usa somente IDs completos.
+    own = {
+        str(c.id)
+        for c in client.containers.list(
+            sparse=True, filters={"label": f"{LABEL_SESSION_ID}={SESSION_ID}"}
+        )
+    }
+    if Reaper._container is not None:
+        own.add(Reaper._container.get_container_id())
+    return own
+
+
+def _running_ids(client: Any) -> set[str]:
+    # sparse evita inspect de Args/env de consumidores alheios.
+    identities = {str(c.id) for c in client.containers.list(sparse=True)}
+    if any(len(i) != 64 or any(c not in "0123456789abcdef" for c in i) for i in identities):
+        raise ValueError("invalid_container_identity")
+    return identities
+
+
 def _external_consumers() -> list[dict[str, Any]]:
-    client = from_env()
+    client = from_env(timeout=5)
     try:
         return [
             {
-                "identity_sha256": hashlib.sha256(c.id.encode()).hexdigest(),
-                "image_sha256": c.image.id,
-                "role": "external_running_container",
+                "identity_sha256": hashlib.sha256(identity.encode()).hexdigest(),
+                "observed_states": ["snapshot_running"],
             }
-            for c in client.containers.list()
-            if "ryuk" not in c.name and not c.name.startswith("reaper_")
+            for identity in sorted(_running_ids(client) - _own_container_ids(client))
         ]
     finally:
         client.close()
+
+
+class ConsumerWatch:
+    """Feed ao vivo delimitado por eventos de exec no probe próprio, sem payload persistido."""
+
+    def __init__(
+        self,
+        client: Any,
+        own_ids: set[str],
+        probe_id: str,
+        *,
+        timeout_s: float = 5,
+        event_limit: int = 4096,
+    ) -> None:
+        self.client, self.own_ids, self.probe_id = client, own_ids, probe_id
+        self.timeout_s = timeout_s
+        self.coverage = ConsumerCoverage(event_limit=event_limit, own_container_count=len(own_ids))
+        self._stream: Any = None
+        self._ready = threading.Event()
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._errors: set[str] = set()
+        self._signals: dict[str, threading.Event] = {}
+        self._marks: dict[str, float] = {}
+        self._external: dict[str, set[str]] = {}
+        self._thread = threading.Thread(target=self._read, daemon=True)
+
+    def _snapshot(self) -> None:
+        identities = _running_ids(self.client) - self.own_ids
+        with self._lock:
+            self.coverage.running_external_peak_count = max(
+                self.coverage.running_external_peak_count, len(identities)
+            )
+            for identity in identities:
+                self._add_external(identity, "snapshot_running")
+
+    def _add_external(self, identity: str, state: str) -> None:
+        # Chamado sob _lock; cap global de identidades, incluindo os dois snapshots.
+        digest = hashlib.sha256(identity.encode()).hexdigest()
+        if digest not in self._external and len(self._external) >= self.coverage.event_limit:
+            self._errors.add("consumer_limit_reached")
+            return
+        self._external.setdefault(digest, set()).add(state)
+
+    def _observe(self, event: Any) -> None:
+        with self._lock:
+            self.coverage.events_seen += 1
+            if self.coverage.events_seen > self.coverage.event_limit:
+                self._errors.add("event_limit_reached")
+        if not isinstance(event, dict) or event.get("Type") != "container":
+            self._errors.add("invalid_event")
+            return
+        actor = event.get("Actor", {})
+        identity, raw_action = actor.get("ID"), event.get("Action")
+        if (
+            not isinstance(identity, str)
+            or len(identity) != 64
+            or any(c not in "0123456789abcdef" for c in identity)
+            or not isinstance(raw_action, str)
+        ):
+            self._errors.add("invalid_event")
+            return
+        action = raw_action.partition(":")[0]
+        # Não guardar o Action cru: exec_create/exec_start podem incluir o comando.
+        state = (
+            action
+            if action
+            in {
+                "start",
+                "die",
+                "stop",
+                "destroy",
+                "create",
+                "pause",
+                "unpause",
+                "restart",
+                "kill",
+                "oom",
+                "update",
+            }
+            else "activity"
+        )
+        with self._lock:
+            if identity == self.probe_id and action == "exec_die":
+                marker = actor.get("Attributes", {}).get("execID")
+                if isinstance(marker, str) and marker in self._signals:
+                    self._marks[marker] = time.monotonic()
+                    self._signals[marker].set()
+            if self.coverage.events_seen > self.coverage.event_limit:
+                self._errors.add("event_limit_reached")
+                return
+            if identity not in self.own_ids:
+                self._add_external(identity, state)
+
+    def _read(self) -> None:
+        try:
+            # Sem consulta retrospectiva: o Docker conserva somente os últimos 256 eventos.
+            self._stream = self.client.events(decode=True, filters={"type": "container"})
+            self._ready.set()
+            if self._stop.is_set():
+                self._stream.close()
+                return
+            for event in self._stream:
+                if self._stop.is_set():
+                    break
+                self._observe(event)
+        except Exception:
+            self._errors.add("event_stream_failed")
+        finally:
+            if not self._stop.is_set():
+                self._errors.add("unexpected_eof")
+            self._ready.set()
+
+    def _marker(self) -> float | None:
+        identifier = self.client.api.exec_create(
+            self.probe_id, ["true"], stdout=False, stderr=False
+        )["Id"]
+        if not isinstance(identifier, str):
+            raise ValueError("invalid_marker")
+        signal = threading.Event()
+        with self._lock:
+            self._signals[identifier] = signal
+        self.client.api.exec_start(identifier)
+        if self.client.api.exec_inspect(identifier)["ExitCode"] != 0:
+            raise RuntimeError("marker_failed")
+        if not signal.wait(self.timeout_s):
+            self._errors.add("barrier_timeout")
+            return None
+        with self._lock:
+            return self._marks[identifier]
+
+    def start(self) -> None:
+        self._thread.start()
+        try:
+            if not self._ready.wait(self.timeout_s) or self._stream is None:
+                self._errors.add("connect_failed")
+            else:
+                self._snapshot()
+                self.coverage.start_barrier_s = self._marker()
+        except Exception:
+            self._errors.add("watch_start_failed")
+        self.coverage.window_started_s = time.monotonic()
+
+    def finish(self) -> None:
+        self.coverage.window_ended_s = time.monotonic()
+        try:
+            self._snapshot()
+            if self.coverage.start_barrier_s is not None:
+                self.coverage.end_barrier_s = self._marker()
+        except Exception:
+            self._errors.add("watch_finish_failed")
+        self._stop.set()
+        try:
+            if self._stream is not None:
+                self._stream.close()
+        except Exception:
+            self._errors.add("stream_close_failed")
+        self._thread.join(timeout=self.timeout_s)
+        self.coverage.reader_finished = not self._thread.is_alive()
+        if not self.coverage.reader_finished:
+            self._errors.add("reader_not_stopped")
+        try:
+            self.client.close()
+        except Exception:
+            self._errors.add("client_close_failed")
+        errors = self._errors.copy()
+        self.coverage.reason_codes = sorted(errors)
+        if errors & {"event_limit_reached", "consumer_limit_reached"}:
+            self.coverage.state = "truncated"
+        elif not errors:
+            self.coverage.state = "complete"
+            if not _coverage_valid(self.coverage):
+                self.coverage.state = "unavailable"
+                self.coverage.reason_codes = ["window_not_bracketed"]
+
+    def external_consumers(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {"identity_sha256": digest, "observed_states": sorted(states)}
+                for digest, states in sorted(self._external.items())
+            ]
+
+
+def _start_consumer_watch(result: RoundResult, harness: CollectorHarness) -> ConsumerWatch | None:
+    result.consumer_coverage = ConsumerCoverage(reason_codes=["watch_setup_failed"])
+    client: Any = None
+    try:
+        # Resolver recursos próprios antes de conectar; dublês leves não precisam de Docker.
+        probe_id = harness.probe.get_container_id()
+        collector_id = harness.container.get_container_id()
+        client = from_env(timeout=5)
+        own_ids = _own_container_ids(client) | {probe_id, collector_id}
+        watch = ConsumerWatch(client, own_ids, probe_id)
+        watch.start()
+        result.consumer_coverage = watch.coverage
+        return watch
+    except Exception:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                result.consumer_coverage.reason_codes.append("client_close_failed")
+        return None
 
 
 def _deltas(result: RoundResult) -> None:
@@ -722,12 +1041,12 @@ def _execute_scenario(
             for i in range(20)
         )
         _send(h, spans, r, expected)
-    elif r.scenario in {"flow_no_aux", "flow_aux", "error_majority"}:
+    elif r.scenario in FLOW_SCENARIOS:
         failed = r.scenario == "error_majority"
         auxiliary = 0 if r.scenario == "flow_no_aux" else 16
         started = time.monotonic()
-        for index in range(1200):
-            scheduled = started + index / 20
+        for index in range(FLOW_EVENTS):
+            scheduled = started + index / FLOW_RATE_HZ
             time.sleep(max(0, scheduled - time.monotonic()))
             r.max_schedule_lateness_s = max(r.max_schedule_lateness_s, time.monotonic() - scheduled)
             spans = flow_batch(index, auxiliary=auxiliary, failed=failed, base_ns=base_ns)
@@ -737,7 +1056,7 @@ def _execute_scenario(
                 )
             _send(h, spans, r, expected)
             r.offered_events += 1
-        time.sleep(max(0, started + 60 - time.monotonic()))
+        time.sleep(max(0, started + FLOW_WINDOW_S - time.monotonic()))
         r.offered_duration_s = time.monotonic() - started
     elif r.scenario == "large_batch":
         spans = [
@@ -915,6 +1234,7 @@ def _run_round(result: RoundResult, directory: Path, *, base_ns: int | None = No
         sampler = threading.Thread(target=sample, daemon=True)
         _record_snapshot(result, harness.snapshot(), started)
         sampler.start()
+        watch = _start_consumer_watch(result, harness)
         try:
             _execute_scenario(harness, result, expected, base_ns)
             result.expected = _counts() | dict(Counter(classify_span(s) for s in expected))
@@ -1004,6 +1324,9 @@ def _run_round(result: RoundResult, directory: Path, *, base_ns: int | None = No
                 (directory / "collector.log").write_text(log, encoding="utf-8")
             except Exception:
                 result.missing_observations.append("collector_log_unavailable")
+            if watch is not None:
+                watch.finish()
+                result.external_consumers = watch.external_consumers()
             result.duration_s = time.monotonic() - started
 
 
@@ -1039,6 +1362,10 @@ def run_baseline(*, rounds: int, output_root: Path) -> Path:
                 print(f"baseline {scenario} {repetition}/{rounds}", flush=True)
                 _run_round(
                     result, directory / f"{scenario}-{repetition}", base_ns=report.corpus_base_ns
+                )
+                report.external_consumers.extend(result.external_consumers)
+                report.capacity_isolated &= (
+                    _round_coverage_valid(result) and not result.external_consumers
                 )
                 consumers = _external_consumers()
                 report.external_consumers.extend(consumers)
