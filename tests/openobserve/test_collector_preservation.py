@@ -235,7 +235,9 @@ def test_download_e_attempt_longos_e_atrasados(
 def test_503_retentativa_e_recuperacao(collector_sink: CollectorHarness, tmp_path: Path) -> None:
     warmup = _span(30, "attempt", {"main": True})
     _send(collector_sink, [warmup])
-    before = collector_sink.snapshot()
+    before = collector_sink.wait_for_sent(1, timeout_s=30)
+    sent_baseline = before.metric("otelcol_exporter_sent_spans")
+    assert sent_baseline is not None and sent_baseline == 1
     baseline_attempts = len(collector_sink.sink.attempts())
     spans = [_span(31, "attempt", {"main": True}), _span(32, "SELECT", {"db.system": "postgresql"})]
     collector_sink.set_destination_mode("unavailable")
@@ -251,9 +253,9 @@ def test_503_retentativa_e_recuperacao(collector_sink: CollectorHarness, tmp_pat
     # terminar uma operação com erro. Tentativas transitórias ficam observáveis
     # no sink e no cliente HTTP, sem transformar o instrumento ausente em zero.
     assert {span.key for span in received_during} == {warmup.key}
-    assert during.metric("otelcol_exporter_sent_spans") == before.metric(
-        "otelcol_exporter_sent_spans"
-    )
+    sent_during = during.metric("otelcol_exporter_sent_spans")
+    assert sent_during is not None
+    assert sent_during == sent_baseline
     assert during.metric("otelcol_exporter_queue_size") is not None
     in_flight = during.metric("otelcol_exporter_in_flight_requests", data_type="traces")
     assert in_flight is not None and in_flight >= 1
@@ -265,7 +267,7 @@ def test_503_retentativa_e_recuperacao(collector_sink: CollectorHarness, tmp_pat
     assert all(attempt.completed_monotonic_s is not None for attempt in attempts)
     actual = collector_sink.wait_for_ids({span.key for span in spans})
     _exact(actual, [warmup, *spans])
-    after = collector_sink.snapshot()
+    after = collector_sink.wait_for_sent(3, timeout_s=30)
     assert after.metric("otelcol_exporter_sent_spans") == 3
     _live(after)
     _receipt(

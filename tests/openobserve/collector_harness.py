@@ -481,6 +481,16 @@ class CollectorHarness:
 
         return wait_until(delivered, "IDs enviados pelo Collector", timeout_s)
 
+    def wait_for_sent(self, count: int, *, timeout_s: float = 30) -> CollectorSnapshot:
+        """A captura no sink precede o ACK; espere uma amostra real do contador após ele."""
+
+        def sampled() -> CollectorSnapshot | None:
+            snapshot = self.snapshot()
+            sent = snapshot.metric("otelcol_exporter_sent_spans")
+            return snapshot if sent is not None and sent == count else None
+
+        return wait_until(sampled, f"contador de spans exportados = {count}", timeout_s)
+
     def set_destination_mode(self, mode: DestinationMode) -> None:
         self.sink.set_mode(mode)
 

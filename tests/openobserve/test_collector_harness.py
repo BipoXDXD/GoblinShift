@@ -13,6 +13,7 @@ import yaml
 from tests.openobserve.collector_harness import (
     MAX_BODY,
     CapturedSpan,
+    CollectorHarness,
     CollectorSnapshot,
     OtlpSink,
     build_test_config,
@@ -116,6 +117,49 @@ def test_metricas_preservam_sinal_e_ausencia_por_serie() -> None:
     assert snapshot.metric("queue") == 7
     assert snapshot.metric("queue", data_type="traces") == 5
     assert snapshot.metric("queue", data_type="metrics") is None
+
+
+class _DelayedSnapshots(CollectorHarness):
+    """Fonte controlada de observações: não cria serviço, socket ou container."""
+
+    def __init__(self, values: list[float | None]) -> None:
+        self._values = iter(values)
+        self._last = values[-1]
+        self.observed: list[float | None] = []
+
+    def snapshot(self) -> CollectorSnapshot:
+        value = next(self._values, self._last)
+        self.observed.append(value)
+        return CollectorSnapshot(
+            monotonic_s=float(len(self.observed)),
+            memory_current_bytes=None,
+            memory_limit_bytes=None,
+            rss_bytes=None,
+            heap_alloc_bytes=None,
+            cpu_usage_ns=None,
+            throttled_periods=None,
+            throttled_ns=None,
+            oom_killed=False,
+            restart_count=0,
+            metrics={} if value is None else {"otelcol_exporter_sent_spans": value},
+        )
+
+
+def test_espera_sent_exige_amostra_real_e_aguarda_valor_final() -> None:
+    harness = _DelayedSnapshots([None, 0, 1, 1, 3])
+    before = harness.wait_for_sent(1, timeout_s=3)
+    assert before.metric("otelcol_exporter_sent_spans") == 1
+    assert harness.observed == [None, 0, 1]
+    after = harness.wait_for_sent(3, timeout_s=3)
+    assert after.metric("otelcol_exporter_sent_spans") == 3
+    assert harness.observed == [None, 0, 1, 1, 3]
+
+
+def test_espera_sent_ausente_esgota_prazo_sem_inventar_zero() -> None:
+    harness = _DelayedSnapshots([None])
+    with pytest.raises(TimeoutError, match="spans exportados"):
+        harness.wait_for_sent(1, timeout_s=0)
+    assert harness.observed == [None]
 
 
 def test_atributo_otlp_fora_do_contrato_nao_e_inventado() -> None:
