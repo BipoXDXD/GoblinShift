@@ -80,8 +80,21 @@ class CapturedSpan:
     trace_state: str = ""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "attributes", MappingProxyType(dict(self.attributes)))
-        object.__setattr__(self, "resource", MappingProxyType(dict(self.resource)))
+        for name in ("attributes", "resource"):
+            values: Mapping[str, AttributeValue] = getattr(self, name)
+            object.__setattr__(
+                self,
+                name,
+                MappingProxyType({key: _freeze_value(value) for key, value in values.items()}),
+            )
+
+
+def _freeze_value(value: AttributeValue) -> AttributeValue:
+    if isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, Sequence):
+        return cast(AttributeValue, tuple(_freeze_value(item) for item in value))
+    raise ValueError("atributo sintético precisa ser escalar ou sequência")
 
 
 def _value(value: AttributeValue) -> AnyValue:

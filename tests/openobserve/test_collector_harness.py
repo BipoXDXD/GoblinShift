@@ -3,7 +3,9 @@
 import gzip
 import http.client
 import time
+from collections.abc import MutableSequence
 from dataclasses import replace
+from typing import cast
 
 import pytest
 import yaml
@@ -16,9 +18,7 @@ from tests.openobserve.collector_harness import (
     encode_spans,
     parse_metrics,
 )
-from tests.openobserve.conftest import COLLECTOR_CONFIG, CREDENTIALS
-
-pytestmark = pytest.mark.host_python
+from tests.openobserve.conftest import COLLECTOR_CONFIG, CREDENTIALS, collector_runtime_limits
 
 
 def synthetic_span(index: int = 1, **attributes: str | bool | int | float) -> CapturedSpan:
@@ -36,6 +36,14 @@ def synthetic_span(index: int = 1, **attributes: str | bool | int | float) -> Ca
     )
 
 
+def test_limites_do_harness_sao_derivados_da_infra() -> None:
+    assert collector_runtime_limits() == {
+        "mem_limit": "256m",
+        "nano_cpus": 250_000_000,
+        "pids_limit": 64,
+    }
+
+
 def test_codec_conserva_identidade_tipos_duracao_links_e_tracestate() -> None:
     span = replace(
         synthetic_span(1, count=3, duration=1.5, enabled=False),
@@ -45,6 +53,29 @@ def test_codec_conserva_identidade_tipos_duracao_links_e_tracestate() -> None:
         attributes={"main": True, "array": (1, 2)},
     )
     assert decode_spans(encode_spans([span])) == [span]
+
+
+def test_listas_em_atributos_e_resource_nao_mudam_o_corpus_nem_os_bytes() -> None:
+    values = [1, 2]
+    roles = ["api", "worker"]
+    span = replace(
+        synthetic_span(),
+        attributes={"main": True, "array": values, "scalar": 42},
+        resource={"service.name": "goblinshift-api", "roles": roles},
+    )
+    before = encode_spans([span])
+    values.append(3)
+    roles.append("maintenance")
+
+    assert span.attributes["array"] == (1, 2)
+    assert span.resource["roles"] == ("api", "worker")
+    assert span.attributes["scalar"] == 42
+    with pytest.raises(TypeError):
+        cast(MutableSequence[int], span.attributes["array"])[0] = 4
+    with pytest.raises(TypeError):
+        cast(MutableSequence[str], span.resource["roles"])[0] = "ci"
+    assert encode_spans([span]) == before
+    assert decode_spans(before) == [span]
 
 
 def test_config_de_teste_preserva_processors_auth_e_teto() -> None:
