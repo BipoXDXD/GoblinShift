@@ -38,6 +38,13 @@ marshal v4 com objetos de código proibidos e aceita somente tipos JSON.
 Bytes HTTP nunca são lidos como marshal. Cancelamento mata o helper, e o
 worker responsável recolhe o processo; os limites de memória incluem ambos.
 
+Somente o sidecar fixa `MALLOC_MMAP_THRESHOLD_=131072`: a política da
+[glibc](https://sourceware.org/glibc/manual/latest/html_node/Memory-Allocation-Tunables.html)
+permite devolver alocações grandes ao sistema quando liberadas, evitando o
+ajuste dinâmico desse limiar. O helper mantém ambiente vazio; API e workers
+conservam suas políticas. O ensaio da imagem precisa confirmar memória e
+prazos com essa configuração, inclusive após qualquer troca de libc/imagem.
+
 A única rede é `goblinshift_internal`, externa ao Compose da app. Não há
 porta publicada, `edge`, Docker socket, `env_file`, banco ou `depends_on`.
 O cliente só consulta `api.github.com:443` com TLS verificado e só exporta
