@@ -121,6 +121,7 @@ ENV PYTHONPATH=/opt/goblinshift \
 # que barram a release no Trivy.
 RUN apt-get update -qq \
  && apt-get install -yq --no-install-recommends --only-upgrade apt libapt-pkg7.0 zlib1g libzstd1 \
+      libssl3t64=3.5.10-1~deb13u1 openssl=3.5.10-1~deb13u1 openssl-provider-legacy=3.5.10-1~deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 # O pip não é usado em tempo de execução; sai para não sobrar um instalador dentro do sandbox.
 # 61001 é o GID do grupo gs-exec do host, dono da área de trabalho montada em /work.
