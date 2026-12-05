@@ -5,6 +5,7 @@ CI leaf, authenticated Collector and OpenObserve, with separate offer/drain wind
 """
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -12,10 +13,12 @@ import subprocess
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -27,6 +30,7 @@ from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans as sdk_encode
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import (
@@ -346,6 +350,78 @@ def pipeline_snapshot(snapshot: CollectorSnapshot) -> dict[str, Any]:
     return result
 
 
+class WireConnection(http.client.HTTPConnection):
+    """Measure actual socket writes after connect, independently of response/ACK wait."""
+
+    def __init__(self, address: tuple[str, int], start: float, deadline: float) -> None:
+        super().__init__(*address, timeout=10)
+        self.start, self.deadline = start, deadline
+        self.http_started_s: float | None = None
+        self.body_written_s: float | None = None
+
+    def send(self, data: Any) -> None:
+        if self.sock is None:
+            self.connect()
+        now = time.monotonic()
+        if self.http_started_s is None:
+            if now >= self.deadline:
+                raise TimeoutError("offer_window_closed")
+            self.http_started_s = now - self.start
+        super().send(data)
+        self.body_written_s = time.monotonic() - self.start
+
+
+def send_server_request(
+    address: tuple[str, int],
+    spans: Sequence[CapturedSpan],
+    *,
+    index: int,
+    scheduled_s: float,
+    submitted_s: float,
+    start: float,
+    window_s: float,
+) -> tuple[Offer, dict[str, Any]]:
+    admitted_s = time.monotonic() - start
+    body = encode_spans(spans)
+    connection = WireConnection(address, start, start + window_s)
+    record: dict[str, Any] = {
+        "index": index,
+        "scheduled_s": scheduled_s,
+        "submitted_s": submitted_s,
+        "admitted_s": admitted_s,
+        "ack_s": None,
+        "error_type": None,
+    }
+    accepted = False
+    try:
+        connection.request(
+            "POST",
+            "/v1/traces",
+            body,
+            {
+                "Content-Type": "application/x-protobuf",
+                "Authorization": f"Bearer {OTLP_TOKEN}",
+            },
+        )
+        response = connection.getresponse()
+        payload = response.read()
+        record["ack_s"] = time.monotonic() - start
+        accepted = response.status == 200
+        if accepted and payload:
+            ack = ExportTraceServiceResponse.FromString(payload)
+            accepted = ack.partial_success.rejected_spans == 0
+    except Exception as error:
+        record["error_type"] = type(error).__name__
+    finally:
+        connection.close()
+    record["http_started_s"] = connection.http_started_s
+    record["body_written_s"] = connection.body_written_s
+    # Offer timestamps end at actual socket write, not at response/ACK completion.
+    began = connection.http_started_s if connection.http_started_s is not None else admitted_s
+    written = connection.body_written_s if connection.body_written_s is not None else began
+    return Offer(index, scheduled_s, began, written, len(spans), len(body), accepted), record
+
+
 def query_rows(harness: CollectorHarness, sql: str, signal: str) -> list[dict[str, Any]]:
     assert harness.api is not None
     return harness.api.search(sql, signal, now_us() - 6 * 3600_000_000, now_us() + 60_000_000)
@@ -376,7 +452,14 @@ def snapshot_problems(samples: Sequence[dict[str, Any]], *, composed: bool) -> l
     for sample in samples:
         if sample["oom_killed"] or sample["restart_count"]:
             problems.append("collector_oom_or_restart")
-        for name in ("memory_current_bytes", "rss_bytes", "heap_alloc_bytes", "cpu_usage_ns"):
+        for name in (
+            "memory_current_bytes",
+            "rss_bytes",
+            "heap_alloc_bytes",
+            "cpu_usage_ns",
+            "throttled_ns",
+            "throttled_periods",
+        ):
             if sample[name] is None:
                 problems.append("missing_" + name)
         if sample["memory_limit_bytes"] != 256 * 1024 * 1024:
@@ -432,6 +515,46 @@ def ci_process(directory: Path, harness: CollectorHarness, image: str) -> Docker
     )
 
 
+@contextmanager
+def cohort_receipt(path: Path, receipt: dict[str, Any]) -> Iterator[None]:
+    receipt["status"] = "inconclusive"
+    failure: BaseException | None = None
+    try:
+        yield
+    except BaseException as error:
+        failure = error
+        receipt["status"] = "inconclusive"
+        receipt["failure_type"] = type(error).__name__
+        raise
+    else:
+        receipt["status"] = "passed_synthetic_envelope"
+    finally:
+        try:
+            write_json(path, receipt)
+        except BaseException as error:
+            receipt["status"] = "inconclusive"
+            if failure is None:
+                raise
+            failure.add_note("receipt_write_failed:" + type(error).__name__)
+
+
+def cleanup_steps(
+    actions: Sequence[Callable[[], object]],
+    receipt: dict[str, Any],
+    primary_failure: BaseException | None,
+) -> None:
+    failures = []
+    for action in actions:
+        try:
+            action()
+        except BaseException as error:
+            failures.append(error)
+    if failures:
+        receipt["cleanup_failure_types"] = [type(error).__name__ for error in failures]
+        if primary_failure is None:
+            raise failures[0]
+
+
 def run_cohort(directory: Path, *, composed: bool, base_ns: int, image: str) -> dict[str, Any]:
     directory.mkdir(parents=True)
     receipt: dict[str, Any] = {
@@ -444,9 +567,21 @@ def run_cohort(directory: Path, *, composed: bool, base_ns: int, image: str) -> 
         },
         "client_sdk_queue": asdict(API_SPAN_QUEUE),
     }
+    with cohort_receipt(directory / "receipt.json", receipt):
+        exercise_cohort(directory, composed=composed, base_ns=base_ns, image=image, receipt=receipt)
+    return receipt
+
+
+def exercise_cohort(
+    directory: Path, *, composed: bool, base_ns: int, image: str, receipt: dict[str, Any]
+) -> None:
     offers: dict[str, list[Offer]] = {"server": [], "client": []}
     samples: list[dict[str, Any]] = []
-    server: list[CapturedSpan] = []
+    batches = [server_batch(index, base_ns) for index in range(MAIN_BATCHES)]
+    server = [span for batch in batches for span in batch]
+    receipt["server_concurrency_limit"] = 4
+    receipt["server_http"] = []
+    receipt["server_dropped_slots"] = []
     errors: list[str] = []
     stopped = threading.Event()
     provider = TracerProvider(resource=Resource.create({"service.name": "goblinshift-api"}))
@@ -454,6 +589,7 @@ def run_cohort(directory: Path, *, composed: bool, base_ns: int, image: str) -> 
     provider.add_span_processor(SimpleSpanProcessor(memory))
     ci: DockerContainer | None = None
     watch: ConsumerWatch | None = None
+    primary_failure: BaseException | None = None
     try:
         with collector_runtime(directory / "collector", with_openobserve=True) as harness:
             container = harness.container.get_wrapped_container()
@@ -518,7 +654,7 @@ def run_cohort(directory: Path, *, composed: bool, base_ns: int, image: str) -> 
             sampler = threading.Thread(target=sample, daemon=True)
             sampler.start()
 
-            def produce(client: bool) -> None:
+            def produce_client() -> None:
                 try:
                     tracer = provider.get_tracer("goblinshift.composition.client")
                     for index in range(MAIN_BATCHES):
@@ -527,52 +663,85 @@ def run_cohort(directory: Path, *, composed: bool, base_ns: int, image: str) -> 
                         if time.monotonic() >= start + WINDOW_S:
                             break
                         began = time.monotonic() - start
-                        if client:
-                            batch = client_batch(index)
-                            parent = flow_batch(index, auxiliary=0, base_ns=base_ns)[0]
-                            context = trace.SpanContext(
-                                int(parent.key[0], 16),
-                                int(parent.key[1], 16),
-                                False,
-                                trace.TraceFlags(trace.TraceFlags.SAMPLED),
+                        batch = client_batch(index)
+                        parent = batches[index][0]
+                        context = trace.SpanContext(
+                            int(parent.key[0], 16),
+                            int(parent.key[1], 16),
+                            False,
+                            trace.TraceFlags(trace.TraceFlags.SAMPLED),
+                        )
+                        with trace.use_span(trace.NonRecordingSpan(context)):
+                            emit_client_observations(
+                                tracer,
+                                batch,
+                                user_hash=hashlib.sha256(
+                                    f"synthetic-account-{index % ACCOUNTS}".encode()
+                                ).hexdigest(),
                             )
-                            with trace.use_span(trace.NonRecordingSpan(context)):
-                                emit_client_observations(
-                                    tracer,
-                                    batch,
-                                    user_hash=hashlib.sha256(
-                                        f"synthetic-account-{index % ACCOUNTS}".encode()
-                                    ).hexdigest(),
-                                )
-                            count, size, accepted = 3, len(batch.model_dump_json().encode()), True
-                        else:
-                            spans = server_batch(index, base_ns)
-                            size = len(encode_spans(spans))
-                            accepted = harness.post(spans) == 200
-                            server.extend(spans)
-                            count = len(spans)
-                        offers["client" if client else "server"].append(
+                        offers["client"].append(
                             Offer(
                                 index,
                                 scheduled,
                                 began,
                                 time.monotonic() - start,
-                                count,
-                                size,
-                                accepted,
+                                3,
+                                len(batch.model_dump_json().encode()),
+                                True,
                             )
                         )
                 except Exception as error:
-                    errors.append(("client_" if client else "server_") + type(error).__name__)
+                    errors.append("client_" + type(error).__name__)
+
+            def produce_server() -> None:
+                admission = threading.BoundedSemaphore(4)
+
+                def send(
+                    index: int, scheduled: float, submitted: float
+                ) -> tuple[Offer, dict[str, Any]]:
+                    try:
+                        return send_server_request(
+                            harness.address,
+                            batches[index],
+                            index=index,
+                            scheduled_s=scheduled,
+                            submitted_s=submitted,
+                            start=start,
+                            window_s=WINDOW_S,
+                        )
+                    finally:
+                        admission.release()
+
+                try:
+                    with ThreadPoolExecutor(max_workers=4) as requests:
+                        pending = []
+                        for index in range(MAIN_BATCHES):
+                            scheduled = index * WINDOW_S / MAIN_BATCHES
+                            time.sleep(max(0, start + scheduled - time.monotonic()))
+                            if time.monotonic() >= start + WINDOW_S:
+                                break
+                            if not admission.acquire(blocking=False):
+                                receipt["server_dropped_slots"].append(index)
+                                continue
+                            pending.append(
+                                requests.submit(send, index, scheduled, time.monotonic() - start)
+                            )
+                        # ACKs can finish after the offer window; no new offer is made here.
+                        for future in pending:
+                            offer, record = future.result()
+                            offers["server"].append(offer)
+                            receipt["server_http"].append(record)
+                except Exception as error:
+                    errors.append("server_" + type(error).__name__)
 
             with observe_logs(harness) as captured_logs:
-                producers = [threading.Thread(target=produce, args=(False,))]
+                producers = [threading.Thread(target=produce_server)]
                 if composed:
-                    producers.append(threading.Thread(target=produce, args=(True,)))
+                    producers.append(threading.Thread(target=produce_client))
                 for producer in producers:
                     producer.start()
                 for producer in producers:
-                    producer.join(timeout=WINDOW_S + 15)
+                    producer.join(timeout=WINDOW_S + 25)
                     assert not producer.is_alive(), "producer did not finish"
                 time.sleep(max(0, start + WINDOW_S - time.monotonic()))
                 receipt["drain_started_utc_s"] = time.time()
@@ -683,8 +852,29 @@ def run_cohort(directory: Path, *, composed: bool, base_ns: int, image: str) -> 
                 # Variable-sized server sentinels are checked separately from the 1200 cadence.
                 normalized = [replace(offer, count=1) for offer in offers["server"]]
                 assert not cadence_problems(
-                    normalized, batches=MAIN_BATCHES, batch_size=1, window_s=WINDOW_S
+                    normalized,
+                    batches=MAIN_BATCHES,
+                    batch_size=1,
+                    window_s=WINDOW_S,
                 )
+                assert not receipt["server_dropped_slots"]
+                assert all(
+                    row["http_started_s"] is not None
+                    and row["ack_s"] is not None
+                    and row["error_type"] is None
+                    for row in receipt["server_http"]
+                )
+                timeline = sorted(
+                    event
+                    for row in receipt["server_http"]
+                    for event in ((row["submitted_s"], 1), (row["ack_s"], -1))
+                )
+                in_flight = peak = 0
+                for _, change in timeline:
+                    in_flight += change
+                    peak = max(peak, in_flight)
+                receipt["server_peak_admitted"] = peak
+                assert 0 < peak <= 4
                 if composed:
                     assert not cadence_problems(
                         offers["client"], batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S
@@ -748,31 +938,34 @@ def run_cohort(directory: Path, *, composed: bool, base_ns: int, image: str) -> 
                 receipt["external_consumers"] = watch.external_consumers()
                 assert watch.coverage.state == "complete"
                 watch = None
-                receipt["status"] = "passed_synthetic_envelope"
     except BaseException as error:
-        receipt["failure_type"] = type(error).__name__
+        primary_failure = error
         raise
     finally:
         stopped.set()
+        actions: list[Callable[[], object]] = []
         if "sampler" in locals():
-            sampler.join(timeout=5)
+            actions.append(lambda: sampler.join(timeout=5))
         if watch is not None:
-            watch.finish()
-            receipt["consumer_coverage"] = asdict(watch.coverage)
-            receipt["external_consumers"] = watch.external_consumers()
-        provider.shutdown()
+
+            def close_watch() -> None:
+                assert watch is not None
+                watch.finish()
+                receipt["consumer_coverage"] = asdict(watch.coverage)
+                receipt["external_consumers"] = watch.external_consumers()
+
+            actions.append(close_watch)
+        actions.append(provider.shutdown)
         if ci is not None:
             wrapped = ci.get_wrapped_container()
-            logs = wrapped.logs()
-            (directory / "ci-process.log").write_bytes(logs)
-            ci.stop()
+            actions.append(lambda: (directory / "ci-process.log").write_bytes(wrapped.logs()))
+            actions.append(ci.stop)
         receipt["offers"] = {
             name: [asdict(offer) for offer in values] for name, values in offers.items()
         }
         receipt["collector_samples"] = samples
         receipt["errors"] = errors
-        write_json(directory / "receipt.json", receipt)
-    return receipt
+        cleanup_steps(actions, receipt, primary_failure)
 
 
 def test_envelope_respects_account_quota_and_real_ci_codec() -> None:
@@ -810,6 +1003,134 @@ def test_cadence_rejects_underload_and_drain_compensation(fault: str) -> None:
 
 def test_missing_pipeline_evidence_is_not_zero() -> None:
     assert snapshot_problems([], composed=True) == ["missing_collector_samples"]
+
+
+def test_context_exit_failure_cannot_publish_passed_receipt(tmp_path: Path) -> None:
+    @contextmanager
+    def failing_exit() -> Iterator[None]:
+        yield
+        raise RuntimeError("synthetic context exit")
+
+    receipt: dict[str, Any] = {}
+    target = tmp_path / "receipt.json"
+    with (
+        pytest.raises(RuntimeError, match="context exit"),
+        cohort_receipt(target, receipt),
+        failing_exit(),
+    ):
+        receipt["all_assertions_completed"] = True
+    saved = json.loads(target.read_text())
+    assert saved["status"] == "inconclusive"
+    assert saved["failure_type"] == "RuntimeError"
+
+
+@pytest.mark.parametrize("primary_fails", [False, True])
+def test_cleanup_failure_is_recorded_without_masking_primary(
+    primary_fails: bool, tmp_path: Path
+) -> None:
+    receipt: dict[str, Any] = {}
+    completed = []
+
+    def cleanup_failure() -> None:
+        raise RuntimeError("synthetic cleanup")
+
+    primary = ValueError("synthetic primary") if primary_fails else None
+    expected = ValueError if primary_fails else RuntimeError
+    target = tmp_path / "receipt.json"
+    with pytest.raises(expected), cohort_receipt(target, receipt):
+        try:
+            if primary is not None:
+                raise primary
+        finally:
+            cleanup_steps([cleanup_failure, lambda: completed.append(True)], receipt, primary)
+    saved = json.loads(target.read_text())
+    assert completed == [True]
+    assert saved["status"] == "inconclusive"
+    assert saved["failure_type"] == expected.__name__
+    assert saved["cleanup_failure_types"] == ["RuntimeError"]
+
+
+def test_receipt_write_failure_does_not_mask_original(tmp_path: Path) -> None:
+    with (
+        pytest.raises(ValueError, match="original") as captured,
+        cohort_receipt(tmp_path / "missing" / "receipt.json", {}),
+    ):
+        raise ValueError("original")
+    assert captured.value.__notes__ == ["receipt_write_failed:FileNotFoundError"]
+
+
+@pytest.mark.parametrize("missing", ["throttled_ns", "throttled_periods"])
+def test_missing_throttling_is_inconclusive_while_measured_zero_is_valid(missing: str) -> None:
+    sample: dict[str, Any] = {
+        "oom_killed": False,
+        "restart_count": 0,
+        "memory_limit_bytes": 268435456,
+        "memory_current_bytes": 1,
+        "rss_bytes": 1,
+        "heap_alloc_bytes": 1,
+        "cpu_usage_ns": 0,
+        "throttled_ns": 0,
+        "throttled_periods": 0,
+        "signals": {
+            "traces": {
+                "accepted": 0,
+                "refused": 0,
+                "sent": 0,
+                "queue_size": 0,
+                "queue_capacity": 1024,
+                "in_flight": 0,
+                "send_failed": None,
+                "enqueue_failed": None,
+            }
+        },
+    }
+    assert snapshot_problems([sample], composed=False) == []
+    sample[missing] = None
+    assert snapshot_problems([sample], composed=False) == ["missing_" + missing]
+
+
+def test_offer_window_is_distinct_from_real_http_ack_wait() -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, _format: str, *_args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            time.sleep(0.2)
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            start = time.monotonic()
+            offer, record = send_server_request(
+                ("127.0.0.1", server.server_port),
+                server_batch(1, time.time_ns()),
+                index=0,
+                scheduled_s=0,
+                submitted_s=0,
+                start=start,
+                window_s=0.1,
+            )
+            assert cadence_problems([offer], batches=1, batch_size=17, window_s=0.1) == []
+            assert 0 <= record["submitted_s"] <= record["admitted_s"] <= record["http_started_s"]
+            assert record["body_written_s"] < 0.1 < record["ack_s"]
+            closed, refused = send_server_request(
+                ("127.0.0.1", server.server_port),
+                server_batch(1, time.time_ns()),
+                index=1,
+                scheduled_s=0.1,
+                submitted_s=0.2,
+                start=start,
+                window_s=0.1,
+            )
+            assert not closed.accepted and refused["http_started_s"] is None
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
 
 
 @pytest.fixture(scope="session")
