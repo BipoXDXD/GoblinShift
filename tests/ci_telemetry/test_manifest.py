@@ -50,3 +50,12 @@ def test_ci_healthcheck_only_observes_pid_one_and_limits_stay_at_2560m() -> None
             if item["restart"] != "no"
         )
     assert total == 2560
+
+
+def test_large_allocation_policy_is_fixed_only_for_ci_sidecar() -> None:
+    assert service()["environment"] == {"MALLOC_MMAP_THRESHOLD_": "131072"}
+    for filename in ("app.json", "infra.json"):
+        data = json.loads((ROOT / "deploy/coolify" / filename).read_text())
+        for name, item in data["services"].items():
+            if name != "ci-telemetry":
+                assert "MALLOC_MMAP_THRESHOLD_" not in item.get("environment", {})

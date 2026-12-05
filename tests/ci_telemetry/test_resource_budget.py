@@ -1,4 +1,4 @@
-"""Real Linux app-image gate; requires the coordinator's exclusive Docker window."""
+"""Real Linux app-image gate; requires coordinated memory admission and monitoring."""
 
 import hashlib
 import json
@@ -37,6 +37,10 @@ def test_app_image_under_sidecar_limits_and_adversarial_workload(tmp_path: Path)
     volume, container, initializer = key + "-state", key + "-probe", key + "-init"
     image = os.environ.get("GS_CI_RESOURCE_IMAGE", key + ":app")
     evidence: dict[str, Any] = {"image": image, "volume": volume, "container": container}
+    allocator_environment = json.loads((ROOT / "deploy/coolify/app.json").read_text())["services"][
+        "ci-telemetry"
+    ]["environment"]
+    assert allocator_environment == {"MALLOC_MMAP_THRESHOLD_": "131072"}
     expected_source = {
         path.name: hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted((ROOT / "src/goblinshift/entrypoints/ci_telemetry").glob("*.py"))
@@ -122,6 +126,8 @@ def test_app_image_under_sidecar_limits_and_adversarial_workload(tmp_path: Path)
                 "--log-opt=max-size=1m",
                 "--log-opt=max-file=2",
                 "--stop-timeout=10",
+                "--env",
+                "MALLOC_MMAP_THRESHOLD_=" + allocator_environment["MALLOC_MMAP_THRESHOLD_"],
                 "--mount",
                 f"type=volume,src={volume},dst={STATE_DIR}",
                 "--mount",
@@ -157,6 +163,11 @@ def test_app_image_under_sidecar_limits_and_adversarial_workload(tmp_path: Path)
         assert limits["Memory"] == 64 * 1024 * 1024 and limits["NanoCpus"] == 100000000
         assert limits["PidsLimit"] == 32 and limits["ReadonlyRootfs"] is True
         assert details["Config"]["User"] == "10001:10001"
+        effective_environment = dict(item.split("=", 1) for item in details["Config"]["Env"])
+        assert (
+            effective_environment["MALLOC_MMAP_THRESHOLD_"]
+            == allocator_environment["MALLOC_MMAP_THRESHOLD_"]
+        )
         assert metrics["peak_rss_bytes"] <= 42 * 1024 * 1024
         assert 0 < metrics["child_peak_rss_bytes"] <= 42 * 1024 * 1024
         assert metrics["cgroup_peak_bytes"] <= 64 * 1024 * 1024
