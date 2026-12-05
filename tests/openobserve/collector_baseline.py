@@ -15,6 +15,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from math import isfinite
@@ -100,6 +101,7 @@ FLOW_SCENARIOS = {"flow_no_aux", "flow_aux", "error_majority"}
 FLOW_RATE_HZ = 20
 FLOW_WINDOW_S = 60.0
 FLOW_EVENTS = 1200
+FLOW_MAX_IN_FLIGHT = 4
 # Um slot de oferta (50 ms), ~0,083% da janela; não é uma taxa menor substituta.
 FLOW_SLOT_S = 1 / FLOW_RATE_HZ
 FLOW_NUMERIC_EPSILON_S = 1e-6
@@ -152,6 +154,33 @@ class ConsumerCoverage:
 
 
 @dataclass
+class FlowAttempt:
+    submission_started_s: float
+    wire_completed_s: float | None = None
+    ack_completed_s: float | None = None
+    status_code: int | None = None
+
+
+@dataclass
+class FlowOffer:
+    index: int
+    scheduled_s: float
+    prepared_s: float
+    submitted_s: float
+    started_s: float | None = None
+    attempts: list[FlowAttempt] = field(default_factory=list)
+    error_code: str | None = None
+
+
+@dataclass
+class _FlowJob:
+    offer: FlowOffer
+    spans: tuple[CapturedSpan, ...]
+    accepted: bool = False
+    body_bytes: int = 0
+
+
+@dataclass
 class RoundResult:
     scenario: str
     round: int
@@ -182,6 +211,15 @@ class RoundResult:
     offered_events: int = 0
     offered_duration_s: float = 0
     max_schedule_lateness_s: float = 0
+    flow_offers: list[FlowOffer] = field(default_factory=list)
+    flow_in_flight_peak: int = 0
+    flow_admission_rejections: int = 0
+    offer_started_s: float | None = None
+    offer_closed_s: float | None = None
+    last_wire_completed_s: float | None = None
+    last_ack_completed_s: float | None = None
+    drain_started_s: float | None = None
+    time_to_backend_after_offer_s: float | None = None
     late_arrival_s: float | None = None
     filesystem_metrics_observed: bool | None = None
     actual_limits: dict[str, int] = field(default_factory=dict)
@@ -206,7 +244,7 @@ class SamplingDecision:
 
 @dataclass
 class BaselineReport:
-    schema_version: int = 1
+    schema_version: int = 2
     state: State = "error"
     started_at_utc: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     source: dict[str, Any] = field(default_factory=dict)
@@ -282,7 +320,7 @@ def _deficit(result: RoundResult) -> bool:
 
 def _workload_demonstrated(result: RoundResult) -> bool:
     duration, lateness = result.offered_duration_s, result.max_schedule_lateness_s
-    return (
+    if not (
         result.offered_events == FLOW_EVENTS
         and isfinite(duration)
         and isfinite(lateness)
@@ -290,7 +328,59 @@ def _workload_demonstrated(result: RoundResult) -> bool:
         <= duration
         <= FLOW_WINDOW_S + FLOW_SLOT_S + FLOW_NUMERIC_EPSILON_S
         and 0 <= lateness <= FLOW_SLOT_S + FLOW_NUMERIC_EPSILON_S
-    )
+        and result.flow_admission_rejections == 0
+        and 1 <= result.flow_in_flight_peak <= FLOW_MAX_IN_FLIGHT
+        and len(result.flow_offers) == FLOW_EVENTS
+    ):
+        return False
+    start, closed = result.offer_started_s, result.offer_closed_s
+    if (
+        start is None
+        or closed is None
+        or not isfinite(start)
+        or not isfinite(closed)
+        or abs(closed - start - duration) > FLOW_NUMERIC_EPSILON_S
+    ):
+        return False
+    measured = []
+    for index, offer in enumerate(result.flow_offers):
+        if (
+            offer.index != index
+            or offer.error_code is not None
+            or offer.started_s is None
+            or not isfinite(offer.scheduled_s)
+            or not offer.attempts
+            or offer.attempts[-1].status_code != 200
+            or any(a.status_code not in {429, 503} for a in offer.attempts[:-1])
+            or abs(offer.scheduled_s - (start + index / FLOW_RATE_HZ)) > FLOW_NUMERIC_EPSILON_S
+        ):
+            return False
+        previous = offer.scheduled_s
+        for stamp in (offer.prepared_s, offer.submitted_s, offer.started_s):
+            if not isfinite(stamp) or stamp + FLOW_NUMERIC_EPSILON_S < previous:
+                return False
+            previous = stamp
+        for attempt in offer.attempts:
+            if attempt.status_code not in {200, 429, 503}:
+                return False
+            for observed in (
+                attempt.submission_started_s,
+                attempt.wire_completed_s,
+                attempt.ack_completed_s,
+            ):
+                if (
+                    observed is None
+                    or not isfinite(observed)
+                    or observed + FLOW_NUMERIC_EPSILON_S < previous
+                ):
+                    return False
+                previous = observed
+        first_wire = offer.attempts[0].wire_completed_s
+        assert first_wire is not None
+        if first_wire > closed + FLOW_NUMERIC_EPSILON_S:
+            return False
+        measured.append(max(0, first_wire - offer.scheduled_s))
+    return abs(max(measured) - lateness) <= FLOW_NUMERIC_EPSILON_S
 
 
 def _coverage_valid(coverage: ConsumerCoverage | None) -> bool:
@@ -333,7 +423,9 @@ def _round_coverage_valid(result: RoundResult) -> bool:
     if end - start + FLOW_NUMERIC_EPSILON_S < max(required, result.drain_s):
         return False
     if sum(result.expected.values()):
-        last = result.last_ingress_monotonic_s
+        last = result.drain_started_s
+        if last is None:
+            last = result.last_ingress_monotonic_s
         return (
             last is not None
             and start <= last <= end
@@ -1003,6 +1095,129 @@ def _send(
         time.sleep(0.5)
 
 
+def _post_flow_job(harness: CollectorHarness, job: _FlowJob) -> _FlowJob:
+    """Estado restrito a um job; retries conservam IDs e a política de _send."""
+    offer = job.offer
+    offer.started_s = time.monotonic()
+    try:
+        job.body_bytes = len(encode_spans(job.spans))
+        if job.body_bytes >= MAX_BODY:
+            offer.error_code = "flow_body_invalid"
+            return job
+        deadline = time.monotonic() + 60
+        while True:
+            attempt = FlowAttempt(time.monotonic())
+            offer.attempts.append(attempt)
+
+            def written(stamp: float, current: FlowAttempt = attempt) -> None:
+                if current.wire_completed_s is not None:
+                    raise RuntimeError("duplicate_wire_callback")
+                current.wire_completed_s = stamp
+
+            status = harness.post(job.spans, on_wire=written)
+            attempt.ack_completed_s = time.monotonic()
+            attempt.status_code = status
+            job.accepted = status == 200
+            if attempt.wire_completed_s is None:
+                offer.error_code = "flow_wire_missing"
+                return job
+            if status == 200:
+                return job
+            if status not in {429, 503}:
+                offer.error_code = "flow_unexpected_status"
+                return job
+            if time.monotonic() >= deadline:
+                offer.error_code = "ingress_backpressure_timeout"
+                return job
+            time.sleep(0.5)
+    except Exception:
+        # Mensagens arbitrárias podem conter credenciais ou corpo HTTP.
+        offer.error_code = "flow_post_failed"
+        return job
+
+
+def _execute_flow(
+    harness: CollectorHarness, result: RoundResult, expected: list[CapturedSpan], base_ns: int
+) -> None:
+    started = time.monotonic()
+    result.offer_started_s = started
+    failed = result.scenario == "error_majority"
+    auxiliary = 0 if result.scenario == "flow_no_aux" else 16
+    pending: set[Future[_FlowJob]] = set()
+    completed: list[_FlowJob] = []
+    admission_error = False
+    # O limite inclui jobs esperando worker: nunca há mais de quatro submissões
+    # pendentes, apesar da fila interna do executor não impor um cap próprio.
+    with ThreadPoolExecutor(max_workers=FLOW_MAX_IN_FLIGHT) as executor:
+        for index in range(FLOW_EVENTS):
+            scheduled = started + index / FLOW_RATE_HZ
+            time.sleep(max(0, scheduled - time.monotonic()))
+            done = {future for future in pending if future.done()}
+            pending.difference_update(done)
+            completed.extend(future.result() for future in done)
+            if any(job.offer.error_code for job in completed):
+                break
+            if len(pending) == FLOW_MAX_IN_FLIGHT:
+                result.flow_admission_rejections += 1
+                admission_error = True
+                break
+            spans = flow_batch(index, auxiliary=auxiliary, failed=failed, base_ns=base_ns)
+            if failed and index % 60 == 0:
+                spans.append(
+                    _span(9_000_000 + index, "future.producer", {"main": False}, base_ns=base_ns)
+                )
+            prepared = time.monotonic()
+            offer = FlowOffer(index, scheduled, prepared, time.monotonic())
+            pending.add(executor.submit(_post_flow_job, harness, _FlowJob(offer, tuple(spans))))
+            result.flow_in_flight_peak = max(result.flow_in_flight_peak, len(pending))
+        else:
+            time.sleep(max(0, started + FLOW_WINDOW_S - time.monotonic()))
+        # Registrar antes de join/ACK: jobs tardios não prolongam a janela pelo ACK.
+        closed = time.monotonic()
+    completed.extend(future.result() for future in pending)
+    completed.sort(key=lambda job: job.offer.index)
+    result.flow_offers = [job.offer for job in completed]
+    first_wires = [
+        (job.offer, job.offer.attempts[0].wire_completed_s)
+        for job in completed
+        if job.offer.attempts and job.offer.attempts[0].wire_completed_s is not None
+    ]
+    all_wires = [
+        attempt.wire_completed_s
+        for job in completed
+        for attempt in job.offer.attempts
+        if attempt.wire_completed_s is not None
+    ]
+    all_acks = [
+        attempt.ack_completed_s
+        for job in completed
+        for attempt in job.offer.attempts
+        if attempt.ack_completed_s is not None
+    ]
+    result.offered_events = len(first_wires)
+    result.offer_closed_s = max([closed, *(stamp for _, stamp in first_wires)])
+    result.offered_duration_s = result.offer_closed_s - started
+    result.max_schedule_lateness_s = max(
+        (max(0, stamp - offer.scheduled_s) for offer, stamp in first_wires), default=0
+    )
+    result.last_wire_completed_s = max(all_wires, default=None)
+    result.last_ack_completed_s = max(all_acks, default=None)
+    result.last_ingress_monotonic_s = result.last_ack_completed_s
+    for job in completed:
+        result.ingress_serialized_bytes += job.body_bytes * len(job.offer.attempts)
+        for attempt in job.offer.attempts:
+            if attempt.status_code in {429, 503}:
+                result.refused_ingress += len(job.spans)
+                result.refused_requests += 1
+        if job.accepted:
+            expected.extend(job.spans)
+    result.expected = _counts() | dict(Counter(classify_span(span) for span in expected))
+    if admission_error:
+        raise RuntimeError("flow_admission_full")
+    if any(job.offer.error_code for job in completed):
+        raise RuntimeError("flow_job_failed")
+
+
 def _execute_scenario(
     h: CollectorHarness, r: RoundResult, expected: list[CapturedSpan], base_ns: int | None = None
 ) -> None:
@@ -1042,22 +1257,7 @@ def _execute_scenario(
         )
         _send(h, spans, r, expected)
     elif r.scenario in FLOW_SCENARIOS:
-        failed = r.scenario == "error_majority"
-        auxiliary = 0 if r.scenario == "flow_no_aux" else 16
-        started = time.monotonic()
-        for index in range(FLOW_EVENTS):
-            scheduled = started + index / FLOW_RATE_HZ
-            time.sleep(max(0, scheduled - time.monotonic()))
-            r.max_schedule_lateness_s = max(r.max_schedule_lateness_s, time.monotonic() - scheduled)
-            spans = flow_batch(index, auxiliary=auxiliary, failed=failed, base_ns=base_ns)
-            if failed and index % 60 == 0:
-                spans.append(
-                    _span(9_000_000 + index, "future.producer", {"main": False}, base_ns=base_ns)
-                )
-            _send(h, spans, r, expected)
-            r.offered_events += 1
-        time.sleep(max(0, started + FLOW_WINDOW_S - time.monotonic()))
-        r.offered_duration_s = time.monotonic() - started
+        _execute_flow(h, r, expected, base_ns)
     elif r.scenario == "large_batch":
         spans = [
             _span(
@@ -1239,7 +1439,14 @@ def _run_round(result: RoundResult, directory: Path, *, base_ns: int | None = No
             _execute_scenario(harness, result, expected, base_ns)
             result.expected = _counts() | dict(Counter(classify_span(s) for s in expected))
             generated = {s.key: s for s in expected}
-            drain_started = result.last_ingress_monotonic_s or time.monotonic()
+            drain_started = (
+                result.offer_closed_s
+                if result.scenario in FLOW_SCENARIOS and result.offer_closed_s is not None
+                else result.last_ingress_monotonic_s
+            )
+            if drain_started is None:
+                drain_started = time.monotonic()
+            result.drain_started_s = drain_started
             wait_until(
                 lambda: (
                     True if set(generated).issubset({s.key for s in harness.received()}) else None
@@ -1277,7 +1484,13 @@ def _run_round(result: RoundResult, directory: Path, *, base_ns: int | None = No
                     90,
                 )
                 result.backend_query_latency_s = time.monotonic() - query_started
-            result.time_to_backend_after_last_ingress_s = time.monotonic() - drain_started
+            backend_observed = time.monotonic()
+            if result.last_ingress_monotonic_s is not None:
+                result.time_to_backend_after_last_ingress_s = (
+                    backend_observed - result.last_ingress_monotonic_s
+                )
+            if result.offer_closed_s is not None:
+                result.time_to_backend_after_offer_s = backend_observed - result.offer_closed_s
             actual = harness.received()
             unique = {s.key: s for s in actual}
             for key, span in generated.items():

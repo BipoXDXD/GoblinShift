@@ -4,14 +4,16 @@ import hashlib
 import json
 import platform
 import shutil
+import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from testcontainers.core.container import Reaper
@@ -19,6 +21,298 @@ from testcontainers.core.container import Reaper
 from tests.openobserve import collector_baseline as baseline
 from tests.openobserve.collector_harness import CapturedSpan, encode_spans
 from tests.openobserve.test_collector_harness import synthetic_span
+
+
+class _FlowClock:
+    """Relógio controlado; workers reais só aguardam eventos, nunca tempo virtual."""
+
+    def __init__(self, profile: str) -> None:
+        self.now = 0.0
+        self.profile = profile
+        self.main = threading.get_ident()
+        self.condition = threading.Condition()
+        self.futures: dict[int, Any] = {}
+        self.requests: dict[int, dict[str, Any]] = {}
+        self.captured: list[CapturedSpan] = []
+        self.original_pool = ThreadPoolExecutor
+
+    def ready(self) -> None:
+        with self.condition:
+            assert self.condition.wait_for(
+                lambda: all(i in self.requests or f.done() for i, f in self.futures.items()), 5
+            )
+
+    def advance(self, target: float) -> None:
+        self.ready()
+        events = sorted(
+            (request[kind], order, index, kind)
+            for index, request in self.requests.items()
+            for order, kind in enumerate(("wire", "ack"))
+            if not request[kind + "_done"] and request[kind] <= target
+        )
+        for stamp, _order, index, kind in events:
+            self.now = stamp
+            request = self.requests[index]
+            request[kind + "_done"] = True
+            if kind == "wire":
+                self.captured.extend(request["spans"])
+                if request["observer"] is not None:
+                    request["observer"](stamp)
+            else:
+                request["released"].set()
+                self.futures[index].result(timeout=5)
+        self.now = target
+
+    def sleep(self, seconds: float) -> None:
+        assert threading.get_ident() == self.main
+        self.advance(self.now + seconds)
+
+    def post(self, spans: list[CapturedSpan], *, on_wire: Any = None) -> int:
+        index = (int(spans[0].key[1], 16) - 1_000_000) // 100
+        delay = 0.001
+        if (self.profile == "mid_ack" and index == 600) or (
+            self.profile == "final_ack" and index == 1199
+        ):
+            delay = 0.1317
+        elif self.profile == "final_ack_short" and index == 1199:
+            delay = 0.0896
+        elif self.profile == "full":
+            delay = 0.250
+        preparation = 0.080 if self.profile == "prewire" and index == 1199 else 0
+        if threading.get_ident() == self.main:  # reproduz o gerador serial anterior
+            self.now += preparation
+            self.captured.extend(spans)
+            if on_wire is not None:
+                on_wire(self.now)
+            self.now += delay
+            return 200
+        if self.profile == "failure" and index == 2:
+            raise OSError("private detail must not enter report")
+        released = threading.Event()
+        with self.condition:
+            self.requests[index] = {
+                "wire": self.now + preparation,
+                "ack": self.now + preparation + delay,
+                "wire_done": False,
+                "ack_done": False,
+                "observer": on_wire,
+                "spans": spans,
+                "released": released,
+            }
+            self.condition.notify_all()
+        assert released.wait(5)
+        return 200
+
+    def pool(self, *, max_workers: int) -> Any:
+        assert max_workers == 4
+        clock = self
+
+        class Pool:
+            def __init__(self) -> None:
+                self.executor = clock.original_pool(max_workers=max_workers)
+
+            def __enter__(self) -> Any:
+                return self
+
+            def submit(self, function: Any, harness: Any, job: Any) -> Any:
+                future = self.executor.submit(function, harness, job)
+                clock.futures[job.offer.index] = future
+
+                def done(_future: Any) -> None:
+                    with clock.condition:
+                        clock.condition.notify_all()
+
+                future.add_done_callback(done)
+                return future
+
+            def __exit__(self, *_args: object) -> None:
+                clock.ready()
+                while any(not f.done() for f in clock.futures.values()):
+                    pending = [
+                        request[kind]
+                        for request in clock.requests.values()
+                        for kind in ("wire", "ack")
+                        if not request[kind + "_done"]
+                    ]
+                    assert pending
+                    clock.advance(min(pending))
+                self.executor.shutdown(wait=True)
+
+        return Pool()
+
+
+@pytest.mark.parametrize("scenario", ["flow_no_aux", "flow_aux", "error_majority"])
+@pytest.mark.parametrize("profile", ["fast", "mid_ack", "final_ack_short", "final_ack", "prewire"])
+def test_flow_separa_preparacao_wire_e_ack_sem_relaxar_cadencia(
+    monkeypatch: Any, scenario: str, profile: str
+) -> None:
+    clock = _FlowClock(profile)
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
+    monkeypatch.setattr(baseline, "ThreadPoolExecutor", clock.pool, raising=False)
+    row = baseline.RoundResult(scenario, 1)
+    expected: list[CapturedSpan] = []
+    baseline._execute_scenario(cast(Any, clock), row, expected, base_ns=123_000_000_000)
+    assert row.offered_events == 1200
+    assert len(expected) == sum(baseline.EXPECTED_COUNTS[scenario])
+    assert {s.key for s in clock.captured} == {s.key for s in expected}
+    assert encode_spans(clock.captured) == encode_spans(expected)
+    if profile == "prewire":
+        assert row.max_schedule_lateness_s == pytest.approx(0.080)
+        assert not baseline._workload_demonstrated(row)
+    else:
+        assert row.offered_duration_s == pytest.approx(60)
+        assert row.max_schedule_lateness_s == pytest.approx(0)
+        assert baseline._workload_demonstrated(row)
+    assert row.flow_in_flight_peak <= 4
+    assert len(row.flow_offers) == 1200
+    assert row.last_ack_completed_s == pytest.approx(max(r["ack"] for r in clock.requests.values()))
+    if profile == "final_ack":
+        assert row.last_ack_completed_s == pytest.approx(60.0817)
+        assert row.offer_closed_s == pytest.approx(60)
+
+
+@pytest.mark.parametrize("profile", ["full", "failure"])
+def test_flow_falta_de_slot_ou_falha_nao_oferece_durante_drenagem(
+    monkeypatch: Any, profile: str
+) -> None:
+    clock = _FlowClock(profile)
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
+    monkeypatch.setattr(baseline, "ThreadPoolExecutor", clock.pool, raising=False)
+    row = baseline.RoundResult("flow_aux", 1)
+    with pytest.raises(RuntimeError, match=r"flow_admission_full|flow_job_failed"):
+        baseline._execute_scenario(cast(Any, clock), row, [], base_ns=123_000_000_000)
+    assert 0 < row.offered_events < 1200
+    assert row.flow_in_flight_peak <= 4
+    assert not baseline._workload_demonstrated(row)
+    assert len(clock.futures) == (4 if profile == "full" else 3)
+    assert "private detail" not in json.dumps(asdict(row))
+
+
+def _flow_fixture(row: baseline.RoundResult, duration: float = 60, lateness: float = 0) -> None:
+    row.offer_started_s = 2
+    row.offer_closed_s = 2 + duration
+    row.offered_events = 1200
+    row.offered_duration_s = duration
+    row.max_schedule_lateness_s = lateness
+    row.flow_in_flight_peak = 2
+    row.flow_offers = [
+        baseline.FlowOffer(
+            index,
+            scheduled := 2 + index / 20,
+            scheduled,
+            scheduled,
+            scheduled,
+            [
+                baseline.FlowAttempt(
+                    scheduled, scheduled + lateness, scheduled + lateness + 0.001, 200
+                )
+            ],
+        )
+        for index in range(1200)
+    ]
+    row.last_wire_completed_s = 61.95 + lateness
+    row.last_ack_completed_s = 61.951 + lateness
+    row.last_ingress_monotonic_s = row.last_ack_completed_s
+    row.drain_started_s = row.offer_closed_s
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "wire_missing",
+        "ack_missing",
+        "wire_late",
+        "wire_before_submission",
+        "scheduled_nan",
+        "index",
+        "peak",
+        "admission",
+    ],
+)
+def test_guard_confere_timestamps_e_admissao_sem_confiar_so_no_resumo(mutation: str) -> None:
+    row = baseline.RoundResult("flow_aux", 1)
+    _flow_fixture(row)
+    assert baseline._workload_demonstrated(row)
+    last = row.flow_offers[-1]
+    if mutation == "wire_missing":
+        last.attempts[0].wire_completed_s = None
+    elif mutation == "ack_missing":
+        last.attempts[0].ack_completed_s = None
+    elif mutation == "wire_late":
+        last.attempts[0].wire_completed_s = last.scheduled_s + 0.080
+        last.attempts[0].ack_completed_s = last.scheduled_s + 0.081
+        row.offer_closed_s = 62.031
+        row.offered_duration_s = 60.031
+        # O resumo falsamente saudável não pode ocultar o timestamp wire tardio.
+        assert row.max_schedule_lateness_s == 0
+    elif mutation == "wire_before_submission":
+        last.attempts[0].wire_completed_s = last.scheduled_s - 1
+    elif mutation == "scheduled_nan":
+        last.scheduled_s = float("nan")
+    elif mutation == "index":
+        last.index = 0
+    elif mutation == "peak":
+        row.flow_in_flight_peak = 5
+    else:
+        row.flow_admission_rejections = 1
+    assert not baseline._workload_demonstrated(row)
+
+
+def test_job_retry_conserva_ids_corpo_intervalo_e_status(monkeypatch: Any) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    bodies: list[bytes] = []
+    statuses = iter((503, 429, 200))
+
+    class Harness:
+        def post(self, spans: list[CapturedSpan], *, on_wire: Any) -> int:
+            bodies.append(encode_spans(spans))
+            on_wire(clock[0])
+            clock[0] += 0.01
+            return next(statuses)
+
+    spans = tuple(baseline.flow_batch(0, auxiliary=16, base_ns=123_000_000_000))
+    offer = baseline.FlowOffer(0, 0, 0, 0)
+    job = baseline._post_flow_job(cast(Any, Harness()), baseline._FlowJob(offer, spans))
+    assert job.accepted and offer.error_code is None
+    assert [a.status_code for a in offer.attempts] == [503, 429, 200]
+    assert len(bodies) == 3 and len(set(bodies)) == 1
+    assert waits == [0.5, 0.5]
+    assert all(
+        a.wire_completed_s is not None and a.ack_completed_s is not None for a in offer.attempts
+    )
+
+
+@pytest.mark.parametrize("failure", ["missing_wire", "before_wire", "after_wire"])
+def test_job_sem_wire_ou_ack_preserva_ausencia_e_fica_inconclusivo(failure: str) -> None:
+    class Harness:
+        def post(self, _spans: object, *, on_wire: Any) -> int:
+            if failure == "missing_wire":
+                return 200
+            if failure == "after_wire":
+                on_wire(time.monotonic())
+            raise OSError("private transport error")
+
+    offer = baseline.FlowOffer(0, 0, 0, 0)
+    job = baseline._post_flow_job(
+        cast(Any, Harness()), baseline._FlowJob(offer, (synthetic_span(),))
+    )
+    assert offer.error_code == (
+        "flow_wire_missing" if failure == "missing_wire" else "flow_post_failed"
+    )
+    assert (offer.attempts[0].wire_completed_s is not None) is (failure == "after_wire")
+    assert (offer.attempts[0].ack_completed_s is None) is (failure != "missing_wire")
+    assert "private transport error" not in json.dumps(asdict(offer))
+    assert job.accepted is (failure == "missing_wire")
 
 
 def _complete() -> baseline.BaselineReport:
@@ -71,9 +365,7 @@ def _complete() -> baseline.BaselineReport:
             if sum(result.expected.values()):
                 result.last_ingress_monotonic_s = 62
             if scenario in {"flow_no_aux", "flow_aux", "error_majority"}:
-                result.offered_events = 1200
-                result.offered_duration_s = 60
-                result.max_schedule_lateness_s = 0
+                _flow_fixture(result)
             result.snapshots = [dict(observations), dict(observations)]
             report.rounds.append(result)
     return report
@@ -224,8 +516,7 @@ def test_margem_da_oferta_e_um_slot_de_50ms(
 ) -> None:
     report = _complete()
     row = next(r for r in report.rounds if r.scenario == scenario)
-    row.offered_duration_s = duration
-    row.max_schedule_lateness_s = lateness
+    _flow_fixture(row, duration, lateness)
     decision = baseline.decide_reduction(report)
     assert (decision.status == "keep_all") is accepted
 
@@ -244,27 +535,19 @@ def test_drenagem_nao_substitui_tempo_da_oferta() -> None:
 
 
 def test_post_lento_produz_subcarga_e_decisao_inconclusiva(monkeypatch: Any) -> None:
-    clock = [0.0]
-    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
-
-    class SlowHarness:
-        def post(self, _spans: object) -> int:
-            clock[0] += 0.2
-            return 200
-
+    clock = _FlowClock("full")
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
+    monkeypatch.setattr(baseline, "ThreadPoolExecutor", clock.pool)
     row = baseline.RoundResult("flow_no_aux", 1)
-    harness: Any = SlowHarness()
     generated: list[CapturedSpan] = []
-    baseline._execute_scenario(harness, row, generated, base_ns=123_000_000_000)
-    assert len(generated) == row.offered_events == 1200
-    assert row.offered_duration_s == pytest.approx(240)
-    assert row.max_schedule_lateness_s == pytest.approx(179.85)
+    with pytest.raises(RuntimeError, match="flow_admission_full"):
+        baseline._execute_scenario(cast(Any, clock), row, generated, base_ns=123_000_000_000)
+    assert len(generated) == row.offered_events == 4
+    assert len(clock.futures) == 4
     report = _complete()
-    target = next(r for r in report.rounds if r.scenario == "flow_no_aux")
-    target.offered_events = row.offered_events
-    target.offered_duration_s = row.offered_duration_s
-    target.max_schedule_lateness_s = row.max_schedule_lateness_s
+    target = next(i for i, r in enumerate(report.rounds) if r.scenario == "flow_no_aux")
+    report.rounds[target] = row
     assert baseline.decide_reduction(report).status == "inconclusive"
 
 
@@ -587,7 +870,9 @@ def test_monitoracao_do_round_cobre_oferta_e_drenagem(tmp_path: Path, monkeypatc
         harness: Any, result: baseline.RoundResult, expected: list[CapturedSpan], _base: object
     ) -> None:
         client.emit("f" * 64, "start")
-        clock[0] = 80
+        result.offer_started_s, result.offer_closed_s = 20, 80
+        # O ACK termina depois da janela; ele pertence à drenagem, não à oferta.
+        clock[0] = 82
         baseline._send(harness, [synthetic_span()], result, expected)
         result.offered_events, result.offered_duration_s = 1200, 60
         client.emit("f" * 64, "die")
@@ -598,6 +883,9 @@ def test_monitoracao_do_round_cobre_oferta_e_drenagem(tmp_path: Path, monkeypatc
     row = baseline.RoundResult("flow_aux", 1)
     baseline._run_round(row, tmp_path / "runtime", base_ns=123_000_000_000)
     assert baseline._round_coverage_valid(row)
+    assert row.drain_started_s == 80 and row.drain_s == 2
+    assert row.time_to_backend_after_offer_s == 2
+    assert row.time_to_backend_after_last_ingress_s == 0
     assert row.external_consumers[0]["observed_states"] == ["die", "start"]
     assert closed == [True] and client.closed
 

@@ -13,7 +13,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -429,8 +429,20 @@ class CollectorHarness:
     api: OpenObserve | None = None
     stream: str = "default"
     _sent: list[CapturedSpan] = field(default_factory=list, repr=False)
+    _sent_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def post(self, spans: Sequence[CapturedSpan], *, authenticated: bool = True) -> int:
+    def post(
+        self,
+        spans: Sequence[CapturedSpan],
+        *,
+        authenticated: bool = True,
+        on_wire: Callable[[float], None] | None = None,
+    ) -> int:
+        """Notifica escrita do request/body concluída, antes de aguardar ACK.
+
+        O callback opcional não mede primeiro byte, ingestão ou persistência.
+        Sem callback, auth, serialização e aceitação OTLP mantêm o contrato.
+        """
         body = encode_spans(spans)
         if len(body) > MAX_BODY:
             raise ValueError("lote sintético excede o teto OTLP de 8 MiB")
@@ -440,6 +452,8 @@ class CollectorHarness:
             headers["Authorization"] = f"Bearer {OTLP_TOKEN}"
         try:
             connection.request("POST", "/v1/traces", body, headers)
+            if on_wire is not None:
+                on_wire(time.monotonic())
             response = connection.getresponse()
             payload = response.read()
             if response.status == 200 and payload:
@@ -447,7 +461,8 @@ class CollectorHarness:
                 if ack.partial_success.rejected_spans:
                     raise RuntimeError("OTLP aceitou apenas parte do lote")
             if response.status == 200:
-                self._sent.extend(spans)
+                with self._sent_lock:
+                    self._sent.extend(spans)
             return response.status
         finally:
             connection.close()
@@ -460,7 +475,9 @@ class CollectorHarness:
             raise RuntimeError("este harness não tem backend OpenObserve")
         # Agrupamento por trace e páginas por prefixo evitam o teto de 1000 hits do cliente.
         result: set[SpanKey] = set()
-        for trace_id in {span.key[0] for span in self._sent}:
+        with self._sent_lock:
+            traces = {span.key[0] for span in self._sent}
+        for trace_id in traces:
             rows = self.api.search(
                 f"SELECT trace_id, span_id FROM \"{self.stream}\" WHERE trace_id = '{trace_id}'",
                 "traces",

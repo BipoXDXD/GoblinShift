@@ -2,10 +2,13 @@
 
 import gzip
 import http.client
+import threading
 import time
 from collections.abc import MutableSequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from typing import cast
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -22,7 +25,12 @@ from tests.openobserve.collector_harness import (
     parse_metric_samples,
     parse_metrics,
 )
-from tests.openobserve.conftest import COLLECTOR_CONFIG, CREDENTIALS, collector_runtime_limits
+from tests.openobserve.conftest import (
+    COLLECTOR_CONFIG,
+    CREDENTIALS,
+    OTLP_TOKEN,
+    collector_runtime_limits,
+)
 
 
 def synthetic_span(index: int = 1, **attributes: str | bool | int | float) -> CapturedSpan:
@@ -38,6 +46,163 @@ def synthetic_span(index: int = 1, **attributes: str | bool | int | float) -> Ca
         {"main": True, **attributes},
         {"service.name": "goblinshift-api", "deployment.environment": "test"},
     )
+
+
+@pytest.mark.parametrize("observe_wire", [False, True])
+def test_post_http_local_preserva_auth_codec_e_wire_antes_do_ack(observe_wire: bool) -> None:
+    body_read, wire, release_ack = (threading.Event() for _ in range(3))
+    captured: list[tuple[bool, list[CapturedSpan]]] = []
+    stamps: list[float] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            payload = self.rfile.read(int(self.headers["Content-Length"]))
+            captured.append(
+                (self.headers.get("Authorization") == f"Bearer {OTLP_TOKEN}", decode_spans(payload))
+            )
+            body_read.set()
+            if not release_ack.wait(5):
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    harness = CollectorHarness(
+        ("127.0.0.1", server.server_port),
+        sink=cast(Any, None),
+        container=cast(Any, None),
+        probe=cast(Any, None),
+        config={},
+    )
+    span = synthetic_span()
+
+    def observed(stamp: float) -> None:
+        stamps.append(stamp)
+        wire.set()
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            try:
+                kwargs: dict[str, Any] = {"on_wire": observed} if observe_wire else {}
+                sent = executor.submit(harness.post, [span], **kwargs)
+                assert body_read.wait(3)
+                if observe_wire:
+                    assert wire.wait(3)
+                assert not sent.done(), "a escrita do request não é o ACK"
+                assert harness._sent_lock.acquire(blocking=False)
+                harness._sent_lock.release()  # nenhum lock de _sent retém a espera HTTP
+            finally:
+                release_ack.set()
+            assert sent.result(timeout=3) == 200
+        assert captured == [(True, [span])]
+        assert len(stamps) == int(observe_wire)
+        assert harness._sent == [span]
+    finally:
+        release_ack.set()
+        server.shutdown()
+        server.server_close()
+        serving.join(timeout=3)
+
+
+def test_post_falha_antes_de_escrever_nao_notifica_wire(monkeypatch: Any) -> None:
+    closed: list[bool] = []
+    observed: list[float] = []
+
+    class BrokenConnection:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def request(self, *_args: object) -> None:
+            raise OSError("synthetic request failure")
+
+        def close(self) -> None:
+            closed.append(True)
+
+    monkeypatch.setattr(http.client, "HTTPConnection", BrokenConnection)
+    harness = CollectorHarness(
+        ("unused", 0),
+        sink=cast(Any, None),
+        container=cast(Any, None),
+        probe=cast(Any, None),
+        config={},
+    )
+    with pytest.raises(OSError, match="synthetic request failure"):
+        harness.post([synthetic_span()], on_wire=observed.append)
+    assert observed == [] and closed == [True] and harness._sent == []
+
+
+@pytest.mark.parametrize("observe_wire", [False, True])
+@pytest.mark.parametrize("reply", ["ok", "partial", "invalid", "callback_error"])
+def test_observacao_wire_preserva_validacao_ack_e_fecha_conexao(
+    monkeypatch: Any, observe_wire: bool, reply: str
+) -> None:
+    from google.protobuf.message import DecodeError  # type: ignore[import-untyped]
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
+
+    calls: list[str] = []
+    request = ExportTraceServiceResponse()
+    if reply == "partial":
+        request.partial_success.rejected_spans = 1
+
+    class Connection:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def request(self, _method: str, _path: str, body: bytes, headers: dict[str, str]) -> None:
+            assert decode_spans(body) == [span]
+            assert headers["Authorization"] == f"Bearer {OTLP_TOKEN}"
+            calls.append("request_body_written")
+
+        def getresponse(self) -> Any:
+            calls.append("ack")
+            body = b"\xff" if reply == "invalid" else request.SerializeToString()
+            return type("Reply", (), {"status": 200, "read": lambda _self: body})()
+
+        def close(self) -> None:
+            calls.append("close")
+
+    def observer(_stamp: float) -> None:
+        calls.append("wire")
+        if reply == "callback_error":
+            raise ValueError("synthetic observer failure")
+
+    monkeypatch.setattr(http.client, "HTTPConnection", Connection)
+    harness = CollectorHarness(
+        ("unused", 0),
+        sink=cast(Any, None),
+        container=cast(Any, None),
+        probe=cast(Any, None),
+        config={},
+    )
+    span = synthetic_span()
+    kwargs: dict[str, Any] = {"on_wire": observer} if observe_wire else {}
+    if reply == "partial":
+        with pytest.raises(RuntimeError, match="parte do lote"):
+            harness.post([span], **kwargs)
+    elif reply == "invalid":
+        with pytest.raises(DecodeError):
+            harness.post([span], **kwargs)
+    elif reply == "callback_error" and observe_wire:
+        with pytest.raises(ValueError, match="synthetic observer failure"):
+            harness.post([span], **kwargs)
+    else:
+        assert harness.post([span], **kwargs) == 200
+    assert calls[0] == "request_body_written" and calls[-1] == "close"
+    assert ("wire" in calls) is observe_wire
+    if observe_wire:
+        assert calls[1] == "wire"
+    if reply == "callback_error" and observe_wire:
+        assert "ack" not in calls
+    accepted = reply in {"ok", "callback_error"} and not (
+        reply == "callback_error" and observe_wire
+    )
+    assert harness._sent == ([span] if accepted else [])
 
 
 def test_limites_do_harness_sao_derivados_da_infra() -> None:
