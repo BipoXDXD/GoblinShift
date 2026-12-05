@@ -81,6 +81,7 @@ def test_limites_por_minuto_sao_os_do_plano() -> None:
         RequestClass.READ: 120,
         RequestClass.COMMAND: 60,
         RequestClass.RUN_CREATE: 10,
+        RequestClass.TELEMETRY: 30,
     }
 
 
@@ -242,6 +243,20 @@ def count_while_first_holds(factory: sessionmaker[Session], owner: UUID) -> InTh
         second = in_thread(lambda: count(factory, owner, RequestClass.RUN_CREATE))
         wait_until_someone_waits_for_a_lock(factory, "a segunda contagem")
     return second
+
+
+def test_telemetria_concorrente_respeita_trinta_e_isola_canal_e_minuto(
+    factory: sessionmaker[Session],
+) -> None:
+    owner = new_user(factory)
+    count_many(factory, owner, RequestClass.TELEMETRY, 29)
+    outcomes = run_together([lambda: count(factory, owner, RequestClass.TELEMETRY)] * 8)
+    assert sum(outcome is None for outcome in outcomes) == 1
+    assert sum(isinstance(outcome, RequestLimitExceededError) for outcome in outcomes) == 7
+    assert stored_count(factory, owner, RequestClass.TELEMETRY) == 30
+    count(factory, owner, RequestClass.TELEMETRY, channel="api_key")
+    assert stored_count(factory, owner, RequestClass.TELEMETRY, "api_key") == 1
+    count(factory, owner, RequestClass.TELEMETRY, now=NOW + timedelta(minutes=1))
 
 
 def test_contagem_concorrente_na_fronteira_espera_e_ve_a_decima(

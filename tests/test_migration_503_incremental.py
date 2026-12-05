@@ -21,6 +21,8 @@ from tests.test_migration_0021 import new_attempt
 def test_cauda_503_e_alcancavel_de_0031_e_0032() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     expected = [
+        "0046",
+        "0045",
         "0044",
         "0043",
         "0042",

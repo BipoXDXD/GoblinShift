@@ -48,11 +48,13 @@ class _JsonRejectedError(ValueError):
     pass
 
 
-def json_command[M: BaseModel](model: type[M]) -> Callable[[Request], Awaitable[M]]:
+def json_command[M: BaseModel](
+    model: type[M], *, max_bytes: int = MAX_COMMAND_BYTES
+) -> Callable[[Request], Awaitable[M]]:
     """Dependência que devolve o comando já validado como `model`."""
 
     async def read_command(request: Request) -> M:
-        body = await read_command_body(request)
+        body = await read_command_body(request, max_bytes=max_bytes)
         decode_json_command(body)
         try:
             # Valida os mesmos bytes no modo JSON do Pydantic: no modo Python, o estrito
@@ -97,17 +99,17 @@ async def read_json_command(request: Request) -> object:
     return decode_json_command(await read_command_body(request))
 
 
-async def read_command_body(request: Request) -> bytes:
+async def read_command_body(request: Request, *, max_bytes: int = MAX_COMMAND_BYTES) -> bytes:
     _require_json_media_type(request)
     chunks: list[bytes] = []
     size = 0
     try:
         async for chunk in request.stream():
             size += len(chunk)
-            if size > MAX_COMMAND_BYTES:
+            if size > max_bytes:
                 raise ApiProblem(
                     ProblemCode.BODY_TOO_LARGE,
-                    f"O comando passa de {MAX_COMMAND_BYTES} bytes.",
+                    f"O comando passa de {max_bytes} bytes.",
                 )
             chunks.append(chunk)
     except ClientDisconnect:

@@ -180,13 +180,14 @@ class ServiceRole(StrEnum):
 
 
 class WideEventKind(StrEnum):
-    """Tipos fechados dos eventos amplos (`main = true`) emitidos pelo GoblinShift."""
+    """Tipos fechados dos eventos; observações cliente nunca são fonte dos SLIs."""
 
     HTTP_REQUEST = "http_request"
     API_SATURATION = "api_saturation"
     RUN_ATTEMPT = "run_attempt"
     RUN_FINISHED = "run_finished"
     MAINTENANCE_CYCLE = "maintenance_cycle"
+    CLIENT_OBSERVATION = "client_observation"
 
 
 class RequestOutcome(StrEnum):
@@ -225,6 +226,13 @@ WIDE_EVENT_FIELDS = frozenset(
         "attempt_id",
         "auth.refusal",
         "auth.via",
+        "client.duration_ms",
+        "client.error_code",
+        "client.failure_kind",
+        "client.observation",
+        "client.outcome",
+        "client.reported_request_id",
+        "client.stage",
         "collect_ms",
         "db.query.count",
         "db.query.duration_ms",

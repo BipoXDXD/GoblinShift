@@ -73,6 +73,7 @@ _LIMITED_CLASSES: dict[RateLimitClass, RequestClass | None] = {
     RateLimitClass.READ: RequestClass.READ,
     RateLimitClass.COMMAND: RequestClass.COMMAND,
     RateLimitClass.RUN_CREATE: RequestClass.RUN_CREATE,
+    RateLimitClass.TELEMETRY: RequestClass.TELEMETRY,
     RateLimitClass.TRANSFER: None,
 }
 # Rotas que a conta sem o aceite dos termos vigentes continua usando (ADR 029): ler e exportar a

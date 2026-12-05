@@ -35,12 +35,14 @@ class RequestClass(StrEnum):
     READ = "read"
     COMMAND = "command"
     RUN_CREATE = "run_create"
+    TELEMETRY = "telemetry"
 
 
 REQUESTS_PER_MINUTE: Final[dict[RequestClass, int]] = {
     RequestClass.READ: 120,
     RequestClass.COMMAND: 60,
     RequestClass.RUN_CREATE: 10,
+    RequestClass.TELEMETRY: 30,
 }
 
 

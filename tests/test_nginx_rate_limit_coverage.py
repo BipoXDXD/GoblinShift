@@ -32,6 +32,7 @@ def test_parser_acha_as_locations_que_encaminham_a_api() -> None:
         "location = /livez",
         "location = /readyz",
         "location = /api/v1/status",
+        "location = /api/v1/telemetry/client",
         "location /auth/",
     } <= set(_locations_da_api())
 
@@ -61,3 +62,13 @@ def test_estado_publico_tem_zona_propria_no_ritmo_do_readyz() -> None:
     assert "limit_req zone=service_status burst=10 nodelay" in status
     assert "limit_req zone=readyz burst=10 nodelay" in readyz
     assert _zone("service_status") == _zone("readyz")
+
+
+def test_telemetria_tem_cota_e_teto_de_corpo_independentes() -> None:
+    location = _locations_da_api()["location = /api/v1/telemetry/client"]
+    assert "limit_req zone=telemetry burst=10 nodelay" in location
+    assert not any("zone=api " in line for line in location)
+    assert "client_max_body_size 4k" in location
+    assert "error_page 413 = @body_too_large" in location
+    assert "error_page 502 504 = @upstream_unavailable" in location
+    assert _zone("telemetry") == "1m rate=1r/s"

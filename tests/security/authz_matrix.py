@@ -114,6 +114,7 @@ MATRIX: dict[tuple[str, str], Rule] = {
     # O aceite dos termos é um ato da pessoa no navegador (ADR 029).
     ("POST", f"{API}/me/terms/accept"): Rule(Policy.SESSION),
     ("POST", f"{API}/me/terms:accept"): Rule(Policy.SESSION),
+    ("POST", f"{API}/telemetry/client"): Rule(Policy.SESSION),
     # Chaves pela sessão.
     ("GET", f"{API}/api-keys"): Rule(Policy.SESSION),
     ("POST", f"{API}/api-keys"): Rule(Policy.RECENT_SESSION),

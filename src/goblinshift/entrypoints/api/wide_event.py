@@ -37,12 +37,14 @@ class RateLimitClass(StrEnum):
     READ = "read"
     COMMAND = "command"
     RUN_CREATE = "run_create"
+    TELEMETRY = "telemetry"
     # Envio e download de conteúdo: limitados por transferências simultâneas, não por minuto.
     TRANSFER = "transfer"
 
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
 _ROUTE_CLASSES: dict[tuple[str, str], RateLimitClass] = {
+    ("POST", "/api/v1/telemetry/client"): RateLimitClass.TELEMETRY,
     ("POST", "/api/v1/runs"): RateLimitClass.RUN_CREATE,
     ("POST", "/api/v1/presets/{preset_id}/runs"): RateLimitClass.RUN_CREATE,
     # A exportação da conta junta várias tabelas: leitura com o limite da criação de execução.

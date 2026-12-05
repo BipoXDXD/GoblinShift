@@ -187,7 +187,9 @@ channel_request_window = Table(
     Column("request_count", Integer, nullable=False),
     PrimaryKeyConstraint("owner_id", "channel", "request_class", "window_start"),
     CheckConstraint("channel IN ('session', 'api_key')", name="channel"),
-    CheckConstraint("request_class IN ('read', 'command', 'run_create')", name="request_class"),
+    CheckConstraint(
+        "request_class IN ('read', 'command', 'run_create', 'telemetry')", name="request_class"
+    ),
     CheckConstraint("request_count > 0", name="request_count"),
 )
 
@@ -201,6 +203,8 @@ legacy_request_window = Table(
     Column("window_start", DateTime(timezone=True), nullable=False),
     Column("request_count", Integer, nullable=False),
     PrimaryKeyConstraint("owner_id", "request_class", "window_start"),
-    CheckConstraint("request_class IN ('read', 'command', 'run_create')", name="request_class"),
+    CheckConstraint(
+        "request_class IN ('read', 'command', 'run_create', 'telemetry')", name="request_class"
+    ),
     CheckConstraint("request_count > 0", name="request_count"),
 )
