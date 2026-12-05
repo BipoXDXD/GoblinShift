@@ -65,7 +65,7 @@ def test_analysis_refines_cohort_and_keeps_missing_client_coverage_unknown(
                 "slo.execution.eligible": True,
             },
         )
-        for version, duration, queue in [(1, 800, 100), (2, 6000, 5000)]
+        for version, duration, queue in [(1, 700, 100), (2, 1000, 5000)]
     ]
     server.extend(
         _span(
@@ -100,9 +100,14 @@ def test_analysis_refines_cohort_and_keeps_missing_client_coverage_unknown(
         window_end,
     )
     assert len(rows) == 2
-    assert [int(row["run_duration_ms"]) for row in rows] == [800, 6000]
+    assert [int(row["run_duration_ms"]) for row in rows] == [700, 1000]
     # Refinamento: há evidência de espera na fila, sem atribuir causalidade ao SHA/versão.
     assert [int(row["run_queue_wait_ms"]) for row in rows] == [100, 5000]
+    # Neste corpus, fila + execução corresponde ao intervalo completo observado no cliente.
+    assert [int(row["run_queue_wait_ms"]) + int(row["run_duration_ms"]) for row in rows] == [
+        800,
+        6000,
+    ]
     assert [(row["run_id"], row["user_hash"]) for row in rows] == [(run, USER_HASH) for run in runs]
     attempts = api.search(
         f'SELECT run_id, user_hash, process_ms FROM "{harness.stream}" '
