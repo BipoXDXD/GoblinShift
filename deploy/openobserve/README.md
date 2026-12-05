@@ -704,6 +704,48 @@ fornece persistência nem exactly-once. O episódio de 503 de até 20 minutos de
 é uma duração que o Collector esteja comprovadamente dimensionado para suportar. A configuração
 continua sem sampler; uma decisão de redução depende do baseline e de seus gates.
 
+### Baseline local do Collector
+
+Na raiz do projeto, `uv run --no-sync python -m tests.openobserve.collector_baseline
+--output-root relatorios/observabilidade --rounds 3` executa dez cenários, cada um em três
+rodadas sequenciais, com stream e runtime exclusivos. São entradas sintéticas: repouso de 30 s,
+mistura dos cinco produtores, 20 HTTP/s por 60 s sem/com 16 SQL por principal, erro predominante,
+lote de 2048 SQL com 2 KiB, principais tardios, pressão, 503 e ACK perdido. Isso não estima o
+tráfego real nem a capacidade da VPS. Os limites permanecem 256 MiB, 0,25 CPU e 64 processos,
+com limiter 180/40 MiB a cada segundo. O baseline conserva 100%, `ALWAYS_ON`, probabilidade 1,0.
+
+O catálogo auxiliar é estritamente o corpus SQL sintético capturado em T2: scope SQLAlchemy,
+PostgreSQL e atributos/tipos declarados. Chave nova, `main` inválido, browser/CI ou outro produtor
+fica desconhecido e é conservado. `main=true`, nomes principais, ERROR e atributos SLO/alerta
+têm precedência de preservação. Esse classificador é análise local; não foi instalado no Collector.
+
+O relatório agregado fica em diretório novo por manifesto SHA-256 completo das fontes e instante
+UTC. O CLI valida os hashes dos gates em `collector-work/t3-gates.json`, mede a reserva de disco
+e grava um relatório de erro/interrupção com saída não zero se não completar. Tokens, SQL, payloads
+e IDs individuais de spans não entram nele; a reconciliação ocorre em memória. Cada rodada contém
+as contagens por classe, bytes serializados de ingresso incluindo retries, tempos de drenagem e
+consulta, corpos divergentes, recusas, pendência, duplicatas e snapshots de recursos/filas de traces.
+Bytes por classe representam a serialização individual do corpus; o histograma HTTP nativo inclui
+todos os sinais e é identificado assim. Deltas só existem quando as duas amostras foram observadas;
+uma série inicial ausente não é substituída por zero. No repouso, consulta de traces não se aplica.
+
+`enqueue_failed_spans` também pode estar ausente: a
+[implementação fixada da fila](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/exporter/exporterhelper/internal/queue/obs_queue.go)
+só acrescenta esse contador quando `Offer` falha. Isso fica `not_emitted/null`, distinto de falha de
+scrape. A configuração atual herda retry inicial de 5 s, intervalo máximo de 30 s e janela de 5 min
+da [versão fixada](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/config/configretry/metadata.yaml);
+a [fila padrão](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/exporter/exporterhelper/internal/queue_sender.go)
+tem 1000 requisições e dez consumidores por sinal. Não são spans nem garantia de cinco minutos de
+tráfego armazenado; a janela de retry não torna durável a fila em memória.
+
+`keep_all` exige 30 rodadas completas, gates e instrumentos necessários presentes, principais e
+desconhecidos intactos, filas drenadas e ausência de déficit saudável. Registra-se a concorrência:
+um banco leve ativo permite concluir que a coleta integral funcionou nessa janela, sem extrapolar
+capacidade isolada. Déficit auxiliar repetido nas três rodadas, ausente sem SQL, só resulta em
+`investigate_auxiliary` quando sua atribuição está livre de contenção externa. Falta de métrica,
+rodada, gate ou reconciliação resulta em `inconclusive`; o percentual preliminar é sempre `null`.
+O resultado real desta matriz ainda está pendente; nenhuma taxa de redução foi escolhida.
+
 ## Testes
 
 ```bash
