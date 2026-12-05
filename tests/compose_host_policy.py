@@ -10,6 +10,7 @@ Os JSON de `deploy/coolify/`, que são o que a produção executa, passam por es
 ainda precisam de imagem fixada por digest, sem `build` (`coolify_policy_violations`).
 """
 
+import copy
 import posixpath
 import re
 from collections.abc import Callable, Iterator, Mapping
@@ -150,6 +151,37 @@ def is_ci_state_bind(mount: Mapping[str, Any], *, project: str | None, service_n
         and set(bind_options) == {"create_host_path"}
         and bind_options["create_host_path"] is False
     )
+
+
+def preserve_explicit_ci_bind(
+    rendered: dict[str, Any], source: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Preserve proven raw false omitted by compose-go 2.7.x's JSON bool/omitempty.
+
+    This is source evidence for one exact bind, never a default for an empty bind.
+    Both documents must identify the same project/service and sole state mount.
+    """
+    result = copy.deepcopy(rendered)
+    if source.get("name") != CI_STATE_PROJECT or result.get("name") != CI_STATE_PROJECT:
+        return result
+    raw_service = (source.get("services") or {}).get(CI_STATE_SERVICE) or {}
+    rendered_service = (result.get("services") or {}).get(CI_STATE_SERVICE) or {}
+    raw_mounts = raw_service.get("volumes") or []
+    rendered_mounts = rendered_service.get("volumes") or []
+    if len(raw_mounts) != 1 or len(rendered_mounts) != 1:
+        return result
+    raw_mount, rendered_mount = raw_mounts[0], rendered_mounts[0]
+    if (
+        not isinstance(raw_mount, Mapping)
+        or not isinstance(rendered_mount, Mapping)
+        or not is_ci_state_bind(raw_mount, project=CI_STATE_PROJECT, service_name=CI_STATE_SERVICE)
+        or rendered_mount.get("bind") != {}
+    ):
+        return result
+    candidate = dict(rendered_mount) | {"bind": {"create_host_path": False}}
+    if is_ci_state_bind(candidate, project=CI_STATE_PROJECT, service_name=CI_STATE_SERVICE):
+        rendered_mounts[0] = candidate
+    return result
 
 
 def protected_mount_problems(service: Mapping[str, Any]) -> Iterator[str]:

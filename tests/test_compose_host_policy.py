@@ -28,6 +28,7 @@ from tests.compose_host_policy import (
     coolify_policy_violations,
     host_policy_violations,
     is_protected_volume,
+    preserve_explicit_ci_bind,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -284,6 +285,72 @@ def test_bind_exato_ci_nao_libera_capabilities_ou_acesso_ao_host(
     config = ci_state_config()
     config["services"]["ci-telemetry"].update(changes)
     assert host_policy_violations(config, HOST) == [f"ci-telemetry: {problem}"]
+
+
+def test_render_preserva_false_expresso_omitido_pelo_compose_go_antigo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = ci_state_config()
+    legacy = copy.deepcopy(source)
+    legacy["services"]["ci-telemetry"]["volumes"][0]["bind"] = {}
+    untouched = copy.deepcopy(legacy)
+    assert host_policy_violations(legacy, HOST) == [
+        "ci-telemetry: bind /srv/goblinshift/telemetry/ci"
+    ]
+    monkeypatch.setattr(__name__ + ".compose_config", lambda *_args, **_kwargs: legacy)
+
+    actual = rendered(source)
+
+    assert host_policy_violations(actual, HOST) == []
+    assert actual == source and legacy == untouched
+    assert actual is not source and actual is not legacy
+
+
+@pytest.mark.parametrize(
+    ("document", "part", "changes"),
+    [
+        ("source", "mount", {"bind": {}}),
+        ("source", "mount", {"bind": {"create_host_path": True}}),
+        ("source", "mount", {"bind": None}),
+        ("source", "mount", {"bind": {"create_host_path": False, "propagation": "rshared"}}),
+        ("source", "mount", {"read_only": True}),
+        ("source", "mount", {"source": "/srv/goblinshift/telemetry"}),
+        ("source", "mount", {"target": "/var/lib/goblinshift/ci-telemetry/subdir"}),
+        ("source", "project", {"name": "outro"}),
+        ("source", "service_name", {"name": "worker"}),
+        ("source", "extra_mount", {}),
+        ("source", "mount", {"consistency": "cached"}),
+        ("rendered", "mount", {"bind": {"create_host_path": True}}),
+        ("rendered", "mount", {"bind": {"propagation": "rshared"}}),
+        ("rendered", "mount", {"source": "/srv/goblinshift/telemetry/ci/subdir"}),
+        ("rendered", "mount", {"target": "/var/lib/goblinshift"}),
+        ("rendered", "mount", {"read_only": True}),
+        ("rendered", "project", {"name": "outro"}),
+        ("rendered", "service_name", {"name": "api"}),
+        ("rendered", "extra_mount", {}),
+        ("rendered", "service", {"cap_add": ["SYS_ADMIN"]}),
+    ],
+)
+def test_evidencia_raw_nao_reabilita_montagem_ou_capability_divergente(
+    document: str, part: str, changes: dict[str, Any]
+) -> None:
+    source = ci_state_config()
+    legacy = copy.deepcopy(source)
+    legacy["services"]["ci-telemetry"]["volumes"][0]["bind"] = {}
+    selected = source if document == "source" else legacy
+    service = selected["services"]["ci-telemetry"]
+    if part == "project":
+        selected.update(changes)
+    elif part == "service_name":
+        selected["services"][changes["name"]] = selected["services"].pop("ci-telemetry")
+    elif part == "service":
+        service.update(changes)
+    elif part == "extra_mount":
+        service["volumes"].append(bind("/", "/host"))
+    else:
+        service["volumes"][0].update(changes)
+
+    assert host_policy_violations(preserve_explicit_ci_bind(legacy, source), HOST)
 
 
 @pytest.mark.parametrize(
@@ -547,7 +614,7 @@ def rendered(document: dict[str, Any]) -> dict[str, Any]:
         "HOME": os.environ.get("HOME", "/"),
         **dict.fromkeys(REQUIRED_VARIABLE.findall(text), "placeholder"),
     }
-    return compose_config(["-"], environment, stdin=text)
+    return preserve_explicit_ci_bind(compose_config(["-"], environment, stdin=text), document)
 
 
 def problems_of(document: dict[str, Any]) -> list[str]:
