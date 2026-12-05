@@ -26,6 +26,60 @@ const event: ClientTelemetryEvent = {
 };
 
 describe("gerações da sessão da telemetria", () => {
+  it("primeira identidade só confirma o reporter inicial quando o CSRF permanece igual", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+    const csrf = (): string => "A";
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const view = renderHook(useClientTelemetry, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <ClientTelemetryProvider queryClient={client} csrfToken={csrf} fetcher={fetcher}>
+          {children}
+        </ClientTelemetryProvider>
+      ),
+    });
+    const initial = view.result.current;
+    await act(async () => {
+      client.setQueryData(ME_QUERY_KEY, meBody());
+      await Promise.resolve();
+    });
+    expect(view.result.current).toBe(initial);
+    await act(async () => {
+      client.setQueryData(ME_QUERY_KEY, meBody({ id: "00000000-0000-4000-8000-000000000001" }));
+      await Promise.resolve();
+    });
+    expect(view.result.current).not.toBe(initial);
+    // Confirmar a primeira identidade não deve tornar mudanças posteriores uma confirmação.
+    initial.record(event);
+    initial.flush();
+    expect(fetcher).not.toHaveBeenCalled();
+    view.unmount();
+    client.clear();
+  });
+  it("cookie trocado antes do primeiro /me não confirma nem recupera fila anterior", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+    let token = "A";
+    const csrf = (): string => token;
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const view = renderHook(useClientTelemetry, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <ClientTelemetryProvider queryClient={client} csrfToken={csrf} fetcher={fetcher}>
+          {children}
+        </ClientTelemetryProvider>
+      ),
+    });
+    const old = view.result.current;
+    old.record(event);
+    await act(async () => {
+      token = "B";
+      client.setQueryData(ME_QUERY_KEY, meBody());
+      await Promise.resolve();
+    });
+    expect(view.result.current).not.toBe(old);
+    old.flush();
+    expect(fetcher).not.toHaveBeenCalled();
+    view.unmount();
+    client.clear();
+  });
   it("recria no Strict Mode, descarta A e permite somente eventos B", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
     client.setQueryData(ME_QUERY_KEY, meBody());

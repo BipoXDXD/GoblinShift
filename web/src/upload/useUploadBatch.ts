@@ -411,7 +411,12 @@ async function sendOne({
           file,
           signal,
           observe: (metadata) => {
-            if (observation !== undefined) observation.observer.requestId = metadata.requestId;
+            if (observation !== undefined) {
+              observation.observer.requestId = metadata.requestId;
+              if (metadata.outcome === "observation_ended") {
+                observation.result = { outcome: "observation_ended" };
+              }
+            }
           },
           onProgress: (progress) => {
             setState(localId, progressState(progress));
@@ -422,7 +427,7 @@ async function sendOne({
     setState(localId, { status: "ready", uploadId: received.id, sha256: received.sha256 });
   } catch (error: unknown) {
     if (observation !== undefined) {
-      observation.result = classifyClientFailure(error);
+      observation.result ??= classifyClientFailure(error);
       if (error instanceof ApiError) observation.observer.requestId = error.requestId;
     }
     if (!signal.aborted) {
