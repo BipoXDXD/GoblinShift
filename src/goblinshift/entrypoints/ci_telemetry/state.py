@@ -242,6 +242,11 @@ class State:
         cutoff = now_ns - self.limits.retention_seconds * 1_000_000_000
         self._connection.execute("DELETE FROM delivered WHERE delivered_ns < ?", (cutoff,))
 
+    def maintain(self) -> None:
+        """Durably release expired dedupe IDs, without changing outbox or request budget."""
+        with self._transaction():
+            self._expire(_instant(self.clock()))
+
     def _check_capacity(self) -> None:
         events, payload_bytes = self._connection.execute(
             "SELECT COUNT(*), COALESCE(SUM(payload_bytes),0) FROM outbox"

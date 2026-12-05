@@ -12,7 +12,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from .deadline import DeadlineWorker, ensure_active, inside_worker
-from .github import HttpReply
+from .github import HttpReply, decode_metadata
 from .model import CiError, CiEvent
 
 MAX_BATCH_BYTES = 65536
@@ -139,6 +139,35 @@ def _retry_after(value: str | None, now: datetime) -> datetime | None:
         return None
 
 
+def _empty_partial(payload: Mapping[str, object]) -> bool:
+    if not payload:
+        return True
+    if set(payload) != {"partialSuccess"}:
+        raise ValueError
+    partial = payload["partialSuccess"]
+    if not isinstance(partial, dict) or set(partial) - {"rejectedLogRecords", "errorMessage"}:
+        raise ValueError
+    rejected = partial.get("rejectedLogRecords", 0)
+    if type(rejected) is int:
+        count = rejected
+    elif (
+        isinstance(rejected, str)
+        and 1 <= len(rejected) <= 19
+        and rejected.isascii()
+        and rejected.isdecimal()
+        and (len(rejected) == 1 or not rejected.startswith("0"))
+    ):
+        count = int(rejected)
+    else:
+        raise ValueError
+    message = partial.get("errorMessage", "")
+    if not 0 <= count <= 2**63 - 1 or not isinstance(message, str):
+        raise ValueError
+    # OTLP LogsServiceResponse defines an empty message as equivalent to absent.
+    # Real rejections and warnings remain quarantined by the observer's policy.
+    return count == 0 and message == ""
+
+
 class OtlpClient:
     def __init__(
         self,
@@ -219,13 +248,10 @@ class OtlpClient:
         try:
             if reply.headers.get("content-type", "").split(";", 1)[0].strip() != "application/json":
                 raise ValueError
-            payload = json.loads(reply.body.decode("utf-8", errors="strict"))
-            if not isinstance(payload, dict):
-                raise ValueError
-            if "partialSuccess" in payload:
+            # Reuse the strict UTF-8/structure/duplicate-key guard, within the 64 KiB cap.
+            payload = decode_metadata(reply.body)
+            if not _empty_partial(payload):
                 return ExportResult(ExportDisposition.QUARANTINED, None, "partial_success")
-            if payload:
-                raise ValueError
         except ValueError, RecursionError:
             return ExportResult(ExportDisposition.QUARANTINED, None, "invalid_response")
         return ExportResult(ExportDisposition.ACCEPTED, None, "ok")

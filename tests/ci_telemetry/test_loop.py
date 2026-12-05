@@ -519,3 +519,32 @@ def test_regressive_clock_does_not_release_loop_budget(tmp_path: Path) -> None:
     finally:
         gh.close()
         exporter.close()
+
+
+def test_full_delivered_capacity_recovers_after_retention_and_restart(tmp_path: Path) -> None:
+    api = Api()
+    api.runs = []
+    gh, exporter, bodies = observer(tmp_path, api)
+    path = tmp_path / "state.sqlite"
+    limits = StateLimits(max_delivered=2)
+    try:
+        with State(path, limits=limits, clock=lambda: NOW) as state:
+            state.enqueue([event(1), event(2)])
+            state.ack([event(1).event_id, event(2).event_id])
+            assert state.stats().delivered == limits.max_delivered
+        # Exactly thirty days is still inside the retention boundary.
+        boundary = NOW + timedelta(days=30)
+        with State(path, limits=limits, clock=lambda: boundary) as state:
+            report = run_round(gh, state, exporter, boundary, time.monotonic() + 30)
+            assert report.reason == "outbox_full" and state.stats().delivered == 2
+            assert not api.paths and not bodies
+        later = NOW + timedelta(days=31)
+        with State(path, limits=limits, clock=lambda: later) as state:
+            report = run_round(gh, state, exporter, later, time.monotonic() + 30)
+            assert report.reason == "ok" and report.github_requests == len(api.paths) == 3
+            assert state.stats().delivered == 0 and not bodies
+        with State(path, limits=limits, clock=lambda: later) as state:
+            assert state.stats().delivered == 0
+    finally:
+        gh.close()
+        exporter.close()

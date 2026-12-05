@@ -43,6 +43,30 @@ def test_200_empty_object_is_accepted(tmp_path: Path) -> None:
     assert client(tmp_path, response()).export([event()]).disposition is ExportDisposition.ACCEPTED
 
 
+@pytest.mark.parametrize(
+    "partial",
+    [
+        {},
+        {"rejectedLogRecords": 0},
+        {"rejectedLogRecords": "0"},
+        {"errorMessage": ""},
+        {"rejectedLogRecords": 0, "errorMessage": ""},
+        {"rejectedLogRecords": "0", "errorMessage": ""},
+    ],
+)
+def test_empty_otlp_partial_message_is_full_success(
+    tmp_path: Path,
+    partial: dict[str, object],
+) -> None:
+    body = json.dumps({"partialSuccess": partial}).encode()
+    with State(tmp_path / "state.sqlite", clock=lambda: NOW) as state:
+        state.enqueue([event()])
+        result = client(tmp_path, response(body=body)).export(state.pending(32, 65536))
+        assert result.disposition is ExportDisposition.ACCEPTED and result.reason == "ok"
+        state.ack([event().event_id])
+        assert state.stats().delivered == 1 and state.stats().pending == 0
+
+
 def test_204_is_not_ack(tmp_path: Path) -> None:
     result = client(tmp_path, response(204)).export([event()])
     assert result.disposition is ExportDisposition.QUARANTINED
@@ -52,7 +76,8 @@ def test_204_is_not_ack(tmp_path: Path) -> None:
     "body",
     [
         b'{"partialSuccess":{"rejectedLogRecords":"1","errorMessage":"CANARY"}}',
-        b'{"partialSuccess":{}}',
+        b'{"partialSuccess":{"rejectedLogRecords":1}}',
+        b'{"partialSuccess":{"rejectedLogRecords":"0","errorMessage":"CANARY"}}',
     ],
 )
 def test_partial_success_is_quarantined_without_retry(tmp_path: Path, body: bytes) -> None:
@@ -64,6 +89,38 @@ def test_partial_success_is_quarantined_without_retry(tmp_path: Path, body: byte
         assert state.stats().quarantined == 1 and state.stats().delivered == 0
         assert state.pending(32, 65536) == ()
         assert "CANARY" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"partialSuccess":{"rejectedLogRecords":false}}',
+        b'{"partialSuccess":{"rejectedLogRecords":true}}',
+        b'{"partialSuccess":{"rejectedLogRecords":-1}}',
+        b'{"partialSuccess":{"rejectedLogRecords":"-1"}}',
+        b'{"partialSuccess":{"rejectedLogRecords":0.0}}',
+        b'{"partialSuccess":{"rejectedLogRecords":"0.0"}}',
+        b'{"partialSuccess":{"rejectedLogRecords":null}}',
+        b'{"partialSuccess":{"rejectedLogRecords":9223372036854775808}}',
+        b'{"partialSuccess":{"rejectedLogRecords":"9223372036854775808"}}',
+        b'{"partialSuccess":{"errorMessage":null}}',
+        b'{"partialSuccess":{"errorMessage":false}}',
+        b'{"partialSuccess":{"arbitrary":"CANARY"}}',
+        b'{"partialSuccess":{},"arbitrary":"CANARY"}',
+        b'{"partialSuccess":null}',
+        b'{"partialSuccess":[]}',
+        b'{"partialSuccess":{"rejectedLogRecords":"1","rejectedLogRecords":"0"}}',
+        b'{"partialSuccess":{"errorMessage":"CANARY","errorMessage":""}}',
+        b'{"partialSuccess":{"rejectedLogRecords":1},"partialSuccess":{}}',
+    ],
+)
+def test_invalid_partial_message_never_acknowledges(tmp_path: Path, body: bytes) -> None:
+    with State(tmp_path / "state.sqlite", clock=lambda: NOW) as state:
+        state.enqueue([event()])
+        result = client(tmp_path, response(body=body)).export(state.pending(32, 65536))
+        assert result.disposition is ExportDisposition.QUARANTINED
+        assert result.reason == "invalid_response" and "CANARY" not in repr(result)
+        assert state.stats().pending == 1 and state.stats().delivered == 0
 
 
 @pytest.mark.parametrize("status", [429, 502, 503, 504])

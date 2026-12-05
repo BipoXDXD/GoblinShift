@@ -211,6 +211,7 @@ class _Round:
     def execute(self) -> None:
         self.drain()
         self.check()
+        self.state.maintain()
         stats = self.state.stats()
         if (
             stats.pending + stats.quarantined >= self.state.limits.max_events

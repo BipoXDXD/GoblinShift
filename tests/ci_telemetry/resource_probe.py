@@ -159,6 +159,8 @@ def main() -> None:
                 ]
             )
             state.clock = lambda: NOW + timedelta(days=31)
+            state.maintain()
+            assert state.stats().delivered == 0
             assert state.reserve_request(NOW + timedelta(days=31))
             assert state.stats().delivered == 0
             sample_disk()

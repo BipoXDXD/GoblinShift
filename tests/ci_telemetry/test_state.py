@@ -36,6 +36,57 @@ def event(run: int = 1, attempt: int = 1) -> CiEvent:
     return project_attempt(meta, [], 123)[0]
 
 
+def test_maintenance_expires_only_old_delivered_and_preserves_budget_and_outbox(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "state.sqlite"
+    current = NOW
+    limits = StateLimits(max_delivered=4)
+    with State(path, limits=limits, clock=lambda: current) as state:
+        state.enqueue([event(1), event(3), event(4)])
+        state.ack([event(1).event_id])
+        state.quarantine([event(4).event_id], "partial_success")
+        current = NOW + timedelta(days=15)
+        state.enqueue([event(2)])
+        state.ack([event(2).event_id])
+        state.record_page(ScanState(NOW, current, 2, True), [RunCandidate(99, 1, NOW)])
+        state.set_retry("otlp", NOW + timedelta(days=40))
+        current = NOW + timedelta(days=31)
+        for _ in range(30):
+            assert state.reserve_request(current)
+        assert state.stats().delivered == 2
+        state.maintain()
+        assert not state.reserve_request(current)
+    with State(path, limits=limits, clock=lambda: current) as state:
+        stats = state.stats()
+        assert stats.delivered == stats.pending == stats.quarantined == stats.candidates == 1
+        assert state.pending(32, 65536) == (event(3),)
+        assert not state.known_attempt(1, 1) and state.known_attempt(2, 1)
+        assert state.known_attempt(4, 1)
+        assert state.retry_at("otlp") == NOW + timedelta(days=40)
+        assert state.load_scan() == ScanState(NOW, NOW + timedelta(days=15), 2, True)
+        assert not state.reserve_request(current - timedelta(seconds=1))
+
+
+def test_failed_maintenance_does_not_advance_retention_or_discard_data(tmp_path: Path) -> None:
+    current = NOW
+    with State(tmp_path / "state.sqlite", clock=lambda: current) as state:
+        state.enqueue([event()])
+        state.ack([event().event_id])
+        current = NOW + timedelta(days=31)
+        state._connection.set_authorizer(
+            lambda action, table, *_rest: (
+                sqlite3.SQLITE_DENY
+                if action == sqlite3.SQLITE_DELETE and table == "delivered"
+                else sqlite3.SQLITE_OK
+            )
+        )
+        with pytest.raises(StateError):
+            state.maintain()
+        state._connection.set_authorizer(None)
+        assert state.stats().delivered == 1
+
+
 @pytest.fixture
 def state(tmp_path: Path) -> Iterator[State]:
     with State(tmp_path / "state.sqlite", clock=lambda: NOW) as value:
