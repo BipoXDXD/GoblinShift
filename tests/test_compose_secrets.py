@@ -112,12 +112,24 @@ def test_todo_servico_da_aplicacao_no_coolify_recebe_o_arquivo_de_senha_do_banco
         if "GS_APP_IMAGE" in service["image"]
     }
 
-    assert set(app_services) == {*APP_SERVICES, "storage-init"}
+    assert set(app_services) == {*APP_SERVICES, "storage-init", "ci-telemetry"}
     for name in APP_SERVICES:
         service = app_services[name]
         assert service["environment"]["GS_ENVIRONMENT"] == "production", name
         assert service["environment"]["GS_DB_PASSWORD_FILE"] == DB_PASSWORD_PATH, name
         assert secret_targets(service)["db_password"] == DB_PASSWORD_PATH, name
+
+
+def test_folha_ci_no_coolify_recebe_so_github_e_otlp_sem_configuracao_do_banco() -> None:
+    service = _coolify_services("app.json")["ci-telemetry"]
+    assert "GS_APP_IMAGE" in service["image"]
+    assert secret_targets(service) == {
+        "ci_github_token": "/run/secrets/ci_github_token",
+        "otlp_token": "/run/secrets/otlp_token",
+    }
+    environment = service.get("environment") or {}
+    assert not any(name.startswith("GS_DB_") for name in environment)
+    assert not set(environment) & WEB_VARS
 
 
 def test_api_recebe_a_origem_publica_e_os_ids_de_cliente(production: dict[str, Any]) -> None:

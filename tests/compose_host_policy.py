@@ -43,6 +43,11 @@ PINNED_IMAGE = re.compile(r"[^@]+@sha256:[0-9a-f]{64}")
 PROTECTED_VOLUMES = {"caddy_data": "edge_caddy_data", "caddy_config": "edge_caddy_config"}
 PROTECTED_VOLUME_PROJECT = "edge"
 PROTECTED_VOLUME_SERVICE = "proxy"
+# Estado exclusivo da folha CI: não é uma nova raiz genérica de binds permitidos.
+CI_STATE_SOURCE = f"{HOST_ROOT}/telemetry/ci"
+CI_STATE_TARGET = "/var/lib/goblinshift/ci-telemetry"
+CI_STATE_SERVICE = "ci-telemetry"
+CI_STATE_PROJECT = "goblinshift"
 
 
 @dataclass(frozen=True)
@@ -60,7 +65,10 @@ def host_policy_violations(config: Mapping[str, Any], host: HostPaths) -> list[s
     project = config.get("name")
     for name, service in (config.get("services") or {}).items():
         violations += [f"{name}: {problem}" for problem in service_option_problems(service)]
-        violations += [f"{name}: {problem}" for problem in service_mount_problems(service, host)]
+        violations += [
+            f"{name}: {problem}"
+            for problem in service_mount_problems(service, host, project=project, service_name=name)
+        ]
         if project == PROTECTED_VOLUME_PROJECT and name != PROTECTED_VOLUME_SERVICE:
             violations += [f"{name}: {problem}" for problem in protected_mount_problems(service)]
     violations += list(top_level_volume_problems(config.get("volumes") or {}, project))
@@ -108,14 +116,40 @@ def service_option_problems(service: Mapping[str, Any]) -> Iterator[str]:
         yield "use_api_socket"
 
 
-def service_mount_problems(service: Mapping[str, Any], host: HostPaths) -> Iterator[str]:
+def service_mount_problems(
+    service: Mapping[str, Any], host: HostPaths, *, project: str | None, service_name: str
+) -> Iterator[str]:
     for mount in service.get("volumes") or []:
         mount_type = mount.get("type")
+        if (
+            service_name == CI_STATE_SERVICE
+            or mount.get("source") == CI_STATE_SOURCE
+            or mount.get("target") == CI_STATE_TARGET
+        ):
+            if not is_ci_state_bind(mount, project=project, service_name=service_name):
+                yield f"bind {mount['source']}" if mount_type == "bind" else f"mount {mount_type}"
+            continue
         if mount_type == "bind":
             if not is_allowed_bind(mount["source"], bool(mount.get("read_only")), host):
                 yield f"bind {mount['source']}"
         elif mount_type not in HARMLESS_MOUNT_TYPES:
             yield f"mount {mount_type}"
+
+
+def is_ci_state_bind(mount: Mapping[str, Any], *, project: str | None, service_name: str) -> bool:
+    bind_options = mount.get("bind")
+    return (
+        project == CI_STATE_PROJECT
+        and service_name == CI_STATE_SERVICE
+        and mount.get("type") == "bind"
+        and mount.get("source") == CI_STATE_SOURCE
+        and mount.get("target") == CI_STATE_TARGET
+        and mount.get("read_only", False) is False
+        and set(mount) <= {"type", "source", "target", "read_only", "bind"}
+        and isinstance(bind_options, Mapping)
+        and set(bind_options) == {"create_host_path"}
+        and bind_options["create_host_path"] is False
+    )
 
 
 def protected_mount_problems(service: Mapping[str, Any]) -> Iterator[str]:

@@ -215,6 +215,77 @@ def test_bind_de_escrita_da_allowlist_e_aceito(source: str) -> None:
     assert host_policy_violations(config, HOST) == []
 
 
+def ci_state_config() -> dict[str, Any]:
+    mount = bind("/srv/goblinshift/telemetry/ci", "/var/lib/goblinshift/ci-telemetry")
+    mount["bind"] = {"create_host_path": False}
+    return {"name": "goblinshift", "services": {"ci-telemetry": {"volumes": [mount]}}}
+
+
+def test_estado_ci_tem_contrato_exato_sem_ampliar_binds_da_aplicacao() -> None:
+    config = ci_state_config()
+    assert host_policy_violations(config, HOST) == []
+    config["services"]["ci-telemetry"]["volumes"][0]["read_only"] = False
+    assert host_policy_violations(config, HOST) == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"source": "/srv/goblinshift/telemetry"},
+        {"source": "/srv/goblinshift/telemetry/ci/subdir"},
+        {"source": "/srv/goblinshift/telemetry/ci-outro"},
+        {"source": "/srv/goblinshift/telemetry/ci/../ci"},
+        {"target": "/var/lib/goblinshift"},
+        {"target": "/var/lib/goblinshift/ci-telemetry/subdir"},
+        {"read_only": True},
+        {"bind": {}},
+        {"bind": {"create_host_path": True}},
+        {"bind": {"create_host_path": False, "propagation": "rshared"}},
+        {"source": "/srv/goblinshift/storage", "target": "/mnt"},
+        {"source": "/srv/goblinshift/telemetry", "read_only": True},
+        {"type": "volume", "source": "outro-estado", "bind": None},
+    ],
+)
+def test_estado_ci_recusa_alargamento_de_caminho_modo_ou_opcoes(changes: dict[str, Any]) -> None:
+    config = ci_state_config()
+    mount = config["services"]["ci-telemetry"]["volumes"][0]
+    mount.update(changes)
+    expected = f"bind {mount['source']}" if mount["type"] == "bind" else "mount volume"
+    assert host_policy_violations(config, HOST) == [f"ci-telemetry: {expected}"]
+
+
+@pytest.mark.parametrize(
+    ("project", "service"),
+    [("goblinshift", "api"), ("goblinshift", "worker"), ("outro", "ci-telemetry")],
+)
+def test_estado_ci_nao_pode_ser_montado_por_outro_servico_ou_projeto(
+    project: str, service: str
+) -> None:
+    config = ci_state_config()
+    config["name"] = project
+    config["services"][service] = config["services"].pop("ci-telemetry")
+    assert host_policy_violations(config, HOST) == [
+        f"{service}: bind /srv/goblinshift/telemetry/ci"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        ({"privileged": True}, "privileged"),
+        ({"cap_add": ["SYS_ADMIN"]}, "cap_add"),
+        ({"network_mode": "host"}, "network_mode=host"),
+        ({"use_api_socket": True}, "use_api_socket"),
+    ],
+)
+def test_bind_exato_ci_nao_libera_capabilities_ou_acesso_ao_host(
+    changes: dict[str, Any], problem: str
+) -> None:
+    config = ci_state_config()
+    config["services"]["ci-telemetry"].update(changes)
+    assert host_policy_violations(config, HOST) == [f"ci-telemetry: {problem}"]
+
+
 @pytest.mark.parametrize(
     "source", ["/srv/goblinshift/pg", "/srv/goblinshift/telemetry", f"{ROOT}/docker/x.yaml"]
 )
