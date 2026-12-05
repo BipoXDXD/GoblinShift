@@ -214,6 +214,55 @@ def composition_diagnostic_line(receipt: Mapping[str, Any]) -> str:
     summary["coverage"]["reason_codes"] = sample(
         coverage.get("reason_codes"), "coverage.reason_codes", identities=False
     )
+    known_coverage_stages = {
+        "event_stream_open",
+        "event_stream_read",
+        "start_connect",
+        "start_snapshot",
+        "start_marker_create",
+        "start_marker_start",
+        "start_marker_inspect",
+        "start_marker_wait",
+        "finish_snapshot",
+        "finish_marker_create",
+        "finish_marker_start",
+        "finish_marker_inspect",
+        "finish_marker_wait",
+        "stream_close",
+        "reader_join",
+        "client_close",
+    }
+    known_coverage_failure_types = {
+        "RuntimeError",
+        "ValueError",
+        "TypeError",
+        "KeyError",
+        "OSError",
+        "TimeoutError",
+        "ConnectionError",
+        "APIError",
+        "DockerException",
+        "ReadTimeout",
+        "ConnectionResetError",
+        "marker_pending_timeout",
+        "marker_event_timeout",
+        "marker_nonzero_exit",
+        "marker_invalid_exit",
+        "stream_incomplete",
+        "unrecognized_exception_type",
+    }
+    coverage_stage = coverage.get("failure_stage")
+    summary["coverage"]["failure_stage"] = (
+        coverage_stage
+        if isinstance(coverage_stage, str) and coverage_stage in known_coverage_stages
+        else ("unrecognized_stage" if coverage_stage is not None else None)
+    )
+    coverage_failure = coverage.get("failure_type")
+    summary["coverage"]["failure_type"] = (
+        coverage_failure
+        if isinstance(coverage_failure, str) and coverage_failure in known_coverage_failure_types
+        else ("unrecognized_exception_type" if coverage_failure is not None else None)
+    )
     phase = receipt.get("failure_phase", receipt.get("phase"))
     known_phases = {
         "runtime_start",

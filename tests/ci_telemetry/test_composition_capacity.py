@@ -68,7 +68,12 @@ from tests.ci_telemetry.composition_capacity import (
     emit_composition_diagnostic,
     write_json,
 )
-from tests.openobserve.collector_baseline import ConsumerWatch, backend_ids, flow_batch
+from tests.openobserve.collector_baseline import (
+    ConsumerCoverage,
+    ConsumerWatch,
+    backend_ids,
+    flow_batch,
+)
 from tests.openobserve.collector_harness import (
     MAX_BODY,
     CapturedSpan,
@@ -1382,6 +1387,84 @@ def test_capture_timeout_retains_identity_evidence_and_unknown_backend(
     assert diagnostic["identities"]["traces"]["missing"] == 1
     assert diagnostic["signals"]["traces"]["accepted"] is None
     assert diagnostic["coverage"]["reason_codes"] is None
+    assert diagnostic["coverage"]["failure_stage"] is None
+    assert diagnostic["coverage"]["failure_type"] is None
+
+
+def test_diagnostic_projects_consumer_watch_failure_allowlist() -> None:
+    clean = json.loads(
+        composition_diagnostic_line({"consumer_coverage": asdict(ConsumerCoverage())}).removeprefix(
+            DIAGNOSTIC_PREFIX
+        )
+    )
+    assert clean["coverage"]["failure_stage"] is None
+    assert clean["coverage"]["failure_type"] is None
+
+    stages = (
+        "event_stream_open",
+        "event_stream_read",
+        "start_connect",
+        "start_snapshot",
+        "start_marker_create",
+        "start_marker_start",
+        "start_marker_inspect",
+        "start_marker_wait",
+        "finish_snapshot",
+        "finish_marker_create",
+        "finish_marker_start",
+        "finish_marker_inspect",
+        "finish_marker_wait",
+        "stream_close",
+        "reader_join",
+        "client_close",
+    )
+    failure_types = (
+        "RuntimeError",
+        "ValueError",
+        "TypeError",
+        "KeyError",
+        "OSError",
+        "TimeoutError",
+        "ConnectionError",
+        "APIError",
+        "DockerException",
+        "ReadTimeout",
+        "ConnectionResetError",
+        "marker_pending_timeout",
+        "marker_event_timeout",
+        "marker_nonzero_exit",
+        "marker_invalid_exit",
+        "stream_incomplete",
+        "unrecognized_exception_type",
+    )
+    for index, failure_type in enumerate(failure_types):
+        stage = stages[index % len(stages)]
+        coverage = ConsumerCoverage(failure_stage=stage, failure_type=failure_type)
+        line = composition_diagnostic_line({"consumer_coverage": asdict(coverage)})
+        assert len(line.encode("utf-8")) + 1 <= DIAGNOSTIC_MAX_BYTES
+        diagnostic = json.loads(line.removeprefix(DIAGNOSTIC_PREFIX))
+        assert diagnostic["coverage"]["failure_stage"] == stage
+        assert diagnostic["coverage"]["failure_type"] == failure_type
+
+    canary = "PRIVATE_CANARY_MUST_NOT_REACH_DIAGNOSTIC"
+    for bad_stage, bad_failure in (
+        (canary, canary),
+        (123, ["x"]),
+        ({"k": canary}, {"v": canary}),
+    ):
+        line = composition_diagnostic_line(
+            {
+                "consumer_coverage": {
+                    "failure_stage": bad_stage,
+                    "failure_type": bad_failure,
+                }
+            }
+        )
+        assert len(line.encode("utf-8")) + 1 <= DIAGNOSTIC_MAX_BYTES
+        assert canary not in line
+        diagnostic = json.loads(line.removeprefix(DIAGNOSTIC_PREFIX))
+        assert diagnostic["coverage"]["failure_stage"] == "unrecognized_stage"
+        assert diagnostic["coverage"]["failure_type"] == "unrecognized_exception_type"
 
 
 def test_diagnostic_caps_lists_and_excludes_private_fields() -> None:
@@ -1400,6 +1483,8 @@ def test_diagnostic_caps_lists_and_excludes_private_fields() -> None:
         "consumer_coverage": {
             "state": "unavailable",
             "reason_codes": ["barrier_timeout"] * 1000,
+            "failure_stage": canary,
+            "failure_type": canary,
             "reader_finished": False,
             "env": canary,
         },
@@ -1436,6 +1521,8 @@ def test_diagnostic_caps_lists_and_excludes_private_fields() -> None:
     assert len(diagnostic["identities"]["traces"]["missing_sample"]) == 8
     assert diagnostic["truncated_lists"]["traces.missing_sample"] == {"total": 2000, "kept": 8}
     assert diagnostic["truncated_lists"]["coverage.reason_codes"] == {"total": 1000, "kept": 8}
+    assert diagnostic["coverage"]["failure_stage"] == "unrecognized_stage"
+    assert diagnostic["coverage"]["failure_type"] == "unrecognized_exception_type"
     assert diagnostic["resources"]["rss_bytes"] is None
 
 
