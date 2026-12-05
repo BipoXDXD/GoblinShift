@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -70,6 +70,7 @@ from tests.ci_telemetry.composition_capacity import (
 )
 from tests.openobserve.collector_baseline import ConsumerWatch, backend_ids, flow_batch
 from tests.openobserve.collector_harness import (
+    MAX_BODY,
     CapturedSpan,
     CollectorHarness,
     CollectorSnapshot,
@@ -93,6 +94,9 @@ SLI_CASES = {
     "execucao": ("execucao", (8, 3)),
     "adulterada": ("execucao", (2, 1)),
 }
+MAX_PREPARED_TRACE_BYTES = 8 * 1024 * 1024
+MAX_PREPARED_CLIENT_JSON_BYTES = 1024 * 1024
+COMPARISON_FIELDS = ("status", "server_corpus_sha256", "slis", "global_slis")
 
 
 def client_batch(index: int) -> ClientTelemetryBatch:
@@ -273,6 +277,67 @@ def server_batch(index: int, base_ns: int) -> list[CapturedSpan]:
     return spans
 
 
+@dataclass(frozen=True)
+class PreparedClient:
+    batch: ClientTelemetryBatch
+    user_hash: str
+    body_bytes: int
+
+
+@dataclass(frozen=True)
+class PreparedWorkload:
+    batches: tuple[tuple[CapturedSpan, ...], ...]
+    bodies: tuple[bytes, ...]
+    clients: tuple[PreparedClient, ...]
+    trace_bytes: int
+    client_json_bytes: int
+
+
+def prepare_workload(base_ns: int, *, composed: bool) -> PreparedWorkload:
+    """Bounded fixture work before the barrier; no span emission or export."""
+    batches = tuple(tuple(server_batch(index, base_ns)) for index in range(MAIN_BATCHES))
+    bodies: list[bytes] = []
+    total = 0
+    for batch in batches:
+        body = encode_spans(batch)
+        total += len(body)
+        if len(body) > MAX_BODY or total > MAX_PREPARED_TRACE_BYTES:
+            raise ValueError("prepared_trace_buffer_limit")
+        bodies.append(body)
+    clients: list[PreparedClient] = []
+    json_total = 0
+    hashes = (
+        tuple(
+            hashlib.sha256(f"synthetic-account-{index}".encode()).hexdigest()
+            for index in range(ACCOUNTS)
+        )
+        if composed
+        else ()
+    )
+    if composed:
+        for index in range(MAIN_BATCHES):
+            client_dto = client_batch(index)
+            size = len(client_dto.model_dump_json().encode())
+            json_total += size
+            if json_total > MAX_PREPARED_CLIENT_JSON_BYTES:
+                raise ValueError("prepared_client_buffer_limit")
+            clients.append(PreparedClient(client_dto, hashes[index % ACCOUNTS], size))
+    return PreparedWorkload(batches, tuple(bodies), tuple(clients), total, json_total)
+
+
+def emit_prepared_client(
+    tracer: trace.Tracer, client: PreparedClient, parent: CapturedSpan
+) -> None:
+    context = trace.SpanContext(
+        int(parent.key[0], 16),
+        int(parent.key[1], 16),
+        False,
+        trace.TraceFlags(trace.TraceFlags.SAMPLED),
+    )
+    with trace.use_span(trace.NonRecordingSpan(context)):
+        emit_client_observations(tracer, client.batch, user_hash=client.user_hash)
+
+
 class ObservedExporter(SpanExporter):
     """Observe SDK export results while delegating actual serialization/HTTP/retry."""
 
@@ -283,22 +348,46 @@ class ObservedExporter(SpanExporter):
             timeout=5,
         )
         self.results: list[dict[str, Any]] = []
+        self._measurements: list[tuple[dict[str, Any], tuple[ReadableSpan, ...]]] = []
+        self._observed_spans = 0
+        self._observed_batches = 0
+        self._measurement_lock = threading.Lock()
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        with self._measurement_lock:
+            if (
+                self._observed_spans + len(spans) > MAIN_BATCHES * 3
+                or self._observed_batches >= MAIN_BATCHES * 3
+            ):
+                raise ValueError("sdk_observer_buffer_limit")
+            self._observed_spans += len(spans)
+            self._observed_batches += 1
         started = time.monotonic()
         result = self.delegate.export(spans)
-        self.results.append(
-            {
-                "started_monotonic_s": started,
-                "finished_monotonic_s": time.monotonic(),
-                "count": len(spans),
-                "body_bytes": len(sdk_encode(spans).SerializeToString()),
-                "result": result.name,
-            }
-        )
+        record: dict[str, Any] = {
+            "started_monotonic_s": started,
+            "finished_monotonic_s": time.monotonic(),
+            "count": len(spans),
+            "body_bytes": None,
+            "result": result.name,
+        }
+        with self._measurement_lock:
+            self.results.append(record)
+            # ReadableSpan objects are already held by InMemorySpanExporter; retain references only.
+            self._measurements.append((record, tuple(spans)))
         return result
 
+    def finish_measurements(self) -> None:
+        """Only the diagnostic second encoding is deferred until after offering/flush."""
+        with self._measurement_lock:
+            pending, self._measurements = self._measurements, []
+        while pending:
+            record, spans = pending.pop()
+            record["body_bytes"] = len(sdk_encode(spans).SerializeToString())
+
     def shutdown(self) -> None:
+        with self._measurement_lock:
+            self._measurements.clear()
         self.delegate.shutdown()  # type: ignore[no-untyped-call]  # SDK method lacks annotation.
 
 
@@ -379,8 +468,9 @@ class WireConnection(http.client.HTTPConnection):
 
 def send_server_request(
     address: tuple[str, int],
-    spans: Sequence[CapturedSpan],
+    body: bytes,
     *,
+    count: int,
     index: int,
     scheduled_s: float,
     submitted_s: float,
@@ -388,7 +478,6 @@ def send_server_request(
     window_s: float,
 ) -> tuple[Offer, dict[str, Any]]:
     admitted_s = time.monotonic() - start
-    body = encode_spans(spans)
     connection = WireConnection(address, start, start + window_s)
     record: dict[str, Any] = {
         "index": index,
@@ -425,7 +514,7 @@ def send_server_request(
     # Offer timestamps end at actual socket write, not at response/ACK completion.
     began = connection.http_started_s if connection.http_started_s is not None else admitted_s
     written = connection.body_written_s if connection.body_written_s is not None else began
-    return Offer(index, scheduled_s, began, written, len(spans), len(body), accepted), record
+    return Offer(index, scheduled_s, began, written, count, len(body), accepted), record
 
 
 def query_rows(harness: CollectorHarness, sql: str, signal: str) -> list[dict[str, Any]]:
@@ -678,7 +767,17 @@ def exercise_cohort(
 ) -> None:
     offers: dict[str, list[Offer]] = {"server": [], "client": []}
     samples: list[dict[str, Any]] = []
-    batches = [server_batch(index, base_ns) for index in range(MAIN_BATCHES)]
+    prepared = prepare_workload(base_ns, composed=composed)
+    batches, bodies, clients = prepared.batches, prepared.bodies, prepared.clients
+    receipt["preparation"] = {
+        "server_frames": len(bodies),
+        "server_bytes": prepared.trace_bytes,
+        "server_buffer_limit_bytes": MAX_PREPARED_TRACE_BYTES,
+        "client_batches": len(clients),
+        "client_json_bytes": prepared.client_json_bytes,
+        "client_json_limit_bytes": MAX_PREPARED_CLIENT_JSON_BYTES,
+    }
+    del prepared
     server = [span for batch in batches for span in batch]
     receipt["server_concurrency_limit"] = 4
     receipt["server_http"] = []
@@ -745,6 +844,7 @@ def exercise_cohort(
             start_utc = time.time() + 1
             start = time.monotonic() + start_utc - time.time()
             receipt["start_utc_s"] = start_utc
+            receipt["start_monotonic_s"] = start
             receipt["offering_deadline_utc_s"] = start_utc + WINDOW_S
             if composed:
                 write_json(directory / "ci/start.json", {"start_utc_s": start_utc})
@@ -769,22 +869,8 @@ def exercise_cohort(
                         if time.monotonic() >= start + WINDOW_S:
                             break
                         began = time.monotonic() - start
-                        batch = client_batch(index)
-                        parent = batches[index][0]
-                        context = trace.SpanContext(
-                            int(parent.key[0], 16),
-                            int(parent.key[1], 16),
-                            False,
-                            trace.TraceFlags(trace.TraceFlags.SAMPLED),
-                        )
-                        with trace.use_span(trace.NonRecordingSpan(context)):
-                            emit_client_observations(
-                                tracer,
-                                batch,
-                                user_hash=hashlib.sha256(
-                                    f"synthetic-account-{index % ACCOUNTS}".encode()
-                                ).hexdigest(),
-                            )
+                        client = clients[index]
+                        emit_prepared_client(tracer, client, batches[index][0])
                         offers["client"].append(
                             Offer(
                                 index,
@@ -792,7 +878,7 @@ def exercise_cohort(
                                 began,
                                 time.monotonic() - start,
                                 3,
-                                len(batch.model_dump_json().encode()),
+                                client.body_bytes,
                                 True,
                             )
                         )
@@ -808,7 +894,8 @@ def exercise_cohort(
                     try:
                         return send_server_request(
                             harness.address,
-                            batches[index],
+                            bodies[index],
+                            count=len(batches[index]),
                             index=index,
                             scheduled_s=scheduled,
                             submitted_s=submitted,
@@ -850,10 +937,13 @@ def exercise_cohort(
                 for producer in producers:
                     producer.join(timeout=WINDOW_S + 25)
                     assert not producer.is_alive(), "producer did not finish"
+                # All producer futures are joined; release bounded preparation before drain.
+                bodies, clients = (), ()
                 time.sleep(max(0, start + WINDOW_S - time.monotonic()))
                 receipt["drain_started_utc_s"] = time.time()
                 receipt["phase"] = "sdk_drain"
                 receipt["sdk_flush_completed"] = provider.force_flush(timeout_millis=30000)
+                exporter.finish_measurements()
                 client_spans = decode_spans(
                     sdk_encode(memory.get_finished_spans()).SerializeToString()
                 )
@@ -1111,6 +1201,124 @@ def test_envelope_respects_account_quota_and_real_ci_codec() -> None:
     events = ci_events(datetime.now(UTC))
     assert len(events) == len({event.event_id for event in events}) == CI_EVENTS
     assert all(len(encode_batch(events[i : i + 32])) <= 65536 for i in range(0, CI_EVENTS, 32))
+
+
+@pytest.mark.parametrize("composed", [False, True])
+def test_prepared_workload_preserves_corpus_dtos_and_bounded_size(composed: bool) -> None:
+    base_ns = 1_800_000_000_000_000_000
+    with (
+        patch(__name__ + ".emit_client_observations", side_effect=AssertionError("early_emit")),
+        patch.object(OTLPSpanExporter, "export", side_effect=AssertionError("early_export")),
+    ):
+        prepared = prepare_workload(base_ns, composed=composed)
+    assert len(prepared.batches) == len(prepared.bodies) == MAIN_BATCHES == 1200
+    assert len(prepared.clients) == (MAIN_BATCHES if composed else 0)
+    assert prepared.trace_bytes == sum(map(len, prepared.bodies)) <= MAX_PREPARED_TRACE_BYTES
+    assert max(map(len, prepared.bodies)) <= MAX_BODY
+    for index, (batch, body) in enumerate(zip(prepared.batches, prepared.bodies, strict=True)):
+        original = server_batch(index, base_ns)
+        assert batch == tuple(original)
+        assert body == encode_spans(original)
+        if composed:
+            client = prepared.clients[index]
+            original_client = client_batch(index)
+            assert client.batch == original_client
+            assert client.body_bytes == len(original_client.model_dump_json().encode()) <= 4096
+            assert (
+                client.user_hash
+                == hashlib.sha256(f"synthetic-account-{index % ACCOUNTS}".encode()).hexdigest()
+            )
+    assert prepared.client_json_bytes == sum(client.body_bytes for client in prepared.clients)
+    assert prepared.client_json_bytes <= MAX_PREPARED_CLIENT_JSON_BYTES
+    assert sum(len(client.batch.events) for client in prepared.clients) == (3600 if composed else 0)
+
+
+@pytest.mark.parametrize(
+    ("limit", "reason"),
+    [
+        ("MAX_PREPARED_TRACE_BYTES", "prepared_trace_buffer_limit"),
+        ("MAX_PREPARED_CLIENT_JSON_BYTES", "prepared_client_buffer_limit"),
+    ],
+)
+def test_preparation_rejects_buffer_overflow_before_emission(
+    limit: str, reason: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(__name__ + "." + limit, 0)
+    with (
+        patch(__name__ + ".emit_client_observations", side_effect=AssertionError("early_emit")),
+        patch.object(OTLPSpanExporter, "export", side_effect=AssertionError("early_export")),
+        pytest.raises(ValueError, match=reason),
+    ):
+        prepare_workload(1_800_000_000_000_000_000, composed=True)
+
+
+def test_prepared_client_uses_real_sdk_wire_and_defers_only_observer_codec(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none")
+    bodies: list[bytes] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, _format: str, *_args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            bodies.append(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    batch = client_batch(1)
+    client = PreparedClient(
+        batch,
+        hashlib.sha256(b"synthetic-account-1").hexdigest(),
+        len(batch.model_dump_json().encode()),
+    )
+    parent = server_batch(1, time.time_ns())[0]
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        exporter = ObservedExporter(("127.0.0.1", server.server_port))
+        provider = TracerProvider(resource=Resource({"service.name": "goblinshift-api"}))
+        memory = InMemorySpanExporter()
+        provider.add_span_processor(SimpleSpanProcessor(memory))
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        try:
+            with (
+                patch(__name__ + ".encode_spans", side_effect=AssertionError("fixture_codec")),
+                patch(__name__ + ".client_batch", side_effect=AssertionError("late_dto")),
+                patch(__name__ + ".sdk_encode", side_effect=AssertionError("observer_codec")),
+                patch.object(
+                    ClientTelemetryBatch, "model_dump_json", side_effect=AssertionError("late_json")
+                ),
+            ):
+                emit_prepared_client(provider.get_tracer("composition.unit"), client, parent)
+                assert provider.force_flush()
+            spans = memory.get_finished_spans()
+            assert len(spans) == len(bodies) == len(exporter.results) == 3
+            # Real SDK serialization/HTTP worked while the observer codec was forbidden.
+            assert bodies == [sdk_encode([span]).SerializeToString() for span in spans]
+            captured = [span for body in bodies for span in decode_spans(body)]
+            assert all(
+                span.name == "client.observation"
+                and span.parent_span_id == parent.key[1]
+                and span.attributes["main"] is False
+                and span.attributes["user.hash"] == client.user_hash
+                for span in captured
+            )
+            assert all(row["body_bytes"] is None for row in exporter.results)
+            assert all(row["result"] == "SUCCESS" for row in exporter.results)
+            with patch(__name__ + ".sdk_encode", wraps=sdk_encode) as diagnostic_codec:
+                exporter.finish_measurements()
+            assert diagnostic_codec.call_count == 3
+            assert [row["body_bytes"] for row in exporter.results] == list(map(len, bodies))
+            with pytest.raises(ValueError, match="sdk_observer_buffer_limit"):
+                exporter.export([spans[0]] * (MAIN_BATCHES * 3 + 1))
+            assert len(bodies) == 3
+        finally:
+            provider.shutdown()
+            server.shutdown()
+            thread.join(timeout=2)
 
 
 @pytest.mark.parametrize(
@@ -1384,12 +1592,14 @@ def test_missing_throttling_is_inconclusive_while_measured_zero_is_valid(missing
 
 
 def test_offer_window_is_distinct_from_real_http_ack_wait() -> None:
+    received: list[bytes] = []
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, _format: str, *_args: object) -> None:
             pass
 
         def do_POST(self) -> None:
-            self.rfile.read(int(self.headers["Content-Length"]))
+            received.append(self.rfile.read(int(self.headers["Content-Length"])))
             time.sleep(0.2)
             self.send_response(200)
             self.send_header("Content-Length", "0")
@@ -1399,22 +1609,28 @@ def test_offer_window_is_distinct_from_real_http_ack_wait() -> None:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            spans = server_batch(1, time.time_ns())
+            body = encode_spans(spans)
             start = time.monotonic()
-            offer, record = send_server_request(
-                ("127.0.0.1", server.server_port),
-                server_batch(1, time.time_ns()),
-                index=0,
-                scheduled_s=0,
-                submitted_s=0,
-                start=start,
-                window_s=0.1,
-            )
+            with patch(__name__ + ".encode_spans", side_effect=AssertionError("late_codec")):
+                offer, record = send_server_request(
+                    ("127.0.0.1", server.server_port),
+                    body,
+                    count=len(spans),
+                    index=0,
+                    scheduled_s=0,
+                    submitted_s=0,
+                    start=start,
+                    window_s=0.1,
+                )
+            assert received == [body]
             assert cadence_problems([offer], batches=1, batch_size=17, window_s=0.1) == []
             assert 0 <= record["submitted_s"] <= record["admitted_s"] <= record["http_started_s"]
             assert record["body_written_s"] < 0.1 < record["ack_s"]
             closed, refused = send_server_request(
                 ("127.0.0.1", server.server_port),
-                server_batch(1, time.time_ns()),
+                body,
+                count=len(spans),
                 index=1,
                 scheduled_s=0.1,
                 submitted_s=0.2,
@@ -1482,6 +1698,8 @@ def test_composition_capacity_preserves_control(
     control = run_cohort(
         directory / "control", composed=False, base_ns=base_ns, image=composition_image
     )
+    # The full control receipt is persisted; retain only comparison fields between cohorts.
+    control = {key: control[key] for key in COMPARISON_FIELDS}
     composed = run_cohort(
         directory / "composition", composed=True, base_ns=base_ns, image=composition_image
     )
