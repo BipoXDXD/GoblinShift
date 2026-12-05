@@ -674,6 +674,36 @@ Compose derivado do `deploy/coolify/infra.json`, com os mesmos tetos de memória
 
 **Limite de ingestão, nas duas versões.** A memtable tem teto de 64 MiB e só gira pelo prazo de 600 s, conferido por um laço que também dorme 600 s. Uma rajada que enche o teto, cerca de 160 mil spans do ensaio em menos de um minuto, faz o OpenObserve responder 503 a tudo, métricas do Collector inclusive, por até 20 minutos: medido de 13:31 a 13:51 UTC na v1.1.2, e a v1.0.4 tem o mesmo código. Não é regressão, e o tráfego real fica longe disso, mas 503 repetido no log do Collector depois de um pico é isso, e passa sozinho.
 
+## Entrega pelo Collector e diagnóstico da pipeline
+
+O ingresso OTLP autenticado responder 200 confirma aceitação naquele ponto, não persistência no
+OpenObserve. Para diagnosticar uma lacuna, compare IDs efetivamente consultáveis, spans aceitos e
+recusados no receiver, fila **de traces**, requisições em voo e atividade do cliente HTTP. A fila
+agregada inclui logs e métricas; não a interprete como se fosse somente de traces. Um retry pode
+estar em voo com a fila vazia, e uma confirmação perdida pode retransmitir o mesmo ID.
+
+Na versão fixada do Collector, 0.162.0, `otelcol_exporter_send_failed_spans` não é um contador de
+cada resposta HTTP 503 transitória. O observador envolve o laço de retry e registra falha quando
+a operação termina com erro. Durante retries, ou depois de recuperação bem-sucedida, a série
+pode continuar ausente. Isso não equivale a zero erros ou a dados perdidos. Observe as tentativas
+e respostas do destino, `http_client_request_duration_count` e
+`otelcol_exporter_in_flight_requests` com `data_type="traces"`, além da entrega após recuperação.
+A ordem está em [base_exporter.go](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/exporter/exporterhelper/internal/base_exporter.go),
+e o registro no fim da operação em
+[obs_report_sender.go](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/exporter/exporterhelper/internal/obs_report_sender.go).
+
+Relatórios devem distinguir instrumento observado, série ainda não emitida e falha de coleta;
+preserve ausências como `null` com o motivo, sem preencher zeros. Recusa no ingresso, falha ao
+enfileirar, pendência, duplicata e descarte deliberado são estados distintos. Nos testes, o sink
+registra status e término de cada tentativa e o OpenObserve é consultado pelo stream exclusivo;
+tentativa iniciada e captura no sink sozinhas não comprovam toda a entrega.
+
+As filas atuais são em memória e as tentativas têm janela finita. Reinício, fila cheia ou
+indisponibilidade prolongada podem perder dados; preservar principais contra sampling não
+fornece persistência nem exactly-once. O episódio de 503 de até 20 minutos descrito acima não
+é uma duração que o Collector esteja comprovadamente dimensionado para suportar. A configuração
+continua sem sampler; uma decisão de redução depende do baseline e de seus gates.
+
 ## Testes
 
 ```bash

@@ -11,11 +11,14 @@ import pytest
 import yaml
 
 from tests.openobserve.collector_harness import (
+    MAX_BODY,
     CapturedSpan,
+    CollectorSnapshot,
     OtlpSink,
     build_test_config,
     decode_spans,
     encode_spans,
+    parse_metric_samples,
     parse_metrics,
 )
 from tests.openobserve.conftest import COLLECTOR_CONFIG, CREDENTIALS, collector_runtime_limits
@@ -94,6 +97,27 @@ def test_metricas_ausentes_nao_viram_zero_e_series_sao_somadas() -> None:
     assert "otelcol_exporter_enqueue_failed_spans" not in values
 
 
+def test_metricas_preservam_sinal_e_ausencia_por_serie() -> None:
+    body = 'queue{data_type="traces",exporter="otlphttp/test"} 5\nqueue{data_type="logs"} 2\n'
+    snapshot = CollectorSnapshot(
+        monotonic_s=0,
+        memory_current_bytes=None,
+        memory_limit_bytes=None,
+        rss_bytes=None,
+        heap_alloc_bytes=None,
+        cpu_usage_ns=None,
+        throttled_periods=None,
+        throttled_ns=None,
+        oom_killed=False,
+        restart_count=0,
+        metrics=parse_metrics(body),
+        samples=parse_metric_samples(body),
+    )
+    assert snapshot.metric("queue") == 7
+    assert snapshot.metric("queue", data_type="traces") == 5
+    assert snapshot.metric("queue", data_type="metrics") is None
+
+
 def test_atributo_otlp_fora_do_contrato_nao_e_inventado() -> None:
     from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
@@ -131,6 +155,20 @@ def test_sink_503_nao_captura_e_recuperacao_preserva_protobuf_comprimido() -> No
         assert _post_sink(sink, encode_spans([span]), compressed=True) == 200
         assert sink.received() == [span]
         assert len(sink.attempts()) == 2
+        assert [a.status_code for a in sink.attempts()] == [503, 200]
+        assert all(a.completed_monotonic_s is not None for a in sink.attempts())
+
+
+def test_sink_aceita_batch_de_saida_maior_que_um_ingresso_valido() -> None:
+    spans = [
+        replace(synthetic_span(i + 1), attributes={"padding": "x" * (2 * 1024 * 1024)})
+        for i in range(4)
+    ]
+    body = encode_spans(spans)
+    assert len(body) > MAX_BODY
+    with OtlpSink() as sink:
+        assert _post_sink(sink, body, compressed=True) == 200
+        assert sink.received() == spans
 
 
 def test_sink_ack_perdido_captura_antes_de_cortar_e_pode_duplicar() -> None:

@@ -15,7 +15,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import MappingProxyType
@@ -62,7 +62,11 @@ STATUS_CODES = {
     "ERROR": Status.STATUS_CODE_ERROR,
 }
 MAX_BODY = 8 * 1024 * 1024
-_METRIC = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^\n]*\})?\s+([^\s]+)")
+# O batch pode combinar vários ingressos válidos de até 8 MiB. Este é o limite do
+# destino de teste, não uma mudança no receptor de produção.
+MAX_SINK_BODY = 64 * 1024 * 1024
+_METRIC = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^\n]*)\})?\s+([^\s]+)")
+_LABEL = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)=("(?:[^"\\]|\\.)*")')
 
 
 @dataclass(frozen=True)
@@ -183,12 +187,32 @@ def decode_spans(body: bytes) -> list[CapturedSpan]:
 def parse_metrics(body: str) -> dict[str, float]:
     """Soma séries do mesmo instrumento; ausência permanece ausência, nunca zero inventado."""
     values: dict[str, float] = {}
+    for sample in parse_metric_samples(body):
+        values[sample.name] = values.get(sample.name, 0.0) + sample.value
+    return values
+
+
+@dataclass(frozen=True)
+class MetricSample:
+    name: str
+    labels: tuple[tuple[str, str], ...]
+    value: float
+
+
+def parse_metric_samples(body: str) -> tuple[MetricSample, ...]:
+    samples = []
     for line in body.splitlines():
         match = _METRIC.match(line)
         if match:
-            name, value = match.groups()
-            values[name] = values.get(name, 0.0) + float(value)
-    return values
+            name, labels, value = match.groups()
+            samples.append(
+                MetricSample(
+                    name,
+                    tuple((key, json.loads(text)) for key, text in _LABEL.findall(labels or "")),
+                    float(value),
+                )
+            )
+    return tuple(samples)
 
 
 @dataclass(frozen=True)
@@ -204,9 +228,18 @@ class CollectorSnapshot:
     oom_killed: bool
     restart_count: int
     metrics: Mapping[str, float]
+    samples: tuple[MetricSample, ...] = ()
 
-    def metric(self, name: str) -> float | None:
+    def metric(self, name: str, *, data_type: str | None = None) -> float | None:
         # Prometheus pode acrescentar _total aos instrumentos monotônicos.
+        if data_type is not None:
+            matches = [
+                sample.value
+                for sample in self.samples
+                if sample.name in {name, f"{name}_total"}
+                and dict(sample.labels).get("data_type") == data_type
+            ]
+            return sum(matches) if matches else None
         return self.metrics.get(name, self.metrics.get(f"{name}_total"))
 
 
@@ -215,6 +248,8 @@ class ExportAttempt:
     keys: tuple[SpanKey, ...]
     mode: DestinationMode
     monotonic_s: float
+    completed_monotonic_s: float | None = None
+    status_code: int | None = None
 
 
 class OtlpSink:
@@ -240,14 +275,14 @@ class OtlpSink:
                     self.send_error(401)
                     return
                 length = int(self.headers.get("Content-Length", "0"))
-                if length > MAX_BODY:
+                if length > MAX_SINK_BODY:
                     self.send_error(413)
                     return
                 body = self.rfile.read(length)
                 if self.headers.get("Content-Encoding") == "gzip":
                     with gzip.GzipFile(fileobj=io.BytesIO(body)) as compressed:
-                        body = compressed.read(MAX_BODY + 1)
-                    if len(body) > MAX_BODY:
+                        body = compressed.read(MAX_SINK_BODY + 1)
+                    if len(body) > MAX_SINK_BODY:
                         self.send_error(413)
                         return
                 is_traces = self.path.endswith("/v1/traces")
@@ -257,8 +292,10 @@ class OtlpSink:
                     self.send_error(400)
                     return
                 mode = sink.mode
+                attempt_index = None
                 if is_traces:
                     with sink._lock:
+                        attempt_index = len(sink._attempts)
                         sink._attempts.append(
                             ExportAttempt(
                                 tuple(span.key for span in spans),
@@ -272,6 +309,7 @@ class OtlpSink:
                 if mode in {"unavailable", "blocked"}:
                     self.send_response(503)
                     self.end_headers()
+                    sink.complete_attempt(attempt_index, 503)
                     return
                 status, response = sink.forward(self.path, body)
                 if status == 200 and is_traces:
@@ -280,6 +318,7 @@ class OtlpSink:
                 if mode == "ack_lost":
                     self.close_connection = True
                     self.connection.shutdown(socket.SHUT_RDWR)
+                    sink.complete_attempt(attempt_index, None)
                     return
                 try:
                     self.send_response(status)
@@ -289,6 +328,8 @@ class OtlpSink:
                     self.wfile.write(response)
                 except BrokenPipeError, ConnectionResetError:
                     pass  # cliente expirou enquanto o destino estava bloqueado
+                finally:
+                    sink.complete_attempt(attempt_index, status)
 
         self.server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)  # noqa: S104 (rede de teste)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -317,6 +358,15 @@ class OtlpSink:
     def attempts(self) -> list[ExportAttempt]:
         with self._lock:
             return list(self._attempts)
+
+    def complete_attempt(self, index: int | None, status: int | None) -> None:
+        if index is not None:
+            with self._lock:
+                self._attempts[index] = replace(
+                    self._attempts[index],
+                    completed_monotonic_s=time.monotonic(),
+                    status_code=status,
+                )
 
     def forward(self, path: str, body: bytes) -> tuple[int, bytes]:
         if self.upstream is None:
@@ -436,7 +486,11 @@ class CollectorHarness:
 
     def wait_for_attempts(self, count: int, *, timeout_s: float = 60) -> None:
         wait_until(
-            lambda: True if len(self.sink.attempts()) >= count else None,
+            lambda: (
+                True
+                if sum(a.completed_monotonic_s is not None for a in self.sink.attempts()) >= count
+                else None
+            ),
             "tentativas de exportação",
             timeout_s,
         )
@@ -459,7 +513,8 @@ class CollectorHarness:
         result = self.probe.get_wrapped_container().exec_run(
             ["wget", "-qO-", "-T", "3", "http://collector:8888/metrics"],
         )
-        metrics = parse_metrics(result.output.decode()) if result.exit_code == 0 else {}
+        text = result.output.decode() if result.exit_code == 0 else ""
+        metrics = parse_metrics(text)
         memory = stats.get("memory_stats", {})
         cpu = stats.get("cpu_stats", {})
         throttle = cpu.get("throttling_data", {})
@@ -475,6 +530,7 @@ class CollectorHarness:
             oom_killed=bool(container.attrs["State"]["OOMKilled"]),
             restart_count=int(container.attrs["RestartCount"]),
             metrics=metrics,
+            samples=parse_metric_samples(text),
         )
 
 
