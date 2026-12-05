@@ -702,7 +702,9 @@ As filas atuais são em memória e as tentativas têm janela finita. Reinício, 
 indisponibilidade prolongada podem perder dados; preservar principais contra sampling não
 fornece persistência nem exactly-once. O episódio de 503 de até 20 minutos descrito acima não
 é uma duração que o Collector esteja comprovadamente dimensionado para suportar. A configuração
-continua sem sampler; uma decisão de redução depende do baseline e de seus gates.
+permanece sem sampler (`ALWAYS_ON`, probabilidade `1,0`, zero amostragem em
+`docker/otel-collector/config.yaml`): o baseline local de 30 rodadas no commit `babcf3bd` decidiu
+`keep_all` (`within_budget`, `sampling_percentage = null`), dispensando a redução auxiliar T4.
 
 ### Baseline local do Collector
 
@@ -715,13 +717,16 @@ tráfego real nem a capacidade da VPS. Os limites permanecem 256 MiB, 0,25 CPU e
 com limiter 180/40 MiB a cada segundo. O baseline conserva 100%, `ALWAYS_ON`, probabilidade 1,0.
 
 Os três fluxos precisam demonstrar a oferta prescrita: exatamente 1200 principais, variantes de
-1200/20400 spans e mistura de erro com 20420 IDs, em janela de 60 s. A margem de agendamento é
-um slot de 20/s, **50 ms**, tanto no atraso máximo quanto no prolongamento da janela (até 60,05 s);
-há 1 microssegundo de tolerância numérica nas comparações. É margem local de ~0,083% da janela,
-não uma taxa substituta escolhida pelo resultado. Subcarga, campos ausentes/não finitos ou
-atrasos maiores dão `inconclusive`, mesmo com todos os IDs chegando e drenagem rápida. Respostas
-lentas que oferecem 1200 eventos em 240 s não demonstram o orçamento de 20/s. Oferta, duração
-sintética dos spans e drenagem após o último ingresso têm medições separadas.
+1200/20400 spans e mistura de erro com 20420 IDs, em janela de 60 s (até 60,05 s de prolongamento,
+com 1 µs de tolerância numérica, `1..4` envios em voo e zero `flow_admission_rejections`, sem
+compensação pela drenagem). O slot alvo de 20/s é **50 ms** (~0,083% da janela), admitindo até
+**1%** das ofertas (`<= 12/1200`) acima de 50 ms com teto individual de **500 ms** (± 1 µs); os
+1200 lotes são pré-construídos e o GC é pausado apenas na janela de oferta (restaurado em `finally`).
+Não é uma taxa substituta escolhida pelo resultado. Subcarga, campos ausentes/não finitos, mais de
+12/1200 ofertas acima de 50 ms ou atraso acima de 500 ms dão `inconclusive`, mesmo com todos os IDs
+chegando e drenagem rápida. Respostas lentas que oferecem 1200 eventos em 240 s não demonstram o
+orçamento de 20/s. Oferta, duração sintética dos spans e drenagem após o último ingresso têm medições
+separadas.
 
 O catálogo auxiliar é estritamente o corpus SQL sintético capturado em T2: scope SQLAlchemy,
 PostgreSQL e atributos/tipos declarados. Chave nova, `main` inválido, browser/CI ou outro produtor
@@ -770,7 +775,24 @@ expõe o stream cancelável; a observação ao vivo evita inferir a janela a par
 Os negativos unitários injetam somente o preflight necessário ao erro que exercitam. O CLI
 real continua exigindo livre −10 GB de pico −12 GB de margem **>140 GB**; o teste dedicado de
 disco controlado preserva essa fronteira estrita e verifica que Docker não é chamado antes dela.
-O resultado real desta matriz ainda está pendente; nenhuma taxa de redução foi escolhida.
+
+**Resultado da matriz 30x (`babcf3bd`, 2026-12-05).** Após limpeza prévia de `9,44 GB` em disco
+(`9.439.993.856` bytes em `disk-cleanup-2026-12-05-receipt.json`, preflight com
+`reserve_bytes=151335597056`) e aprovação prévia da suíte OpenObserve completa em `f1d369a2`
+(`138 passed, 0 failed, 0 skipped` em `975,92 s`, incluindo os 3 pares da composição integrada I1),
+a matriz de 30 rodadas (`manifest_sha256=9886cf327ca20d6f9f3b79a5eb70866b34bed6729a07b9afbf81b44f5c55da1b`,
+`report.json` em `.superpowers/sdd/2026-12-04-observabilidade/collector-work/matrix-babcf3bd/reports/9886cf327ca20d6f9f3b79a5eb70866b34bed6729a07b9afbf81b44f5c55da1b/20261205T103757.319931Z/report.json`)
+encerrou com `state="complete"`, 7/7 gates em `passed`, `errors=[]`, `30/30` rodadas completas e
+decisão **`keep_all`** (`reason_codes=["within_budget"]`, `sampling_percentage=null`). Em todas as
+30 rodadas: `essential_missing=0`, `unknown_missing=0`, `body_mismatches=0`, `unaccounted=0`,
+`pending_after=0`, `deliberately_sampled=0`, `oom=false`, `restarts=0` (as 6 duplicatas totais são
+exatamente 2 por rodada no cenário esperado `ack_lost`); `capacity_isolated=false` (`113` registros
+de consumidor externo por banco leve ativo no host, cenário explicitamente válido para `keep_all`
+sem extrapolar capacidade isolada). Nas 9 rodadas de fluxo (`flow_no_aux`, `flow_aux`,
+`error_majority` × 3), todas mantiveram `1200` ofertas em `60,000882 s..60,005046 s`, `0` rejeições
+de admissão, `0/1200` ofertas acima de `50 ms`, pico de atraso de agendamento de `0,027303 s`
+(`flow_aux` r3) e drenagem de `1,993 s..31,406 s`. Nenhuma taxa de redução foi adotada e T4 foi
+dispensada.
 
 ## Testes
 
