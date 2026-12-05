@@ -1,4 +1,10 @@
-import { focusManager, useQuery, type Query, type UseQueryResult } from "@tanstack/react-query";
+import {
+  focusManager,
+  useQuery,
+  useQueryClient,
+  type Query,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 
 import { useApiClient } from "../api/ApiClientContext";
@@ -6,6 +12,9 @@ import type { ApiResponse } from "../api/response";
 import { announcementFor, type RunProgressSnapshot } from "./announce";
 import { getRun, type RunDetail, type RunStatus } from "./api";
 import { isPersistentFailure, nextPollDelayMs, type PollSnapshot } from "./polling";
+import { useClientTelemetry } from "../telemetry/TelemetryContext";
+import { classifyRunResult } from "../telemetry/classification";
+import { useStageObservation } from "../telemetry/useStageObservation";
 
 interface RunPolling {
   /** Estado da consulta do TanStack Query; `data` é a execução já validada. */
@@ -30,6 +39,7 @@ interface RunPolling {
 interface RunPollingOptions {
   /** Em [0, 1); jitter do recuo depois de falha. */
   readonly random?: () => number;
+  readonly observationMarker?: unknown;
 }
 
 /**
@@ -48,6 +58,8 @@ type RunQuery = Query<ApiResponse<RunDetail>, Error, ApiResponse<RunDetail>, rea
  */
 export function useRunPolling(runId: string, options: RunPollingOptions = {}): RunPolling {
   const client = useApiClient();
+  const telemetry = useClientTelemetry();
+  const queryClient = useQueryClient();
   const random = options.random ?? Math.random;
   const consecutiveFailures = useRef(0);
 
@@ -94,6 +106,17 @@ export function useRunPolling(runId: string, options: RunPollingOptions = {}): R
     (query.data === undefined || isPersistentFailure(query.error, failureStreak))
       ? query.error
       : null;
+  useStageObservation({
+    telemetry,
+    stage: "processing",
+    runId,
+    runConfirmed: query.data !== undefined,
+    marker: options.observationMarker,
+    requestId: queryClient.getQueryData<ApiResponse<RunDetail>>(["runs", runId])?.requestId,
+    result: query.data === undefined ? null : classifyRunResult(query.data),
+    error: query.error,
+    recovered: query.isSuccess,
+  });
   return { query, failure, ...useAnnouncement(query.data) };
 }
 

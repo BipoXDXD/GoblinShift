@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 
 import { parseProblem, type ApiProblem } from "./problem";
 import { parseRetryAfterMs } from "./retryAfter";
@@ -18,11 +18,13 @@ export type ApiFailure =
 
 export class ApiError extends Error {
   readonly failure: ApiFailure;
+  readonly requestId: string | null;
 
-  constructor(failure: ApiFailure) {
+  constructor(failure: ApiFailure, requestId: string | null = null) {
     super(`chamada à API falhou: ${failure.kind}`);
     this.name = "ApiError";
     this.failure = failure;
+    this.requestId = requestId;
   }
 }
 
@@ -31,6 +33,7 @@ export interface ApiResponse<T> {
   readonly status: number;
   /** Espera pedida pelo servidor antes da próxima consulta (polling), em ms. */
   readonly retryAfterMs: number | null;
+  readonly requestId: string | null;
 }
 
 /** Resposta já recebida, venha de `fetch` ou de `XMLHttpRequest`. */
@@ -52,22 +55,29 @@ export function interpretResponse<T>(
   schema: z.ZodType<T>,
   nowMs: number,
 ): ApiResponse<T> {
+  const requestId = serverRequestId(raw.header("X-Request-ID"));
   const retryAfterMs = parseRetryAfterMs(raw.header("Retry-After"), nowMs);
   const body = parseJsonBody(raw.text);
   if (!isSuccess(raw)) {
-    throw new ApiError(failureFrom(raw, body, retryAfterMs));
+    throw new ApiError(failureFrom(raw, body, retryAfterMs), requestId);
   }
   const parsed = body.ok ? schema.safeParse(body.value) : null;
   if (parsed?.success !== true) {
-    throw new ApiError({ kind: "unexpected-response", status: raw.status, retryAfterMs });
+    throw new ApiError(
+      { kind: "unexpected-response", status: raw.status, retryAfterMs },
+      requestId,
+    );
   }
-  return { data: parsed.data, status: raw.status, retryAfterMs };
+  return { data: parsed.data, status: raw.status, retryAfterMs, requestId };
 }
 
 /** `ApiError` de uma resposta fora de 2xx, com o problem+json do catálogo e o Retry-After. */
 function errorFromResponse(raw: RawApiResponse, nowMs: number): ApiError {
   const retryAfterMs = parseRetryAfterMs(raw.header("Retry-After"), nowMs);
-  return new ApiError(failureFrom(raw, parseJsonBody(raw.text), retryAfterMs));
+  return new ApiError(
+    failureFrom(raw, parseJsonBody(raw.text), retryAfterMs),
+    serverRequestId(raw.header("X-Request-ID")),
+  );
 }
 
 /** Como `interpretResponse`, mas o corpo de sucesso é o texto como veio, sem parse. */
@@ -76,7 +86,18 @@ export function interpretTextResponse(raw: RawApiResponse, nowMs: number): ApiRe
     throw errorFromResponse(raw, nowMs);
   }
   const retryAfterMs = parseRetryAfterMs(raw.header("Retry-After"), nowMs);
-  return { data: raw.text, status: raw.status, retryAfterMs };
+  return {
+    data: raw.text,
+    status: raw.status,
+    retryAfterMs,
+    requestId: serverRequestId(raw.header("X-Request-ID")),
+  };
+}
+
+/** Somente o header recebido; não copiar instance, URL ou request_id livre do corpo. */
+export function serverRequestId(value: string | null): string | null {
+  const parsed = z.uuid().safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 function isSuccess(raw: RawApiResponse): boolean {

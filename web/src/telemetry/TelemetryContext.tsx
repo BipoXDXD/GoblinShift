@@ -61,3 +61,8 @@ export function ClientTelemetryProvider({
 export function useClientTelemetry(): ClientTelemetry {
   return useContext(TelemetryContext);
 }
+
+/** Efeitos de mount podem aguardar a criação do reporter sem consumir um evento no no-op. */
+export function isTelemetryPlaceholder(telemetry: ClientTelemetry): boolean {
+  return telemetry === noop;
+}

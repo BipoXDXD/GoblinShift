@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { ApiClient } from "../../api/client";
+import { ApiError } from "../../api/response";
 import { parseCsvSample, type CsvSample } from "./csvSample";
 
 /**
@@ -32,9 +33,9 @@ const pageMapSchema = z.object({
 export type PageMap = z.infer<typeof pageMapSchema>;
 
 /** A amostra CSV não é CSV bem formado: defeito do produtor, mostrado como falha do preview. */
-class MalformedPreviewError extends Error {
-  constructor() {
-    super("preview fora do formato esperado");
+export class MalformedPreviewError extends ApiError {
+  constructor(requestId: string | null) {
+    super({ kind: "unexpected-response", status: 200, retryAfterMs: null }, requestId);
     this.name = "MalformedPreviewError";
   }
 }
@@ -59,7 +60,7 @@ export async function getCsvPreview(
   });
   const sample = parseCsvSample(response.data);
   if (sample === null) {
-    throw new MalformedPreviewError();
+    throw new MalformedPreviewError(response.requestId);
   }
   return sample;
 }

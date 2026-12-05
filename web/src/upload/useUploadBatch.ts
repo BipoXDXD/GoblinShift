@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
 import { ApiError, type ApiFailure } from "../api/response";
+import { useClientTelemetry } from "../telemetry/TelemetryContext";
+import { classifyClientFailure, type ClassifiedOutcome } from "../telemetry/classification";
+import { observeStage, type StageObserver } from "../telemetry/observations";
 import { createUploads, deleteUpload, type CreatedUpload } from "./api";
 import {
   createLimiter,
@@ -67,6 +70,12 @@ interface UploadBatch {
 /** O que excluir no servidor: o id da intenção e o nome, para a mensagem de falha. */
 type ServerUpload = Omit<FailedDeletion, "failure">;
 
+interface UploadObservationState {
+  readonly observer: StageObserver;
+  result?: ClassifiedOutcome;
+  removedByUser?: boolean;
+}
+
 const ACTIVE_STATUSES: ReadonlySet<UploadEntryState["status"]> = new Set([
   "waiting",
   "sending",
@@ -83,6 +92,9 @@ const ACTIVE_STATUSES: ReadonlySet<UploadEntryState["status"]> = new Set([
  * intenção do arquivo, e desmontar sem `consume` exclui todas as do lote.
  */
 export function useUploadBatch(services: UploadServices): UploadBatch {
+  const telemetry = useClientTelemetry();
+  const observations = useRef(new Map<string, UploadObservationState>());
+  const observationLease = useRef<object | null>(null);
   const [entries, setEntries] = useState<readonly UploadEntry[]>([]);
   const [limit] = useState(() => createLimiter(MAX_CONCURRENT_UPLOADS));
   const controllers = useRef(new Map<string, AbortController>());
@@ -116,6 +128,12 @@ export function useUploadBatch(services: UploadServices): UploadBatch {
 
   const send = useCallback(
     (batch: readonly Pick<UploadEntry, "localId" | "file">[]) => {
+      for (const { localId } of batch) {
+        observations.current.get(localId)?.observer.end();
+        observations.current.set(localId, {
+          observer: observeStage({ telemetry, stage: "upload", complete: true }),
+        });
+      }
       const signals = new Map(
         batch.map(({ localId }) => [localId, renewController(controllers.current, localId)]),
       );
@@ -124,6 +142,7 @@ export function useUploadBatch(services: UploadServices): UploadBatch {
           batch.forEach((entry, index) => {
             const intent = intents[index];
             const signal = signals.get(entry.localId);
+            const observation = observations.current.get(entry.localId);
             if (intent === undefined || signal === undefined) {
               setState(entry.localId, { status: "failed", failure: { kind: "internal" } });
               return;
@@ -136,12 +155,24 @@ export function useUploadBatch(services: UploadServices): UploadBatch {
             }
             serverUploads.current.set(entry.localId, created);
             void limit(() =>
-              sendOne({ ...entry, intent, signal, services: servicesRef.current, setState }),
+              sendOne({
+                ...entry,
+                intent,
+                signal,
+                services: servicesRef.current,
+                setState,
+                observation,
+              }),
             );
           });
         },
         (error: unknown) => {
           for (const { localId } of batch) {
+            const observation = observations.current.get(localId);
+            if (observation !== undefined) {
+              observation.result = classifyClientFailure(error);
+              if (error instanceof ApiError) observation.observer.requestId = error.requestId;
+            }
             if (signals.get(localId)?.aborted !== true) {
               setState(localId, failureState(error));
             }
@@ -149,7 +180,7 @@ export function useUploadBatch(services: UploadServices): UploadBatch {
         },
       );
     },
-    [limit, setState, deleteOnServer],
+    [limit, setState, deleteOnServer, telemetry],
   );
 
   const add = useCallback(
@@ -189,6 +220,8 @@ export function useUploadBatch(services: UploadServices): UploadBatch {
 
   const remove = useCallback(
     (localId: string) => {
+      const observation = observations.current.get(localId);
+      if (observation !== undefined) observation.removedByUser = true;
       controllers.current.get(localId)?.abort();
       controllers.current.delete(localId);
       setEntries((current) => current.filter((entry) => entry.localId !== localId));
@@ -198,6 +231,7 @@ export function useUploadBatch(services: UploadServices): UploadBatch {
   );
 
   const removeAll = useCallback(() => {
+    for (const observation of observations.current.values()) observation.removedByUser = true;
     for (const controller of controllers.current.values()) {
       controller.abort();
     }
@@ -220,6 +254,41 @@ export function useUploadBatch(services: UploadServices): UploadBatch {
   }, []);
 
   const uploading = entries.some((entry) => ACTIVE_STATUSES.has(entry.state.status));
+  useEffect(() => {
+    for (const [localId, observation] of observations.current) {
+      const state = entries.find((entry) => entry.localId === localId)?.state;
+      let result: ClassifiedOutcome | null = null;
+      if (state?.status === "ready") result = { outcome: "success" };
+      else if (
+        state?.status === "canceled" ||
+        (state === undefined && observation.removedByUser === true)
+      )
+        result = { outcome: "canceled" };
+      else if (state?.status === "failed")
+        result =
+          observation.result ??
+          classifyClientFailure(
+            state.failure.kind === "internal" ? null : new ApiError(state.failure),
+          );
+      if (result !== null) {
+        observation.observer.finish(result);
+        observations.current.delete(localId);
+      }
+    }
+  }, [entries]);
+  useEffect(() => {
+    const active = {};
+    observationLease.current = active;
+    const tracked = observations.current;
+    return () => {
+      queueMicrotask(() => {
+        if (observationLease.current === active) {
+          for (const observation of tracked.values()) observation.observer.end();
+          tracked.clear();
+        }
+      });
+    };
+  }, []);
   useEffect(() => {
     if (!uploading) {
       return undefined;
@@ -321,9 +390,18 @@ interface SendOne {
   readonly signal: AbortSignal;
   readonly services: UploadServices;
   readonly setState: (localId: string, state: UploadEntryState) => void;
+  readonly observation: UploadObservationState | undefined;
 }
 
-async function sendOne({ localId, file, intent, signal, services, setState }: SendOne) {
+async function sendOne({
+  localId,
+  file,
+  intent,
+  signal,
+  services,
+  setState,
+  observation,
+}: SendOne) {
   try {
     // Cancelado enquanto esperava a vaga: o uploader recusa o sinal já abortado sem abrir conexão.
     const received = await retryOnRateLimit(
@@ -332,6 +410,9 @@ async function sendOne({ localId, file, intent, signal, services, setState }: Se
           content: intent.content,
           file,
           signal,
+          observe: (metadata) => {
+            if (observation !== undefined) observation.observer.requestId = metadata.requestId;
+          },
           onProgress: (progress) => {
             setState(localId, progressState(progress));
           },
@@ -340,6 +421,10 @@ async function sendOne({ localId, file, intent, signal, services, setState }: Se
     );
     setState(localId, { status: "ready", uploadId: received.id, sha256: received.sha256 });
   } catch (error: unknown) {
+    if (observation !== undefined) {
+      observation.result = classifyClientFailure(error);
+      if (error instanceof ApiError) observation.observer.requestId = error.requestId;
+    }
     if (!signal.aborted) {
       setState(localId, failureState(error));
     }

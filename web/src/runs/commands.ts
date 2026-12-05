@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { ApiClient } from "../api/client";
+import type { ApiResponse } from "../api/response";
 import type { RunCommand } from "../api/types";
 import { runSchema } from "./api";
 
@@ -57,12 +58,13 @@ interface CreateRunRequest {
   /** Uma por intenção (useIdempotencyKey): retentativa do mesmo comando reusa a chave. */
   readonly idempotencyKey: string;
   readonly signal?: AbortSignal;
+  readonly observeAcceptance?: (response: ApiResponse<AcceptedRun>) => void;
 }
 
 /** POST /runs: a API deduplica pela chave e devolve a execução aceita (202). */
 export async function createRun(
   client: ApiClient,
-  { command, idempotencyKey, signal }: CreateRunRequest,
+  { command, idempotencyKey, signal, observeAcceptance }: CreateRunRequest,
 ): Promise<AcceptedRun> {
   const response = await client.request({
     method: "POST",
@@ -72,6 +74,11 @@ export async function createRun(
     schema: acceptedRunSchema,
     ...(signal === undefined ? {} : { signal }),
   });
+  try {
+    observeAcceptance?.(response);
+  } catch {
+    /* Observação não altera aceitação. */
+  }
   return response.data;
 }
 
@@ -97,13 +104,21 @@ export async function getRunResults(
   runId: string,
   signal?: AbortSignal,
 ): Promise<RunResults> {
-  const response = await client.request({
+  return (await getRunResultsResponse(client, runId, signal)).data;
+}
+
+/** Mantém metadados fora do DTO de resultado, para o consumidor que observa a consulta. */
+export function getRunResultsResponse(
+  client: ApiClient,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<ApiResponse<RunResults>> {
+  return client.request({
     method: "GET",
     path: `/api/v1/runs/${encodeURIComponent(runId)}/results`,
     schema: runResultsSchema,
     ...(signal === undefined ? {} : { signal }),
   });
-  return response.data;
 }
 
 /**

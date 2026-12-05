@@ -11,7 +11,11 @@ import {
 } from "../account/sessionSignal";
 import { meBody } from "../test/account";
 import { fakeChannelNetwork } from "../test/fakeBroadcastChannel";
-import { ClientTelemetryProvider, useClientTelemetry } from "./TelemetryContext";
+import {
+  ClientTelemetryProvider,
+  isTelemetryPlaceholder,
+  useClientTelemetry,
+} from "./TelemetryContext";
 import type { ClientTelemetryEvent } from "./contract";
 
 const event: ClientTelemetryEvent = {
@@ -38,6 +42,7 @@ describe("gerações da sessão da telemetria", () => {
       ),
     });
     const old = view.result.current;
+    expect(isTelemetryPlaceholder(old)).toBe(false);
     old.record(event);
     await act(async () => {
       token = "B";
@@ -108,6 +113,7 @@ describe("gerações da sessão da telemetria", () => {
   });
   it("fora do provider é no-op seguro", () => {
     const view = renderHook(useClientTelemetry);
+    expect(isTelemetryPlaceholder(view.result.current)).toBe(true);
     expect(() => {
       view.result.current.record(event);
       view.result.current.flush();

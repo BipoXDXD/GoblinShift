@@ -61,6 +61,7 @@ function fakeClient(outcomes: readonly (() => Outcome)[]) {
       data: apiRequest.schema.parse(outcome.run),
       status: 200,
       retryAfterMs: outcome.retryAfterMs,
+      requestId: null,
     });
   };
   const client: ApiClient = {

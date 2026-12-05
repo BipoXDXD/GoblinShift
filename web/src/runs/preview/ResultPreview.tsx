@@ -5,8 +5,16 @@ import { useId, useState, type ReactElement, type ReactNode } from "react";
 import { useApiClient } from "../../api/ApiClientContext";
 import { ApiError } from "../../api/response";
 import { TEXT } from "../../text";
+import { useClientTelemetry } from "../../telemetry/TelemetryContext";
+import { useStageObservation } from "../../telemetry/useStageObservation";
 import type { ResultReference } from "../commands";
-import { artifactPreviewPath, getCsvPreview, getPageMapPreview, type PageMap } from "./api";
+import {
+  artifactPreviewPath,
+  getCsvPreview,
+  getPageMapPreview,
+  MalformedPreviewError,
+  type PageMap,
+} from "./api";
 import type { CsvSample } from "./csvSample";
 
 const T = TEXT.run.results.preview;
@@ -79,6 +87,13 @@ type ImageState = "loading" | "loaded" | "failed";
  */
 function ImagePreview({ source }: { readonly source: ResultReference }): ReactElement {
   const [state, setState] = useState<ImageState>("loading");
+  useStageObservation({
+    telemetry: useClientTelemetry(),
+    stage: "result",
+    result: state === "loaded" ? { outcome: "success" } : null,
+    error: state === "failed" ? new ApiError({ kind: "network" }) : null,
+    recovered: state === "loaded",
+  });
   if (state === "failed") {
     return <PreviewFailureNote message={T.failed} />;
   }
@@ -112,6 +127,13 @@ function TablePreview({ source }: { readonly source: ResultReference }): ReactEl
     retry: false,
     // O preview publicado não muda; vale até a pessoa sair da tela.
     staleTime: Infinity,
+  });
+  useStageObservation({
+    telemetry: useClientTelemetry(),
+    stage: "result",
+    result: sample.data === undefined ? null : { outcome: "success" },
+    error: sample.error,
+    recovered: sample.isSuccess,
   });
   if (sample.isPending) {
     return <PreviewNote>{T.loading}</PreviewNote>;
@@ -205,6 +227,13 @@ function PageMapPreview({ source }: { readonly source: ResultReference }): React
     retry: false,
     staleTime: Infinity,
   });
+  useStageObservation({
+    telemetry: useClientTelemetry(),
+    stage: "result",
+    result: pageMap.data === undefined ? null : { outcome: "success" },
+    error: pageMap.error,
+    recovered: pageMap.isSuccess,
+  });
   if (pageMap.isPending) {
     return <PreviewNote>{T.loading}</PreviewNote>;
   }
@@ -253,6 +282,7 @@ function PageList({
 }
 
 function PreviewFailure({ error }: { readonly error: Error }): ReactElement {
+  if (error instanceof MalformedPreviewError) return <PreviewFailureNote message={T.failed} />;
   const gone =
     error instanceof ApiError &&
     error.failure.kind === "problem" &&
