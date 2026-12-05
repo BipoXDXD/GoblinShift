@@ -1,6 +1,8 @@
 import { CSRF_HEADER, type CsrfTokenSource } from "../api/csrf";
-import { API_ACCEPT, ApiError, interpretResponse } from "../api/response";
+import { API_ACCEPT, ApiError, interpretResponse, serverRequestId } from "../api/response";
 import { sameOriginUrl } from "../api/sameOrigin";
+import { classifyClientFailure } from "../telemetry/classification";
+import type { ClientErrorCode, ClientFailureKind } from "../telemetry/contract";
 import { receivedContentSchema, type ContentInstructions, type ReceivedContent } from "./api";
 
 /** A parte do XMLHttpRequest que o upload usa; nos testes, um objeto falso. */
@@ -32,6 +34,15 @@ export interface UploadTransport {
   readonly now: () => number;
   /** Recebe o header `Date` de toda resposta do envio, como no cliente fetch (serverClock.ts). */
   readonly observeServerDate?: (dateHeader: string | null) => void;
+  readonly observe?: (observation: UploadObservation) => void;
+}
+
+export interface UploadObservation {
+  readonly durationMs: number;
+  readonly requestId: string | null;
+  readonly outcome: "success" | "rejected" | "canceled" | "technical_failure" | "observation_ended";
+  readonly failureKind?: ClientFailureKind;
+  readonly errorCode?: ClientErrorCode;
 }
 
 export interface UploadContentOptions {
@@ -39,6 +50,8 @@ export interface UploadContentOptions {
   readonly file: Blob;
   readonly onProgress: (progress: UploadProgress) => void;
   readonly signal?: AbortSignal;
+  /** Capturada por tentativa: nunca encaminhar conclusão antiga à sessão atual. */
+  readonly observe?: (observation: UploadObservation) => void;
 }
 
 export interface ContentUploader {
@@ -62,12 +75,41 @@ export function createContentUploader(transport: UploadTransport): ContentUpload
 
 function sendContent(
   transport: UploadTransport,
-  { content, file, onProgress, signal }: UploadContentOptions,
+  { content, file, onProgress, signal, observe = transport.observe }: UploadContentOptions,
 ): Promise<ReceivedContent> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const url = sameOriginUrl(content.url, window.location.origin);
     const xhr = transport.createXhr();
+    const startedAt = performance.now();
+    let observed = false;
+    const report = (error?: unknown): void => {
+      if (observed) return;
+      observed = true;
+      try {
+        const classified = classifyClientFailure(error);
+        const outcome =
+          error === undefined
+            ? "success"
+            : error instanceof DOMException && error.name === "AbortError"
+              ? "observation_ended"
+              : classified.outcome;
+        const hasError = outcome === "technical_failure" || outcome === "rejected";
+        observe?.({
+          durationMs: Math.max(0, Math.floor(performance.now() - startedAt)),
+          requestId: serverRequestId(xhr.getResponseHeader("X-Request-ID")),
+          outcome,
+          ...(!hasError || classified.failure_kind === undefined || classified.failure_kind === null
+            ? {}
+            : { failureKind: classified.failure_kind }),
+          ...(!hasError || classified.error_code === undefined || classified.error_code === null
+            ? {}
+            : { errorCode: classified.error_code }),
+        });
+      } catch {
+        /* Um observador falho não muda o upload. */
+      }
+    };
     const abort = (): void => {
       xhr.abort();
     };
@@ -106,22 +148,34 @@ function sendContent(
           header: (name: string) => xhr.getResponseHeader(name),
           text: xhr.responseText,
         };
-        resolve(interpretResponse(raw, receivedContentSchema, transport.now()).data);
+        const received = interpretResponse(raw, receivedContentSchema, transport.now());
+        report();
+        resolve(received.data);
       } catch (error: unknown) {
+        report(error);
         reject(asError(error));
       }
     };
     xhr.onerror = () => {
       settle();
+      report(new ApiError({ kind: "network" }));
       reject(new ApiError({ kind: "network" }));
     };
     xhr.onabort = () => {
       settle();
-      reject(idleExpired ? new ApiError({ kind: "timeout" }) : abortReason(signal));
+      const reason = idleExpired ? new ApiError({ kind: "timeout" }) : abortReason(signal);
+      report(reason);
+      reject(reason);
     };
     signal?.addEventListener("abort", abort, { once: true });
-    xhr.send(file);
-    rearmIdleTimer();
+    try {
+      xhr.send(file);
+      rearmIdleTimer();
+    } catch (error: unknown) {
+      settle();
+      report(error);
+      reject(asError(error));
+    }
   });
 }
 

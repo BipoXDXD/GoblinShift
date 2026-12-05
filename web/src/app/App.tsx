@@ -8,6 +8,7 @@ import { createApiClient } from "../api/client";
 import { readCsrfCookie } from "../api/csrf";
 import { createServerClock } from "../api/serverClock";
 import { SITE_NOTICE } from "../notice/siteNotice";
+import { ClientTelemetryProvider } from "../telemetry/TelemetryContext";
 import { createContentUploader } from "../upload/xhr";
 import { createAppQueryClient } from "./queryClient";
 import { createRoutes } from "./routes";
@@ -61,7 +62,9 @@ export function App(): ReactElement {
     <ApiClientProvider client={apiClient}>
       <QueryClientProvider client={queryClient}>
         <SessionChannelProvider channel={sessionChannel}>
-          <RouterProvider router={router} />
+          <ClientTelemetryProvider queryClient={queryClient}>
+            <RouterProvider router={router} />
+          </ClientTelemetryProvider>
         </SessionChannelProvider>
       </QueryClientProvider>
     </ApiClientProvider>

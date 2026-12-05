@@ -22,6 +22,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -238,6 +239,17 @@ def production_memory() -> tuple[str, dict[str, str]]:
     return limit.lower(), environment
 
 
+def collector_runtime_limits() -> dict[str, str | int]:
+    """Limites efetivos do Collector da infra, nas unidades aceitas pelo Docker SDK."""
+    service = json.loads(PRODUCTION_INFRA.read_text(encoding="utf-8"))["services"]["otel-collector"]
+    limits = service["deploy"]["resources"]["limits"]
+    return {
+        "mem_limit": str(limits["memory"]).lower(),
+        "nano_cpus": int(Decimal(limits["cpus"]) * 1_000_000_000),
+        "pids_limit": int(limits["pids"]),
+    }
+
+
 def _openobserve(network: Network, env_file: Path) -> DockerContainer:
     memory_limit, memory_environment = production_memory()
     container = DockerContainer(compose_image("openobserve"))
@@ -321,11 +333,29 @@ def _collector(
         container.with_env("GS_HOSTMETRICS_INTERVAL", "5s")
         .with_volume_mapping(str(COLLECTOR_CONFIG), "/etc/otelcol/config.yaml", "ro")
         .with_network(network)
-        .with_kwargs(**compose_privileges("otel-collector"))
+        .with_kwargs(**compose_privileges("otel-collector"), **collector_runtime_limits())
     )
     for mount, volume in volumes.items():
         container = container.with_volume_mapping(volume, mount, "ro")
     return container
+
+
+@pytest.fixture
+def collector_sink(tmp_path: Path) -> Iterator[Any]:
+    """Collector real e destino OTLP controlado; import tardio evita ciclo entre helpers."""
+    from tests.openobserve.collector_harness import collector_runtime
+
+    with collector_runtime(tmp_path) as harness:
+        yield harness
+
+
+@pytest.fixture
+def collector_openobserve(tmp_path: Path) -> Iterator[Any]:
+    """Collector real, captura OTLP e OpenObserve real num stream exclusivo."""
+    from tests.openobserve.collector_harness import collector_runtime
+
+    with collector_runtime(tmp_path, with_openobserve=True) as harness:
+        yield harness
 
 
 # --- Spans sintéticos -------------------------------------------------------------------------

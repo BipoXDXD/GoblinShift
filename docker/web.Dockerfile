@@ -22,6 +22,7 @@ RUN apt-get update -q \
       apt=3.0.4 libapt-pkg7.0=3.0.4 zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
       libgssapi-krb5-2=1.21.3-5+deb13u2 libk5crypto3=1.21.3-5+deb13u2 libkrb5-3=1.21.3-5+deb13u2 libkrb5support0=1.21.3-5+deb13u2 \
       libzstd1=1.5.7+dfsg-1+deb13u1 \
+      libssl3t64=3.5.10-1~deb13u1 openssl=3.5.10-1~deb13u1 openssl-provider-legacy=3.5.10-1~deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 # Liga o pacote do GHCR ao repositório: ele herda a visibilidade e o acesso do Actions.
 LABEL org.opencontainers.image.source=https://github.com/BipoXDXD/GoblinShift

@@ -162,6 +162,39 @@ markers = [
 root_package = "goblinshift"
 include_external_packages = true
 
+# O poller de CI roda na imagem existente, mas tem orçamento próprio de 64 MiB.
+# Não pode carregar Settings, banco ou instrumentação da aplicação por import indireto.
+[[tool.importlinter.contracts]]
+name = "Telemetria de CI não carrega a aplicação nem bibliotecas de runtime"
+type = "forbidden"
+source_modules = ["goblinshift.entrypoints.ci_telemetry"]
+forbidden_modules = [
+    "goblinshift.platform",
+    "goblinshift.capacity",
+    "goblinshift.catalog",
+    "goblinshift.files",
+    "goblinshift.identity",
+    "goblinshift.presets",
+    "goblinshift.processing",
+    "goblinshift.runs",
+    "goblinshift.entrypoints.api",
+    "goblinshift.entrypoints.admin_cli",
+    "goblinshift.entrypoints.bootstrap",
+    "goblinshift.entrypoints.csv_janitor_cli",
+    "goblinshift.entrypoints.maintenance",
+    "goblinshift.entrypoints.openapi_export",
+    "goblinshift.entrypoints.shutdown",
+    "goblinshift.entrypoints.worker",
+    "fastapi",
+    "pydantic",
+    "sqlalchemy",
+    "psycopg",
+    "opentelemetry",
+    "httpx",
+    "httpx2",
+]
+allow_indirect_imports = false
+
 [[tool.importlinter.contracts]]
 name = "Camadas: entrypoints → runs → presets → (catalog | files | identity) → capacity → (processing | platform)"
 type = "layers"

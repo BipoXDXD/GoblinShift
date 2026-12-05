@@ -580,6 +580,86 @@
           }
         }
       }
+    },
+    "ci-telemetry": {
+      "image": "${GS_APP_IMAGE:-ghcr.io/bipoxdxd/goblinshift:sha-03f15c824029@sha256:54e9c5f01c78fa7e005994a4a3266b0180481c6ed018da289e7648abfdddd2cc}",
+      "pull_policy": "never",
+      "command": [
+        "python",
+        "-m",
+        "goblinshift.entrypoints.ci_telemetry"
+      ],
+      "environment": {
+        "MALLOC_MMAP_THRESHOLD_": "131072"
+      },
+      "user": "10001:10001",
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/tmp:size=16m,mode=1777"
+      ],
+      "networks": {
+        "internal": null
+      },
+      "restart": "unless-stopped",
+      "stop_grace_period": "10s",
+      "container_name": "goblinshift-ci-telemetry-1",
+      "labels": [
+        "traefik.enable=false"
+      ],
+      "secrets": [
+        {
+          "source": "otlp_token",
+          "target": "/run/secrets/otlp_token"
+        },
+        {
+          "source": "ci_github_token",
+          "target": "/run/secrets/ci_github_token"
+        }
+      ],
+      "volumes": [
+        {
+          "source": "/srv/goblinshift/telemetry/ci",
+          "target": "/var/lib/goblinshift/ci-telemetry",
+          "type": "bind",
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "logging": {
+        "driver": "local",
+        "options": {
+          "max-file": "2",
+          "max-size": "1m"
+        }
+      },
+      "healthcheck": {
+        "interval": "30s",
+        "timeout": "3s",
+        "start_period": "10s",
+        "retries": 3,
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "from pathlib import Path; import sys; args=Path('/proc/1/cmdline').read_bytes().split(b'\\0'); sys.exit(0 if b'goblinshift.entrypoints.ci_telemetry' in args else 1)"
+        ]
+      },
+      "deploy": {
+        "resources": {
+          "limits": {
+            "memory": "64M",
+            "cpus": "0.10",
+            "pids": 32
+          }
+        }
+      }
     }
   },
   "networks": {
@@ -624,6 +704,10 @@
     "user_hash_secret": {
       "file": "/srv/goblinshift/secrets/user_hash_secret",
       "name": "goblinshift_user_hash_secret"
+    },
+    "ci_github_token": {
+      "file": "/srv/goblinshift/secrets/ci_github_token",
+      "name": "goblinshift_ci_github_token"
     }
   }
 }

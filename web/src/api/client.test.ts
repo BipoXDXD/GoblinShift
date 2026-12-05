@@ -79,7 +79,12 @@ describe("createApiClient: sucesso", () => {
       schema: thing,
     });
 
-    expect(response).toEqual({ data: { id: "a" }, status: 200, retryAfterMs: null });
+    expect(response).toEqual({
+      data: { id: "a" },
+      status: 200,
+      retryAfterMs: null,
+      requestId: null,
+    });
   });
 
   it("expõe o Retry-After de uma resposta de sucesso (polling)", async () => {
@@ -103,7 +108,7 @@ describe("createApiClient: sucesso", () => {
       schema: z.undefined(),
     });
 
-    expect(response).toEqual({ data: undefined, status: 202, retryAfterMs: null });
+    expect(response).toEqual({ data: undefined, status: 202, retryAfterMs: null, requestId: null });
   });
 });
 

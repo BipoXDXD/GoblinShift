@@ -53,14 +53,14 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[NginxLogs]:
         nginx.stop()
 
 
-def _burst_command(path: str, count: int, client_ip: str) -> str:
+def _burst_command(path: str, count: int, client_ip: str, *, method: str = "GET") -> str:
     """`count` pedidos simultâneos; cada linha traz status, cabeçalhos e corpo de um pedido."""
     write_out = SEPARATOR.join(
         ["%{http_code}", "%header{retry-after}", "%header{content-type}", "%{filename_effective}"]
     )
     curl = shlex.join(
         [
-            "curl", "-sS", "-Z", "--parallel-immediate", "--parallel-max", str(count),
+            "curl", "-sS", "-X", method, "-Z", "--parallel-immediate", "--parallel-max", str(count),
             "-H", f"X-Forwarded-For: {client_ip}", "-o", "resp-#1", "-w", rf"{write_out}\n",
             f"http://nginx{path}{'&' if '?' in path else '?'}n=[1-{count}]",
         ]

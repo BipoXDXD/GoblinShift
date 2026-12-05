@@ -32,6 +32,7 @@ from goblinshift.entrypoints.api import (
     runs_artifacts,
     runs_cancel,
     status,
+    telemetry_client,
     uploads,
 )
 from goblinshift.entrypoints.api.concurrency import (
@@ -219,6 +220,7 @@ def create_app(
     api.include_router(runs.router)
     api.include_router(runs_cancel.router)
     api.include_router(runs_artifacts.router)
+    api.include_router(telemetry_client.router)
     app.include_router(api)
 
     app.state.tracing = configure_tracing(app, engine, settings, span_exporter)

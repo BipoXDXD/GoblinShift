@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +14,13 @@ from scripts import contract_server
 
 
 @pytest.fixture
-def limits(monkeypatch: pytest.MonkeyPatch) -> dict[RequestClass, int]:
+def limits(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[RequestClass, int]]:
     original = REQUESTS_PER_MINUTE.copy()
-    for key, value in original.items():
-        monkeypatch.setitem(REQUESTS_PER_MINUTE, key, value)
-    return original
+    with monkeypatch.context() as scoped:
+        for key, value in original.items():
+            scoped.setitem(REQUESTS_PER_MINUTE, key, value)
+        yield original
+    assert original == REQUESTS_PER_MINUTE
 
 
 @pytest.mark.parametrize(
@@ -54,6 +57,7 @@ def test_so_a_fabrica_local_aumenta_o_orcamento(
             RequestClass.READ: 120,
             RequestClass.COMMAND: 60,
             RequestClass.RUN_CREATE: 10,
+            RequestClass.TELEMETRY: 30,
         }
         assert app.state.settings.environment == "test"
         assert app.dependency_overrides == {}

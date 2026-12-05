@@ -123,6 +123,18 @@ def test_a_soma_dos_tetos_dos_servicos_continuos_cabe_no_orcamento_do_host() -> 
     assert total <= MAX_TOTAL_MEMORY_MIB
 
 
+def test_ci_usa_o_saldo_exato_do_orcamento_sem_reduzir_outros_servicos() -> None:
+    ci = next(service for _, name, service in SERVICES if name == "ci-telemetry")
+    assert limits_of(ci) == {"memory": "64M", "cpus": "0.10", "pids": 32}
+    others = sum(
+        memory_mib(limits_of(service))
+        for _, name, service in SERVICES
+        if name != "ci-telemetry" and service["restart"] != ONE_SHOT_RESTART
+    )
+    assert others == 2496
+    assert others + memory_mib(limits_of(ci)) == MAX_TOTAL_MEMORY_MIB == 2560
+
+
 def openobserve() -> dict[str, Any]:
     service: dict[str, Any] = load(COOLIFY_DIR / "infra.json")["services"]["openobserve"]
     return service

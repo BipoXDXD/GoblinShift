@@ -46,6 +46,12 @@ import { SharedFilesPrompt } from "../share/SharedFilesPrompt";
 import { ShareNotice } from "../share/ShareNotice";
 import { useSharedFiles } from "../share/useSharedFiles";
 import { TEXT } from "../text";
+import { useClientTelemetry } from "../telemetry/TelemetryContext";
+import {
+  observeStage,
+  rememberProcessingStart,
+  type StageObserver,
+} from "../telemetry/observations";
 import { useUploadBatch, type UploadEntry, type UploadServices } from "../upload/useUploadBatch";
 import { orderEntries, runInputs, uploadAnnouncement, type RunInputs } from "./inputs";
 import { DeletionFailures } from "./DeletionFailures";
@@ -102,6 +108,7 @@ interface WorkbenchProps {
 interface Submission {
   readonly command: RunCommand;
   readonly idempotencyKey: string;
+  readonly observation: StageObserver;
 }
 
 /**
@@ -123,6 +130,9 @@ export function Workbench({
 }: WorkbenchProps): ReactElement {
   const client = useApiClient();
   const navigate = useNavigate();
+  const telemetry = useClientTelemetry();
+  const pendingObservation = useRef<StageObserver | null>(null);
+  const observationLease = useRef<object | null>(null);
   const batch = useUploadBatch(uploadServices);
   const shared = useSharedFiles(sharedId, batch.add);
   const [order, setOrder] = useState<readonly string[]>([]);
@@ -170,8 +180,28 @@ export function Workbench({
   useSampleRequest(sampleRequested, sharedId === null ? sample.load : null, onSampleRequested);
 
   const mutation = useMutation({
-    mutationFn: (submission: Submission) => createRun(client, submission),
+    mutationFn: (submission: Submission) =>
+      createRun(client, {
+        ...submission,
+        observeAcceptance: (response) => {
+          submission.observation.requestId = response.requestId;
+        },
+      }),
   });
+  useEffect(() => {
+    if (mutation.error !== null) {
+      mutation.variables.observation.fail(mutation.error);
+    }
+  }, [mutation.error, mutation.variables]);
+  useEffect(() => {
+    const lease = {};
+    observationLease.current = lease;
+    return () => {
+      queueMicrotask(() => {
+        if (observationLease.current === lease) pendingObservation.current?.end();
+      });
+    };
+  }, []);
   const failure = mutation.error === null ? null : failureOf(mutation.error);
   // Erros por campo do servidor valem para o comando enviado; mudou o comando, eles saem de cena.
   const submittedIntent =
@@ -294,14 +324,25 @@ export function Workbench({
     }
     // Antes do POST: se a resposta se perder e a pessoa voltar a este comando, a chave é a mesma.
     idempotency.markSent(intent);
+    const observation = observeStage({ telemetry, stage: "processing", complete: true });
+    pendingObservation.current?.end();
+    pendingObservation.current = observation;
     mutation.mutate(
-      { command, idempotencyKey: idempotency.key },
+      { command, idempotencyKey: idempotency.key, observation },
       {
         onSuccess: (run) => {
+          const marker = rememberProcessingStart({
+            reporter: telemetry,
+            runId: run.id,
+            startedAt: observation.startedAt,
+            requestId: observation.requestId,
+          });
+          observation.detach();
+          pendingObservation.current = null;
           idempotency.rotate();
           // Os uploads agora são da Run: sair da Bancada não pode excluí-los.
           batch.consume();
-          void navigate(runPath(run.id));
+          void navigate(runPath(run.id), { state: { clientObservation: marker } });
         },
       },
     );

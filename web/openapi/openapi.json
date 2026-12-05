@@ -7483,6 +7483,328 @@
           }
         }
       }
+    },
+    "/api/v1/telemetry/client": {
+      "post": {
+        "tags": [
+          "telemetry"
+        ],
+        "summary": "Report Client Telemetry",
+        "operationId": "reportClientTelemetry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "const": 1,
+                    "title": "Version"
+                  },
+                  "events": {
+                    "items": {
+                      "properties": {
+                        "stage": {
+                          "type": "string",
+                          "enum": [
+                            "upload",
+                            "processing",
+                            "result"
+                          ],
+                          "title": "ClientStage"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "success",
+                            "rejected",
+                            "canceled",
+                            "technical_failure",
+                            "download_started",
+                            "observation_ended"
+                          ],
+                          "title": "ClientOutcome"
+                        },
+                        "duration_ms": {
+                          "type": "integer",
+                          "maximum": 86400000.0,
+                          "minimum": 0.0,
+                          "title": "Duration Ms"
+                        },
+                        "observation": {
+                          "type": "string",
+                          "enum": [
+                            "complete",
+                            "partial"
+                          ],
+                          "title": "ClientObservation"
+                        },
+                        "request_id": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Request Id"
+                        },
+                        "run_id": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Run Id"
+                        },
+                        "failure_kind": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "network",
+                                "timeout",
+                                "unexpected_response",
+                                "api_problem",
+                                "internal"
+                              ],
+                              "title": "ClientFailureKind"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "error_code": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "BAD_REQUEST",
+                                "JSON_INVALID",
+                                "IDEMPOTENCY_KEY_INVALID",
+                                "AUTHENTICATION_REQUIRED",
+                                "REAUTH_REQUIRED",
+                                "INSUFFICIENT_SCOPE",
+                                "FORBIDDEN",
+                                "CSRF_FAILED",
+                                "TERMS_NOT_ACCEPTED",
+                                "NOT_FOUND",
+                                "METHOD_NOT_ALLOWED",
+                                "REQUEST_TIMEOUT",
+                                "STATE_CONFLICT",
+                                "IDEMPOTENCY_IN_PROGRESS",
+                                "ACTIVE_RUN_LIMIT",
+                                "GONE",
+                                "PRECONDITION_FAILED",
+                                "BODY_TOO_LARGE",
+                                "UNSUPPORTED_MEDIA_TYPE",
+                                "VALIDATION_FAILED",
+                                "IDEMPOTENCY_KEY_REUSED",
+                                "INPUT_NOT_AVAILABLE",
+                                "RECIPE_VERSION_RETIRED",
+                                "PRECONDITION_REQUIRED",
+                                "QUOTA_EXCEEDED",
+                                "RATE_LIMITED",
+                                "INTERNAL_ERROR",
+                                "QUEUE_FULL",
+                                "SERVICE_UNAVAILABLE"
+                              ],
+                              "title": "ProblemCode",
+                              "description": "Códigos HTTP do catálogo de 1.6, mais os genéricos que o catálogo não nomeia.\n\nOs genéricos (`BAD_REQUEST`, `AUTHENTICATION_REQUIRED`, `INSUFFICIENT_SCOPE`,\n`FORBIDDEN`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `REQUEST_TIMEOUT`, `STATE_CONFLICT`,\n`GONE`, `PRECONDITION_FAILED`, `UNSUPPORTED_MEDIA_TYPE`, `PRECONDITION_REQUIRED`,\n`INTERNAL_ERROR`, `SERVICE_UNAVAILABLE`) cobrem os\nstatus da tabela de erros de 1.6 que não tinham código próprio. Os códigos de item e de\nexecução (`UNSUPPORTED_FORMAT`, `QUEUE_EXPIRED`...) não são respostas HTTP e ficam com\nquem os produz."
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NO_VALID_OUTPUTS",
+                                "OUTPUT_LIMIT_EXCEEDED",
+                                "REPORT_LIMIT_EXCEEDED",
+                                "RESOURCE_LIMIT_EXCEEDED",
+                                "INPUT_LIMIT_EXCEEDED",
+                                "PDF_INVALID",
+                                "PDF_UNSUPPORTED_FEATURE",
+                                "PDF_PAGE_NOT_FOUND",
+                                "EXECUTOR_UNAVAILABLE",
+                                "QUEUE_EXPIRED",
+                                "DEADLINE_EXCEEDED",
+                                "INFRA_POISON",
+                                "INPUT_TAMPERED",
+                                "CANCELED"
+                              ],
+                              "title": "ErrorCode",
+                              "description": "Códigos do catálogo (1.6) com que esta máquina termina ou para uma execução."
+                            },
+                            {
+                              "type": "string",
+                              "const": "UNKNOWN"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Error Code"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "stage",
+                        "outcome",
+                        "duration_ms",
+                        "observation"
+                      ],
+                      "title": "ClientTelemetryEvent"
+                    },
+                    "type": "array",
+                    "maxItems": 8,
+                    "minItems": 1,
+                    "title": "Events"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "version",
+                  "events"
+                ],
+                "title": "ClientTelemetryBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos até poder repetir a requisição.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Segundos até poder repetir a requisição.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

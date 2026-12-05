@@ -33,7 +33,10 @@ processors:
   batch: {}
   memory_limiter:
     check_interval: 1s
-    limit_mib: 256
+    # Heap: suave 140 MiB, rígido 180 MiB. RSS também inclui memória fora do heap;
+    # o harness verifica o processo sob os 256M/0.25 CPU/64 pids reais da infraestrutura.
+    limit_mib: 180
+    spike_limit_mib: 40
 
 exporters:
   otlphttp/openobserve:

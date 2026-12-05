@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, Download } from "lucide-react";
 import {
   useCallback,
@@ -9,10 +9,19 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { z } from "zod";
 
 import { useApiClient } from "../api/ApiClientContext";
+import type { ApiResponse } from "../api/response";
+import {
+  isTelemetryPlaceholder,
+  telemetryGeneration,
+  useClientTelemetry,
+} from "../telemetry/TelemetryContext";
+import { clientErrorCode, classifyResultAvailability } from "../telemetry/classification";
+import { recordObservation } from "../telemetry/observations";
+import { useStageObservation } from "../telemetry/useStageObservation";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { workbenchPath } from "../app/paths";
 import { useNow } from "../app/useNow";
@@ -36,7 +45,7 @@ import { useCompletionAlert } from "./alerts";
 import { CancelRun } from "./CancelRun";
 import { CompletionAlertToggle } from "./CompletionAlertToggle";
 import type { ResultReference, RunResults as RunResultsData } from "./commands";
-import { artifactDownloadPath, getRunResults } from "./commands";
+import { artifactDownloadPath, getRunResultsResponse } from "./commands";
 import { unavailableReason } from "./availability";
 import {
   DOWNLOAD_FAILURE_PARAM,
@@ -92,8 +101,31 @@ function RunView({
   readonly runId: string;
   readonly now: () => number;
 }): ReactElement {
-  const { query, announcement, acknowledge, failure } = useRunPolling(runId);
+  const location: { readonly state: unknown } = useLocation();
+  const marker = z.object({ clientObservation: z.string() }).safeParse(location.state);
+  const { query, announcement, acknowledge, failure } = useRunPolling(runId, {
+    observationMarker: marker.success ? marker.data.clientObservation : undefined,
+  });
+  const telemetry = useClientTelemetry();
   const [downloadFailure, dismissDownloadFailure] = useDownloadFailure();
+  const reportedDownloadFailure = useRef(false);
+  useEffect(() => {
+    if (
+      downloadFailure !== null &&
+      !reportedDownloadFailure.current &&
+      !isTelemetryPlaceholder(telemetry)
+    ) {
+      reportedDownloadFailure.current = true;
+      recordObservation(telemetry, {
+        stage: "result",
+        outcome: "rejected",
+        error_code: clientErrorCode(downloadFailure),
+        duration_ms: 0,
+        observation: "partial",
+        ...(query.data === undefined ? {} : { run_id: runId }),
+      });
+    }
+  }, [telemetry, downloadFailure, runId, query.data]);
   const run = query.data;
   useCompletionAlert(run);
   const header = useRef<HTMLDivElement>(null);
@@ -294,15 +326,59 @@ interface RunResultsProps {
   readonly onDownload: () => void;
 }
 
+interface ObservedResultsResponse extends ApiResponse<RunResultsData> {
+  readonly telemetryGeneration: number | null;
+}
+
 function RunResults({ runId, now, downloadFailure, onDownload }: RunResultsProps): ReactElement {
   const client = useApiClient();
+  const queryClient = useQueryClient();
+  const telemetry = useClientTelemetry();
+  const [observesStart] = useState(
+    () => queryClient.getQueryData(["runs", runId, "results"]) === undefined,
+  );
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const results = useQuery({
     queryKey: ["runs", runId, "results"] as const,
-    queryFn: ({ signal }) => getRunResults(client, runId, signal),
+    queryFn: async ({ signal }): Promise<ObservedResultsResponse> => {
+      // Capturar antes do await: resposta/callback A nunca adota a geração B.
+      const generation = telemetryGeneration(telemetry);
+      const response = await getRunResultsResponse(client, runId, signal);
+      return { ...response, telemetryGeneration: generation };
+    },
+    select: (response) => response.data,
     retry: false,
   });
+  const response = queryClient.getQueryData<ObservedResultsResponse>(["runs", runId, "results"]);
+  useStageObservation({
+    telemetry,
+    stage: "result",
+    runId,
+    complete: observesStart,
+    requestId: response?.requestId,
+    result: results.data === undefined ? null : classifyResultAvailability(results.data),
+    error: results.error,
+    recovered: results.isSuccess,
+  });
+  const download = (): void => {
+    const generation = telemetryGeneration(telemetry);
+    const validated = queryClient.getQueryData<ObservedResultsResponse>(["runs", runId, "results"]);
+    if (
+      generation !== null &&
+      validated?.telemetryGeneration === generation &&
+      validated.data === results.data
+    ) {
+      recordObservation(telemetry, {
+        stage: "result",
+        outcome: "download_started",
+        duration_ms: 0,
+        observation: "partial",
+        run_id: runId,
+      });
+    }
+    onDownload();
+  };
   // Anda com a tela aberta (o selo passa a aviso nas últimas horas) e se acerta a cada leitura.
   const nowMs = useNow(now, RETENTION_TICK_MS, results.dataUpdatedAt);
   return (
@@ -340,7 +416,7 @@ function RunResults({ runId, now, downloadFailure, onDownload }: RunResultsProps
             nowMs={nowMs}
             onDeleted={() => heading.current?.focus()}
           >
-            <ResultFiles results={results.data} onDownload={onDownload} />
+            <ResultFiles results={results.data} onDownload={download} />
           </ResultsAvailability>
         </>
       )}

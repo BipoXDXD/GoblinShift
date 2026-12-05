@@ -21,6 +21,8 @@ from tests.test_migration_0021 import new_attempt
 def test_cauda_503_e_alcancavel_de_0031_e_0032() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     expected = [
+        "0046",
+        "0045",
         "0044",
         "0043",
         "0042",
@@ -83,6 +85,8 @@ def test_0031_aplicada_e_instalacao_nova_convergem_com_inversas_exatas(
         "0042",
         "0043",
         "0044",
+        "0045",
+        "0046",
     ]:
         run_migrations(db_settings, revision)
         after = snapshot(engine)

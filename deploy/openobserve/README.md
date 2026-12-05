@@ -674,6 +674,126 @@ Compose derivado do `deploy/coolify/infra.json`, com os mesmos tetos de memória
 
 **Limite de ingestão, nas duas versões.** A memtable tem teto de 64 MiB e só gira pelo prazo de 600 s, conferido por um laço que também dorme 600 s. Uma rajada que enche o teto, cerca de 160 mil spans do ensaio em menos de um minuto, faz o OpenObserve responder 503 a tudo, métricas do Collector inclusive, por até 20 minutos: medido de 13:31 a 13:51 UTC na v1.1.2, e a v1.0.4 tem o mesmo código. Não é regressão, e o tráfego real fica longe disso, mas 503 repetido no log do Collector depois de um pico é isso, e passa sozinho.
 
+## Entrega pelo Collector e diagnóstico da pipeline
+
+O ingresso OTLP autenticado responder 200 confirma aceitação naquele ponto, não persistência no
+OpenObserve. Para diagnosticar uma lacuna, compare IDs efetivamente consultáveis, spans aceitos e
+recusados no receiver, fila **de traces**, requisições em voo e atividade do cliente HTTP. A fila
+agregada inclui logs e métricas; não a interprete como se fosse somente de traces. Um retry pode
+estar em voo com a fila vazia, e uma confirmação perdida pode retransmitir o mesmo ID.
+
+Na versão fixada do Collector, 0.162.0, `otelcol_exporter_send_failed_spans` não é um contador de
+cada resposta HTTP 503 transitória. O observador envolve o laço de retry e registra falha quando
+a operação termina com erro. Durante retries, ou depois de recuperação bem-sucedida, a série
+pode continuar ausente. Isso não equivale a zero erros ou a dados perdidos. Observe as tentativas
+e respostas do destino, `http_client_request_duration_count` e
+`otelcol_exporter_in_flight_requests` com `data_type="traces"`, além da entrega após recuperação.
+A ordem está em [base_exporter.go](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/exporter/exporterhelper/internal/base_exporter.go),
+e o registro no fim da operação em
+[obs_report_sender.go](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/exporter/exporterhelper/internal/obs_report_sender.go).
+
+Relatórios devem distinguir instrumento observado, série ainda não emitida e falha de coleta;
+preserve ausências como `null` com o motivo, sem preencher zeros. Recusa no ingresso, falha ao
+enfileirar, pendência, duplicata e descarte deliberado são estados distintos. Nos testes, o sink
+registra status e término de cada tentativa e o OpenObserve é consultado pelo stream exclusivo;
+tentativa iniciada e captura no sink sozinhas não comprovam toda a entrega.
+
+As filas atuais são em memória e as tentativas têm janela finita. Reinício, fila cheia ou
+indisponibilidade prolongada podem perder dados; preservar principais contra sampling não
+fornece persistência nem exactly-once. O episódio de 503 de até 20 minutos descrito acima não
+é uma duração que o Collector esteja comprovadamente dimensionado para suportar. A configuração
+permanece sem sampler (`ALWAYS_ON`, probabilidade `1,0`, zero amostragem em
+`docker/otel-collector/config.yaml`): o baseline local de 30 rodadas no commit `babcf3bd` decidiu
+`keep_all` (`within_budget`, `sampling_percentage = null`), dispensando a redução auxiliar T4.
+
+### Baseline local do Collector
+
+Na raiz do projeto, `uv run --no-sync python -m tests.openobserve.collector_baseline
+--output-root relatorios/observabilidade --rounds 3` executa dez cenários, cada um em três
+rodadas sequenciais, com stream e runtime exclusivos. São entradas sintéticas: repouso de 30 s,
+mistura dos cinco produtores, 20 HTTP/s por 60 s sem/com 16 SQL por principal, erro predominante,
+lote de 2048 SQL com 2 KiB, principais tardios, pressão, 503 e ACK perdido. Isso não estima o
+tráfego real nem a capacidade da VPS. Os limites permanecem 256 MiB, 0,25 CPU e 64 processos,
+com limiter 180/40 MiB a cada segundo. O baseline conserva 100%, `ALWAYS_ON`, probabilidade 1,0.
+
+Os três fluxos precisam demonstrar a oferta prescrita: exatamente 1200 principais, variantes de
+1200/20400 spans e mistura de erro com 20420 IDs, em janela de 60 s (até 60,05 s de prolongamento,
+com 1 µs de tolerância numérica, `1..4` envios em voo e zero `flow_admission_rejections`, sem
+compensação pela drenagem). O slot alvo de 20/s é **50 ms** (~0,083% da janela), admitindo até
+**1%** das ofertas (`<= 12/1200`) acima de 50 ms com teto individual de **500 ms** (± 1 µs); os
+1200 lotes são pré-construídos e o GC é pausado apenas na janela de oferta (restaurado em `finally`).
+Não é uma taxa substituta escolhida pelo resultado. Subcarga, campos ausentes/não finitos, mais de
+12/1200 ofertas acima de 50 ms ou atraso acima de 500 ms dão `inconclusive`, mesmo com todos os IDs
+chegando e drenagem rápida. Respostas lentas que oferecem 1200 eventos em 240 s não demonstram o
+orçamento de 20/s. Oferta, duração sintética dos spans e drenagem após o último ingresso têm medições
+separadas.
+
+O catálogo auxiliar é estritamente o corpus SQL sintético capturado em T2: scope SQLAlchemy,
+PostgreSQL e atributos/tipos declarados. Chave nova, `main` inválido, browser/CI ou outro produtor
+fica desconhecido e é conservado. `main=true`, nomes principais, ERROR e atributos SLO/alerta
+têm precedência de preservação. Esse classificador é análise local; não foi instalado no Collector.
+
+O relatório agregado fica em diretório novo por manifesto SHA-256 completo das fontes e instante
+UTC. O CLI valida os hashes dos gates em `collector-work/t3-gates.json`, mede a reserva de disco
+e grava um relatório de erro/interrupção com saída não zero se não completar. Tokens, SQL, payloads
+e IDs individuais de spans não entram nele; a reconciliação ocorre em memória. Cada rodada contém
+as contagens por classe, bytes serializados de ingresso incluindo retries, tempos de drenagem e
+consulta, corpos divergentes, recusas, pendência, duplicatas e snapshots de recursos/filas de traces.
+Bytes por classe representam a serialização individual do corpus; o histograma HTTP nativo inclui
+todos os sinais e é identificado assim. Deltas só existem quando as duas amostras foram observadas;
+uma série inicial ausente não é substituída por zero. No repouso, consulta de traces não se aplica.
+
+`enqueue_failed_spans` também pode estar ausente: a
+[implementação fixada da fila](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/exporter/exporterhelper/internal/queue/obs_queue.go)
+só acrescenta esse contador quando `Offer` falha. Isso fica `not_emitted/null`, distinto de falha de
+scrape. A configuração atual herda retry inicial de 5 s, intervalo máximo de 30 s e janela de 5 min
+da [versão fixada](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/config/configretry/metadata.yaml);
+a [fila padrão](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.162.0/exporter/exporterhelper/internal/queue_sender.go)
+tem 1000 requisições e dez consumidores por sinal. Não são spans nem garantia de cinco minutos de
+tráfego armazenado; a janela de retry não torna durável a fila em memória.
+
+`keep_all` exige 30 rodadas completas, gates e instrumentos necessários presentes, principais e
+desconhecidos intactos, filas drenadas e ausência de déficit saudável. Registra-se a concorrência:
+um banco leve ativo permite concluir que a coleta integral funcionou nessa janela, sem extrapolar
+capacidade isolada. Déficit auxiliar repetido nas três rodadas, ausente sem SQL, só resulta em
+`investigate_auxiliary` quando sua atribuição está livre de contenção externa. Falta de métrica,
+rodada, gate ou reconciliação resulta em `inconclusive`; o percentual preliminar é sempre `null`.
+
+Para atribuição, snapshots antes/depois não bastam: um consumidor pode nascer e terminar durante
+a carga. Cada rodada observa um stream Docker ao vivo, iniciado antes da oferta e mantido até
+depois da drenagem/consulta. Duas execuções de `true` no probe próprio delimitam o feed; seus
+eventos confirmados funcionam como barreiras, sem emitir spans ou métricas da aplicação. IDs
+inteiros dos recursos da sessão e do reaper próprio definem a exclusão, sem regra por nome ou
+imagem. Consumidores alheios ficam apenas em contagens, estados normalizados e digests de ID;
+Args, env, nomes e headers não são registrados. O feed/armazenamento é limitado a 4096 eventos
+e identidades por rodada. Desconexão, barreira ausente, cobertura incompleta ou truncamento
+impedem atribuição/T4; coleta integral saudável continua podendo resultar em `keep_all` com
+consumidores observados. O [SDK fixado](https://github.com/docker/docker-py/blob/7.2.0/docs/client.rst)
+expõe o stream cancelável; a observação ao vivo evita inferir a janela a partir do
+[histórico Docker limitado a 256 eventos](https://docs.docker.com/reference/cli/docker/system/events/).
+
+Os negativos unitários injetam somente o preflight necessário ao erro que exercitam. O CLI
+real continua exigindo livre −10 GB de pico −12 GB de margem **>140 GB**; o teste dedicado de
+disco controlado preserva essa fronteira estrita e verifica que Docker não é chamado antes dela.
+
+**Resultado da matriz 30x (`babcf3bd`, 2026-12-05).** Após limpeza prévia de `9,44 GB` em disco
+(`9.439.993.856` bytes em `disk-cleanup-2026-12-05-receipt.json`, preflight com
+`reserve_bytes=151335597056`) e aprovação prévia da suíte OpenObserve completa em `f1d369a2`
+(`138 passed, 0 failed, 0 skipped` em `975,92 s`, incluindo os 3 pares da composição integrada I1),
+a matriz de 30 rodadas (`manifest_sha256=9886cf327ca20d6f9f3b79a5eb70866b34bed6729a07b9afbf81b44f5c55da1b`,
+`report.json` em `.superpowers/sdd/2026-12-04-observabilidade/collector-work/matrix-babcf3bd/reports/9886cf327ca20d6f9f3b79a5eb70866b34bed6729a07b9afbf81b44f5c55da1b/20261205T103757.319931Z/report.json`)
+encerrou com `state="complete"`, 7/7 gates em `passed`, `errors=[]`, `30/30` rodadas completas e
+decisão **`keep_all`** (`reason_codes=["within_budget"]`, `sampling_percentage=null`). Em todas as
+30 rodadas: `essential_missing=0`, `unknown_missing=0`, `body_mismatches=0`, `unaccounted=0`,
+`pending_after=0`, `deliberately_sampled=0`, `oom=false`, `restarts=0` (as 6 duplicatas totais são
+exatamente 2 por rodada no cenário esperado `ack_lost`); `capacity_isolated=false` (`113` registros
+de consumidor externo por banco leve ativo no host, cenário explicitamente válido para `keep_all`
+sem extrapolar capacidade isolada). Nas 9 rodadas de fluxo (`flow_no_aux`, `flow_aux`,
+`error_majority` × 3), todas mantiveram `1200` ofertas em `60,000882 s..60,005046 s`, `0` rejeições
+de admissão, `0/1200` ofertas acima de `50 ms`, pico de atraso de agendamento de `0,027303 s`
+(`flow_aux` r3) e drenagem de `1,993 s..31,406 s`. Nenhuma taxa de redução foi adotada e T4 foi
+dispensada.
+
 ## Testes
 
 ```bash

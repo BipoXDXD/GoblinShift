@@ -8,6 +8,7 @@ import {
   interpretTextResponse,
   JSON_MEDIA_TYPE,
   TEXT_ACCEPT,
+  serverRequestId,
   type ApiResponse,
   type RawApiResponse,
 } from "./response";
@@ -134,6 +135,7 @@ async function sendWithTimeout<B>(
     controller.abort();
   };
   request.signal?.addEventListener("abort", forwardAbort, { once: true });
+  let requestId: string | null = null;
   try {
     const response = await options.fetch(url, {
       method: request.method,
@@ -142,6 +144,7 @@ async function sendWithTimeout<B>(
       credentials: "same-origin",
       signal: controller.signal,
     });
+    requestId = serverRequestId(response.headers.get("X-Request-ID"));
     // Antes do corpo: o relógio se acerta mesmo que a leitura pare no meio.
     options.observeServerDate?.(response.headers.get("Date"));
     // O prazo cobre também a leitura do corpo, que pode parar no meio.
@@ -149,7 +152,7 @@ async function sendWithTimeout<B>(
   } catch {
     // Cancelamento de quem chamou sai com o motivo original, para o TanStack Query reconhecê-lo.
     request.signal?.throwIfAborted();
-    throw new ApiError(deadline.passed ? { kind: "timeout" } : { kind: "network" });
+    throw new ApiError(deadline.passed ? { kind: "timeout" } : { kind: "network" }, requestId);
   } finally {
     clearTimeout(timer);
     request.signal?.removeEventListener("abort", forwardAbort);
