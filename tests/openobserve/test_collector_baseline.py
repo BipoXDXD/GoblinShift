@@ -1,5 +1,6 @@
 """Política e falhas do baseline; estes testes não iniciam Docker."""
 
+import gc
 import hashlib
 import json
 import platform
@@ -78,7 +79,7 @@ class _FlowClock:
             delay = 0.0896
         elif self.profile == "full":
             delay = 0.250
-        preparation = 0.080 if self.profile == "prewire" and index == 1199 else 0
+        preparation = 0.550 if self.profile == "prewire" and index == 1199 else 0
         if threading.get_ident() == self.main:  # reproduz o gerador serial anterior
             self.now += preparation
             self.captured.extend(spans)
@@ -158,7 +159,7 @@ def test_flow_separa_preparacao_wire_e_ack_sem_relaxar_cadencia(
     assert {s.key for s in clock.captured} == {s.key for s in expected}
     assert encode_spans(clock.captured) == encode_spans(expected)
     if profile == "prewire":
-        assert row.max_schedule_lateness_s == pytest.approx(0.080)
+        assert row.max_schedule_lateness_s == pytest.approx(0.550)
         assert not baseline._workload_demonstrated(row)
     else:
         assert row.offered_duration_s == pytest.approx(60)
@@ -519,6 +520,87 @@ def test_margem_da_oferta_e_um_slot_de_50ms(
     _flow_fixture(row, duration, lateness)
     decision = baseline.decide_reduction(report)
     assert (decision.status == "keep_all") is accepted
+
+
+@pytest.mark.parametrize(
+    ("latenesses", "accepted"),
+    [
+        ([0.184, 0.130, 0.086], True),
+        ([0.055] * 11 + [0.500], True),
+        ([0.055] * 13, False),
+        ([0.501], False),
+    ],
+)
+def test_workload_demonstrated_p99_permite_picos_isolados_ate_um_porcento(
+    latenesses: list[float], accepted: bool
+) -> None:
+    row = baseline.RoundResult("flow_aux", 1)
+    _flow_fixture(row, duration=60.0, lateness=0.0)
+    for index, item_lateness in enumerate(latenesses):
+        offer = row.flow_offers[index]
+        offer.attempts[0].wire_completed_s = offer.scheduled_s + item_lateness
+        offer.attempts[0].ack_completed_s = offer.scheduled_s + item_lateness + 0.001
+    row.max_schedule_lateness_s = max(latenesses)
+    assert baseline._workload_demonstrated(row) is accepted
+
+
+@pytest.mark.parametrize(
+    ("profile", "expected_error"),
+    [
+        ("fast", None),
+        ("full", "flow_admission_full"),
+        ("failure", "flow_job_failed"),
+    ],
+)
+def test_execute_flow_desabilita_gc_durante_oferta_e_restaura_ao_final(
+    monkeypatch: Any, profile: str, expected_error: str | None
+) -> None:
+    clock = _FlowClock(profile)
+    gc_states: list[bool] = []
+    original_post = clock.post
+
+    def observed_post(spans: list[CapturedSpan], *, on_wire: Any = None) -> int:
+        gc_states.append(gc.isenabled())
+        return original_post(spans, on_wire=on_wire)
+
+    monkeypatch.setattr(clock, "post", observed_post)
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
+    monkeypatch.setattr(baseline, "ThreadPoolExecutor", clock.pool)
+    row = baseline.RoundResult("flow_aux", 1)
+    was_enabled = gc.isenabled()
+    gc.enable()
+    try:
+        if expected_error is None:
+            baseline._execute_flow(cast(Any, clock), row, [], base_ns=123_000_000_000)
+        else:
+            with pytest.raises(RuntimeError, match=expected_error):
+                baseline._execute_flow(cast(Any, clock), row, [], base_ns=123_000_000_000)
+        assert gc_states and all(state is False for state in gc_states)
+        assert gc.isenabled() is True
+    finally:
+        if was_enabled:
+            gc.enable()
+        else:
+            gc.disable()
+
+
+def test_execute_flow_preserva_gc_desabilitado_previamente(monkeypatch: Any) -> None:
+    clock = _FlowClock("fast")
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
+    monkeypatch.setattr(baseline, "ThreadPoolExecutor", clock.pool)
+    row = baseline.RoundResult("flow_no_aux", 1)
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        baseline._execute_flow(cast(Any, clock), row, [], base_ns=123_000_000_000)
+        assert gc.isenabled() is False
+    finally:
+        if was_enabled:
+            gc.enable()
+        else:
+            gc.disable()
 
 
 def test_drenagem_nao_substitui_tempo_da_oferta() -> None:

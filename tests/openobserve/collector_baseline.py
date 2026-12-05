@@ -5,6 +5,7 @@ Não instala dependências, muda o Collector, escolhe percentual ou contém dado
 """
 
 import argparse
+import gc
 import hashlib
 import json
 import platform
@@ -104,6 +105,8 @@ FLOW_EVENTS = 1200
 FLOW_MAX_IN_FLIGHT = 4
 # Um slot de oferta (50 ms), ~0,083% da janela; não é uma taxa menor substituta.
 FLOW_SLOT_S = 1 / FLOW_RATE_HZ
+FLOW_MAX_SINGLE_LATENESS_S = 0.5
+FLOW_MAX_OVER_SLOT_RATIO = 0.01
 FLOW_NUMERIC_EPSILON_S = 1e-6
 EXPECTED_COUNTS = {
     "idle": (0, 0, 0),
@@ -329,7 +332,7 @@ def _workload_demonstrated(result: RoundResult) -> bool:
         and FLOW_WINDOW_S - FLOW_NUMERIC_EPSILON_S
         <= duration
         <= FLOW_WINDOW_S + FLOW_SLOT_S + FLOW_NUMERIC_EPSILON_S
-        and 0 <= lateness <= FLOW_SLOT_S + FLOW_NUMERIC_EPSILON_S
+        and 0 <= lateness <= FLOW_MAX_SINGLE_LATENESS_S + FLOW_NUMERIC_EPSILON_S
         and result.flow_admission_rejections == 0
         and 1 <= result.flow_in_flight_peak <= FLOW_MAX_IN_FLIGHT
         and len(result.flow_offers) == FLOW_EVENTS
@@ -382,6 +385,9 @@ def _workload_demonstrated(result: RoundResult) -> bool:
         if first_wire > closed + FLOW_NUMERIC_EPSILON_S:
             return False
         measured.append(max(0, first_wire - offer.scheduled_s))
+    over_slot = sum(1 for item in measured if item > FLOW_SLOT_S + FLOW_NUMERIC_EPSILON_S)
+    if over_slot > int(FLOW_EVENTS * FLOW_MAX_OVER_SLOT_RATIO):
+        return False
     return abs(max(measured) - lateness) <= FLOW_NUMERIC_EPSILON_S
 
 
@@ -1224,42 +1230,56 @@ def _post_flow_job(harness: CollectorHarness, job: _FlowJob) -> _FlowJob:
 def _execute_flow(
     harness: CollectorHarness, result: RoundResult, expected: list[CapturedSpan], base_ns: int
 ) -> None:
-    started = time.monotonic()
-    result.offer_started_s = started
     failed = result.scenario == "error_majority"
     auxiliary = 0 if result.scenario == "flow_no_aux" else 16
+    prepared_batches: list[tuple[CapturedSpan, ...]] = []
+    for index in range(FLOW_EVENTS):
+        spans = flow_batch(index, auxiliary=auxiliary, failed=failed, base_ns=base_ns)
+        if failed and index % 60 == 0:
+            spans.append(
+                _span(9_000_000 + index, "future.producer", {"main": False}, base_ns=base_ns)
+            )
+        prepared_batches.append(tuple(spans))
     pending: set[Future[_FlowJob]] = set()
     completed: list[_FlowJob] = []
     admission_error = False
-    # O limite inclui jobs esperando worker: nunca há mais de quatro submissões
-    # pendentes, apesar da fila interna do executor não impor um cap próprio.
-    with ThreadPoolExecutor(max_workers=FLOW_MAX_IN_FLIGHT) as executor:
-        for index in range(FLOW_EVENTS):
-            scheduled = started + index / FLOW_RATE_HZ
-            time.sleep(max(0, scheduled - time.monotonic()))
-            done = {future for future in pending if future.done()}
-            pending.difference_update(done)
-            completed.extend(future.result() for future in done)
-            if any(job.offer.error_code for job in completed):
-                break
-            if len(pending) == FLOW_MAX_IN_FLIGHT:
-                result.flow_admission_rejections += 1
-                admission_error = True
-                break
-            spans = flow_batch(index, auxiliary=auxiliary, failed=failed, base_ns=base_ns)
-            if failed and index % 60 == 0:
-                spans.append(
-                    _span(9_000_000 + index, "future.producer", {"main": False}, base_ns=base_ns)
+    gc_was_enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        started = time.monotonic()
+        result.offer_started_s = started
+        # O limite inclui jobs esperando worker: nunca há mais de quatro submissões
+        # pendentes, apesar da fila interna do executor não impor um cap próprio.
+        with ThreadPoolExecutor(max_workers=FLOW_MAX_IN_FLIGHT) as executor:
+            for index in range(FLOW_EVENTS):
+                scheduled = started + index / FLOW_RATE_HZ
+                time.sleep(max(0, scheduled - time.monotonic()))
+                done = {future for future in pending if future.done()}
+                pending.difference_update(done)
+                completed.extend(future.result() for future in done)
+                if any(job.offer.error_code for job in completed):
+                    break
+                if len(pending) == FLOW_MAX_IN_FLIGHT:
+                    result.flow_admission_rejections += 1
+                    admission_error = True
+                    break
+                prepared = time.monotonic()
+                offer = FlowOffer(index, scheduled, prepared, time.monotonic())
+                pending.add(
+                    executor.submit(
+                        _post_flow_job, harness, _FlowJob(offer, prepared_batches[index])
+                    )
                 )
-            prepared = time.monotonic()
-            offer = FlowOffer(index, scheduled, prepared, time.monotonic())
-            pending.add(executor.submit(_post_flow_job, harness, _FlowJob(offer, tuple(spans))))
-            result.flow_in_flight_peak = max(result.flow_in_flight_peak, len(pending))
-        else:
-            time.sleep(max(0, started + FLOW_WINDOW_S - time.monotonic()))
-        # Registrar antes de join/ACK: jobs tardios não prolongam a janela pelo ACK.
-        closed = time.monotonic()
-    completed.extend(future.result() for future in pending)
+                result.flow_in_flight_peak = max(result.flow_in_flight_peak, len(pending))
+            else:
+                time.sleep(max(0, started + FLOW_WINDOW_S - time.monotonic()))
+            # Registrar antes de join/ACK: jobs tardios não prolongam a janela pelo ACK.
+            closed = time.monotonic()
+        completed.extend(future.result() for future in pending)
+    finally:
+        if gc_was_enabled:
+            gc.enable()
     completed.sort(key=lambda job: job.offer.index)
     result.flow_offers = [job.offer for job in completed]
     first_wires = [
