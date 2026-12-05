@@ -151,6 +151,8 @@ class ConsumerCoverage:
     running_external_peak_count: int = 0
     reader_finished: bool = False
     reason_codes: list[str] = field(default_factory=list)
+    failure_stage: str | None = None
+    failure_type: str | None = None
 
 
 @dataclass
@@ -396,6 +398,8 @@ def _coverage_valid(coverage: ConsumerCoverage | None) -> bool:
         coverage.state == "complete"
         and coverage.method == "docker_event_stream_probe_barriers"
         and not coverage.reason_codes
+        and coverage.failure_stage is None
+        and coverage.failure_type is None
         and coverage.reader_finished
         and coverage.own_container_count >= 2
         and coverage.event_limit > 0
@@ -715,11 +719,40 @@ class ConsumerWatch:
         self._ready = threading.Event()
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._finish_lock = threading.Lock()
+        self._finished = False
+        self._phase = "start"
         self._errors: set[str] = set()
         self._signals: dict[str, threading.Event] = {}
         self._marks: dict[str, float] = {}
         self._external: dict[str, set[str]] = {}
         self._thread = threading.Thread(target=self._read, daemon=True)
+
+    def _failure(self, stage: str, error: Exception | str) -> None:
+        # Campos fechados: nunca persistir mensagem, traceback ou nome de tipo arbitrário.
+        kind = error if isinstance(error, str) else type(error).__name__
+        if kind not in {
+            "RuntimeError",
+            "ValueError",
+            "TypeError",
+            "KeyError",
+            "OSError",
+            "TimeoutError",
+            "ConnectionError",
+            "APIError",
+            "DockerException",
+            "ReadTimeout",
+            "ConnectionResetError",
+            "marker_pending_timeout",
+            "marker_event_timeout",
+            "marker_nonzero_exit",
+            "marker_invalid_exit",
+            "stream_incomplete",
+        }:
+            kind = "unrecognized_exception_type"
+        with self._lock:
+            if self.coverage.failure_stage is None:
+                self.coverage.failure_stage, self.coverage.failure_type = stage, kind
 
     def _snapshot(self) -> None:
         identities = _running_ids(self.client) - self.own_ids
@@ -789,10 +822,12 @@ class ConsumerWatch:
                 self._add_external(identity, state)
 
     def _read(self) -> None:
+        stage = "event_stream_open"
         try:
             # Sem consulta retrospectiva: o Docker conserva somente os últimos 256 eventos.
             self._stream = self.client.events(decode=True, filters={"type": "container"})
             self._ready.set()
+            stage = "event_stream_read"
             if self._stop.is_set():
                 self._stream.close()
                 return
@@ -800,64 +835,114 @@ class ConsumerWatch:
                 if self._stop.is_set():
                     break
                 self._observe(event)
-        except Exception:
+        except Exception as error:
+            self._failure(stage, error)
             self._errors.add("event_stream_failed")
         finally:
             if not self._stop.is_set():
+                self._failure(stage, "stream_incomplete")
                 self._errors.add("unexpected_eof")
             self._ready.set()
 
     def _marker(self) -> float | None:
-        identifier = self.client.api.exec_create(
-            self.probe_id, ["true"], stdout=False, stderr=False
-        )["Id"]
-        if not isinstance(identifier, str):
-            raise ValueError("invalid_marker")
-        signal = threading.Event()
-        with self._lock:
-            self._signals[identifier] = signal
-        self.client.api.exec_start(identifier)
-        if self.client.api.exec_inspect(identifier)["ExitCode"] != 0:
-            raise RuntimeError("marker_failed")
-        if not signal.wait(self.timeout_s):
+        # Um único orçamento inclui criação, start, inspect e evento; None não é término.
+        deadline = time.monotonic() + self.timeout_s
+        stage = f"{self._phase}_marker_create"
+        try:
+            identifier = self.client.api.exec_create(
+                self.probe_id, ["true"], stdout=False, stderr=False
+            )["Id"]
+            if not isinstance(identifier, str):
+                raise ValueError("invalid_marker")
+            signal = threading.Event()
+            with self._lock:
+                self._signals[identifier] = signal
+            stage = f"{self._phase}_marker_start"
+            if time.monotonic() < deadline:
+                self.client.api.exec_start(identifier, detach=True)
+            terminal = False
+            while time.monotonic() < deadline:
+                stage = f"{self._phase}_marker_inspect"
+                status = self.client.api.exec_inspect(identifier)
+                code, running = status.get("ExitCode"), status.get("Running")
+                if code is not None and (type(code) is not int or type(running) is not bool):
+                    self._failure(stage, "marker_invalid_exit")
+                    raise RuntimeError("marker_failed")
+                terminal = code is not None and running is False
+                if terminal and code != 0:
+                    self._failure(stage, "marker_nonzero_exit")
+                    raise RuntimeError("marker_failed")
+                with self._lock:
+                    mark, errors = self._marks.get(identifier), bool(self._errors)
+                if errors:
+                    return None
+                now = time.monotonic()
+                if terminal and mark is not None and now < deadline and mark < deadline:
+                    return mark
+                stage = f"{self._phase}_marker_wait"
+                remaining = deadline - now
+                if remaining > 0:
+                    # Um evento já recebido não pode transformar inspect pendente em busy loop.
+                    (self._stop if signal.is_set() else signal).wait(min(0.01, remaining))
+            self._failure(stage, "marker_event_timeout" if terminal else "marker_pending_timeout")
             self._errors.add("barrier_timeout")
             return None
-        with self._lock:
-            return self._marks[identifier]
+        except Exception as error:
+            self._failure(stage, error)
+            raise
 
     def start(self) -> None:
         self._thread.start()
+        stage = "start_connect"
         try:
             if not self._ready.wait(self.timeout_s) or self._stream is None:
                 self._errors.add("connect_failed")
             else:
+                stage = "start_snapshot"
                 self._snapshot()
+                stage = "start_marker_create"
                 self.coverage.start_barrier_s = self._marker()
-        except Exception:
+        except Exception as error:
+            self._failure(stage, error)
             self._errors.add("watch_start_failed")
         self.coverage.window_started_s = time.monotonic()
 
     def finish(self) -> None:
+        # Serializa só o encerramento; nenhuma segunda chamada altera o primeiro recibo.
+        with self._finish_lock:
+            if self._finished:
+                return
+            self._finished = True
+            self._finish()
+
+    def _finish(self) -> None:
+        self._phase = "finish"
         self.coverage.window_ended_s = time.monotonic()
+        stage = "finish_snapshot"
         try:
             self._snapshot()
             if self.coverage.start_barrier_s is not None:
+                stage = "finish_marker_create"
                 self.coverage.end_barrier_s = self._marker()
-        except Exception:
+        except Exception as error:
+            self._failure(stage, error)
             self._errors.add("watch_finish_failed")
         self._stop.set()
         try:
             if self._stream is not None:
                 self._stream.close()
-        except Exception:
+        except Exception as error:
+            self._failure("stream_close", error)
             self._errors.add("stream_close_failed")
         self._thread.join(timeout=self.timeout_s)
         self.coverage.reader_finished = not self._thread.is_alive()
         if not self.coverage.reader_finished:
+            self._failure("reader_join", "stream_incomplete")
             self._errors.add("reader_not_stopped")
         try:
             self.client.close()
-        except Exception:
+        except Exception as error:
+            self._failure("client_close", error)
             self._errors.add("client_close_failed")
         errors = self._errors.copy()
         self.coverage.reason_codes = sorted(errors)

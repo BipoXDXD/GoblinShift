@@ -653,7 +653,7 @@ class _EventClient:
         self.api: Any = SimpleNamespace(
             exec_create=self._create,
             exec_start=self._start,
-            exec_inspect=lambda _identifier: {"ExitCode": 0},
+            exec_inspect=lambda _identifier: {"Running": False, "ExitCode": 0},
         )
 
     def _list(self, *, sparse: bool, filters: object = None) -> list[Any]:
@@ -671,7 +671,7 @@ class _EventClient:
         self.marker_count += 1
         return {"Id": f"{self.marker_count:064x}"}
 
-    def _start(self, identifier: str) -> bytes:
+    def _start(self, identifier: str, **_kwargs: object) -> bytes:
         if not self.suppress_markers:
             self.emit("2" * 64, "exec_die", {"execID": identifier})
         return b""
@@ -687,6 +687,126 @@ class _EventClient:
 
     def close(self) -> None:
         self.closed = True
+
+
+@pytest.mark.parametrize("phase", ["start", "finish"])
+def test_watch_none_transitorio_exige_termino_zero_e_evento(phase: str) -> None:
+    client = _EventClient()
+    calls: dict[str, int] = {}
+
+    def inspect(identifier: str) -> dict[str, object]:
+        calls[identifier] = calls.get(identifier, 0) + 1
+        target = 1 if phase == "start" else 2
+        pending = int(identifier, 16) == target and calls[identifier] == 1
+        return {"Running": pending, "ExitCode": None if pending else 0}
+
+    client.api.exec_inspect = inspect
+    watch = baseline.ConsumerWatch(client, set(client.own), "2" * 64, timeout_s=0.2)
+    watch.start()
+    watch.finish()
+    assert baseline._coverage_valid(watch.coverage)
+    assert calls[f"{1 if phase == 'start' else 2:064x}"] >= 2
+    assert watch.coverage.failure_stage is None and watch.coverage.failure_type is None
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "pending",
+        "running_zero",
+        "boolean_exit",
+        "nonzero",
+        "missing_event",
+        "wrong_event",
+        "late_inspect",
+    ],
+)
+def test_watch_barreira_sem_conjuncao_no_deadline_continua_indisponivel(fault: str) -> None:
+    client = _EventClient()
+    original_start = client.api.exec_start
+    watch = baseline.ConsumerWatch(client, set(client.own), "2" * 64, timeout_s=0.03)
+
+    def start(identifier: str, **kwargs: object) -> bytes:
+        if int(identifier, 16) == 2 and fault in {"missing_event", "wrong_event"}:
+            if fault == "wrong_event":
+                client.emit("2" * 64, "exec_die", {"execID": "f" * 64})
+            return b""
+        return cast(bytes, original_start(identifier, **kwargs))
+
+    def inspect(identifier: str) -> dict[str, object]:
+        if int(identifier, 16) == 2:
+            if fault == "pending":
+                return {"Running": True, "ExitCode": None}
+            if fault == "running_zero":
+                return {"Running": True, "ExitCode": 0}
+            if fault == "boolean_exit":
+                return {"Running": False, "ExitCode": False}
+            if fault == "nonzero":
+                return {"Running": False, "ExitCode": 17}
+            if fault == "late_inspect":
+                # API retorna só depois do orçamento: não aceitar evento/zero tardios.
+                time.sleep(0.04)
+        return {"Running": False, "ExitCode": 0}
+
+    client.api.exec_start, client.api.exec_inspect = start, inspect
+    watch.start()
+    assert watch.coverage.start_barrier_s is not None
+    watch.finish()
+    assert not baseline._coverage_valid(watch.coverage)
+    assert watch.coverage.end_barrier_s is None
+    assert watch.coverage.failure_stage in {"finish_marker_inspect", "finish_marker_wait"}
+    assert watch.coverage.failure_type is not None
+    assert client.closed and watch.coverage.reader_finished
+
+
+def test_watch_evento_posterior_ao_inspect_zero_ainda_e_necessario() -> None:
+    client = _EventClient()
+    watch = baseline.ConsumerWatch(client, set(client.own), "2" * 64, timeout_s=0.2)
+    watch.start()
+    client.suppress_markers = True
+    inspected = threading.Event()
+    release = threading.Event()
+
+    def inspect(_identifier: str) -> dict[str, object]:
+        inspected.set()
+        return {"Running": False, "ExitCode": 0}
+
+    def emit_later() -> None:
+        assert inspected.wait(0.2)
+        client.emit("2" * 64, "exec_die", {"execID": f"{2:064x}"})
+        release.set()
+
+    client.api.exec_inspect = inspect
+    thread = threading.Thread(target=emit_later)
+    thread.start()
+    try:
+        watch.finish()
+    finally:
+        thread.join(timeout=1)
+    assert release.is_set() and not thread.is_alive()
+    assert baseline._coverage_valid(watch.coverage)
+
+
+@pytest.mark.parametrize("fail_snapshot", [False, True])
+def test_watch_finish_idempotente_preserva_primeira_observacao(fail_snapshot: bool) -> None:
+    client = _EventClient()
+    watch = baseline.ConsumerWatch(client, set(client.own), "2" * 64, timeout_s=0.2)
+    watch.start()
+    if fail_snapshot:
+
+        def broken(**_kwargs: object) -> object:
+            raise RuntimeError("PRIVATE_SNAPSHOT_DETAIL")
+
+        client.containers.list = broken
+    watch.finish()
+    first = asdict(watch.coverage)
+    markers = client.marker_count
+    watch.finish()
+    assert asdict(watch.coverage) == first and client.marker_count == markers
+    if fail_snapshot:
+        assert watch.coverage.failure_stage == "finish_snapshot"
+        assert watch.coverage.failure_type == "RuntimeError"
+    assert "PRIVATE_" not in json.dumps(first)
 
 
 def test_watch_captura_container_efemero_sem_persistir_args_env_ou_nomes(monkeypatch: Any) -> None:
