@@ -29,6 +29,10 @@ from goblinshift.entrypoints.api.saturation import (
     ConcurrencyLimitCounter,
     report_window,
 )
+from goblinshift.entrypoints.api.telemetry_client import (
+    ClientTelemetryBatch,
+    emit_client_observations,
+)
 from goblinshift.entrypoints.api.wide_event import RequestEvent, WideEventMiddleware
 from goblinshift.entrypoints.maintenance import run_cycles
 from goblinshift.platform.telemetry import (
@@ -447,6 +451,70 @@ def _assert_contract_attributes(
     assert set(attributes).isdisjoint(FORBIDDEN_SPAN_FIELDS)
     outside = [key for key in attributes if not _is_allowed_span_key(key)]
     assert outside == [], f"chaves não autorizadas em {expected_kind.value}: {outside}"
+
+
+def test_observacoes_cliente_sao_auxiliares_sem_redefinir_contexto_ou_sli() -> None:
+    reported_request = str(uuid.UUID(int=42))
+    run_id = str(uuid.UUID(int=43))
+    batch = ClientTelemetryBatch.model_validate(
+        {
+            "version": 1,
+            "events": [
+                {
+                    "stage": "upload",
+                    "outcome": "success",
+                    "duration_ms": 80,
+                    "observation": "complete",
+                    "request_id": reported_request,
+                },
+                {
+                    "stage": "processing",
+                    "outcome": "technical_failure",
+                    "duration_ms": 250,
+                    "observation": "partial",
+                    "failure_kind": "network",
+                    "error_code": "UNKNOWN",
+                    "run_id": run_id,
+                },
+                {
+                    "stage": "result",
+                    "outcome": "download_started",
+                    "duration_ms": 0,
+                    "observation": "partial",
+                    "run_id": run_id,
+                },
+            ],
+        }
+    )
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("test")
+    server_hash = "1" * 64
+    with tracer.start_as_current_span("server.request") as request:
+        parent_id = request.get_span_context().span_id
+        emit_client_observations(tracer, batch, user_hash=server_hash)
+
+    observations = [
+        span for span in exporter.get_finished_spans() if span.name == "client.observation"
+    ]
+    assert len(observations) == 3
+    for span in observations:
+        attributes = dict(span.attributes or {})
+        assert attributes["main"] is False
+        assert attributes["event.kind"] == WideEventKind.CLIENT_OBSERVATION.value
+        assert attributes["service.role"] == ServiceRole.API.value
+        assert attributes["user.hash"] == server_hash
+        assert set(attributes).isdisjoint(FORBIDDEN_SPAN_FIELDS)
+        assert all(_is_allowed_span_key(key) for key in attributes)
+        assert not any(key.startswith("slo.") for key in attributes)
+        assert "request_id" not in attributes
+        assert span.parent is not None and span.parent.span_id == parent_id
+    assert observations[0].attributes is not None
+    assert observations[0].attributes["client.reported_request_id"] == reported_request
+    assert observations[1].attributes is not None
+    assert observations[1].attributes["run_id"] == run_id
+    assert observations[1].attributes["client.error_code"] == "UNKNOWN"
 
 
 def test_produtores_puros_de_wide_events_respeitam_contrato() -> None:

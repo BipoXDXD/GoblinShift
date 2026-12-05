@@ -102,8 +102,11 @@ Disco cheio mantém checkpoint de entrega e causa diagnóstico incompleto.
 
 Eventos `ci.workflow`/`ci.job` usam `service.name=goblinshift-ci`, `main=true`
 e somente os campos fechados do contrato. Outbox é gravada antes de enviar;
-lotes de até 32 eventos/64 KiB usam OTLP JSON `/v1/logs`. ACK exige 2xx,
-JSON vazio válido, sem `partial_success`. Erro transitório conserva outbox;
+lotes de até 32 eventos/64 KiB usam OTLP JSON `/v1/logs`. ACK exige exatamente HTTP 200,
+JSON OTLP válido sem rejeição ou aviso em `partialSuccess`. Mensagem vazia
+(zero rejeitados e mensagem de erro vazia) equivale a campo ausente, conforme
+o [contrato OTLP](https://github.com/open-telemetry/opentelemetry-proto/blob/v1.12.0/opentelemetry/proto/collector/logs/v1/logs_service.proto).
+Erro transitório conserva outbox;
 aceitação parcial, resposta inválida ou rejeição permanente fica em
 quarentena, sem ACK nem retry automático. O checkpoint entregue é alterado
 em transação somente após ACK; falha/crash antes disso pode reenviar.
@@ -129,10 +132,42 @@ por `event_id`; filhos fazem join por `(repository, run_id, attempt)` e
 | Houve falha seguida de sucesso? | Histórico repository/run/SHA ordenado por attempt, transições e IDs. | Retry bem-sucedido não prova flakiness causal nem apaga a primeira falha. |
 | A cobertura permite interpretar taxas? | Scan/candidatos/outbox/quarentena locais, atraso e IDs presentes no backend. | Ausência de falha/registro, processo vivo ou ACK local não comprovam completude/saúde. |
 
-As receitas executáveis e sua prova no Collector/OpenObserve pertencem à
-integração D4. Até essa prova e o ensaio de recursos serem aprovados, a
-observação não tem prontidão de ativação. Não importar metas de duração ou
-alertas do caso Honeycomb. Não há DAG, steps, causa de teste/flake,
+As receitas SQL estão em `deploy/ci-telemetry/sql/`:
+
+| Arquivo | Resultado |
+| --- | --- |
+| `results.sql` | Workflows e jobs por run, tentativa e SHA, com conclusões originais. |
+| `frequency.sql` | Contagem observada de jobs por alias e conclusão. |
+| `job-trend.sql` | Dia UTC/SHA/alias/conclusão, somente tentativa 1; n, nulos, P50/P90. `other` separado por job_id, sem percentis agregados. |
+| `wall-time.sql` | Uma duração visível por tentativa; nulos permanecem nulos. |
+| `failure-success.sql` | Falha seguida de sucesso entre tentativas consecutivas observadas. |
+| `coverage.sql` | Contagens observadas e fração de sucesso, nula sem workflows. Cobertura permanece desconhecida sem reconciliação. |
+
+Substituir `${stream}` somente por identificador validado
+(`[a-zA-Z_][a-zA-Z0-9_]*`), e `${sha}` por SHA completo de 40 hexadecimais
+minúsculos ou vazio para todas as versões. Esses parâmetros não são SQL
+livre. Executar a busca como `logs`, com início/fim explícitos em UTC e
+janela ≤30 dias. Cada receita filtra serviço/repo/workflow/main e aplica
+`ROW_NUMBER` por `event_id` antes de contar ou juntar entregas. A ordenação
+por timestamp escolhe uma cópia; as cópias de um mesmo ID são imutáveis.
+Na resposta JSON do OpenObserve, uma coluna SQL nula pode ser omitida;
+consumidores devem manter esse valor ausente/nulo, sem convertê-lo em zero.
+
+Antes de interpretar taxas, comparar os IDs retornados com a outbox e os
+IDs entregues no SQLite, além de `RoundReport` (candidatos, pendentes,
+quarentena e `coverage_incomplete`). Conferir que a varredura abrangeu a
+janela consultada e que nenhuma tentativa esperada está ausente. Um ID
+com ACK local e sem linha no backend é discrepância de entrega; processo
+vivo, uma rodada sem erro ou fração observada de sucesso 1 não resolvem
+essa discrepância. `coverage.sql` não declara a coleta saudável.
+
+A prova real dessas consultas está em
+`tests/ci_telemetry/test_collector_delivery.py`; os testes usam metadados
+GitHub sintéticos, o serializer do produto e Collector/OpenObserve reais,
+sem consultar a conta GitHub. Até essa prova e o ensaio de recursos serem
+aprovados no SHA atual, a observação não tem prontidão de ativação.
+Não importar metas de duração ou alertas do caso Honeycomb.
+Não há DAG, steps, causa de teste/flake,
 CPU/I/O/cache de runner, feedback de PR ou latência até produção neste escopo.
 
 ## Preparação e ativação futuras
