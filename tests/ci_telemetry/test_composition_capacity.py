@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -57,11 +57,15 @@ from tests.ci_telemetry.composition_capacity import (
     CI_BATCHES,
     CI_EVENTS,
     CI_WINDOW_S,
+    DIAGNOSTIC_MAX_BYTES,
+    DIAGNOSTIC_PREFIX,
     MAIN_BATCHES,
     WINDOW_S,
     Offer,
     cadence_problems,
     ci_events,
+    composition_diagnostic_line,
+    emit_composition_diagnostic,
     write_json,
 )
 from tests.openobserve.collector_baseline import ConsumerWatch, backend_ids, flow_batch
@@ -532,12 +536,16 @@ def cohort_receipt(path: Path, receipt: dict[str, Any]) -> Iterator[None]:
         receipt["status"] = "passed_synthetic_envelope"
     finally:
         try:
-            write_json(path, receipt)
-        except BaseException as error:
-            receipt["status"] = "inconclusive"
-            if failure is None:
-                raise
-            failure.add_note("receipt_write_failed:" + type(error).__name__)
+            try:
+                write_json(path, receipt)
+            except BaseException as error:
+                receipt["status"] = "inconclusive"
+                if failure is None:
+                    receipt["failure_type"] = type(error).__name__
+                    raise
+                failure.add_note("receipt_write_failed:" + type(error).__name__)
+        finally:
+            emit_composition_diagnostic(receipt)
 
 
 def cleanup_steps(
@@ -557,11 +565,102 @@ def cleanup_steps(
             raise failures[0]
 
 
+def identity_diagnostics(
+    expected: Sequence[str] | None, captured: Sequence[str] | None
+) -> dict[str, Any]:
+    intended = set(expected) if expected is not None else None
+    copies = Counter(captured) if captured is not None else None
+    actual = set(copies) if copies is not None else None
+    missing = sorted(intended - actual) if intended is not None and actual is not None else None
+    extra = sorted(actual - intended) if intended is not None and actual is not None else None
+    return {
+        "expected": len(intended) if intended is not None else None,
+        "captured_unique": len(actual) if actual is not None else None,
+        "missing": len(missing) if missing is not None else None,
+        "extra": len(extra) if extra is not None else None,
+        "duplicate_copies": sum(value - 1 for value in copies.values())
+        if copies is not None
+        else None,
+        "missing_sample": missing,
+        "extra_sample": extra,
+        "duplicate_sample": sorted(key for key, value in copies.items() if value > 1)
+        if copies is not None
+        else None,
+    }
+
+
+def collect_diagnostic_evidence(
+    receipt: dict[str, Any],
+    server: Sequence[CapturedSpan],
+    memory: InMemorySpanExporter,
+    harness: CollectorHarness | None,
+    captured_logs: Sequence[dict[str, Any]] | None,
+    directory: Path,
+) -> None:
+    """Read in-memory evidence even after a timeout; make no new backend/network request."""
+    client = decode_spans(sdk_encode(memory.get_finished_spans()).SerializeToString())
+    expected = [":".join(span.key) for span in [*server, *client]]
+    captured = [":".join(span.key) for span in harness.received()] if harness is not None else None
+    ci_path = directory / "ci/ci-receipt.json"
+    if receipt.get("composed") is True and ci_path.exists():
+        receipt["ci"] = json.loads(ci_path.read_text())
+    ci_receipt = receipt.get("ci") or {}
+    expected_logs = ci_receipt.get("expected_ids") if receipt.get("composed") is True else []
+    captured_ids = (
+        [str(row["event_id"]) for row in captured_logs if row["status"] == 200]
+        if captured_logs is not None
+        else None
+    )
+    evidence = {
+        "traces": identity_diagnostics(expected, captured),
+        "logs": identity_diagnostics(expected_logs, captured_ids),
+    }
+    reconciliation = receipt.get("reconciliation") or {}
+    for signal, ids_key, count_key in (
+        ("traces", "diagnostic_backend_trace_ids", "backend_trace_copies"),
+        ("logs", "diagnostic_backend_log_ids", "backend_log_copies"),
+    ):
+        known_ids = receipt.get(ids_key)
+        counts = reconciliation.get(count_key)
+        intended: set[str] | None
+        if signal == "traces":
+            intended = set(expected)
+        elif expected_logs is not None:
+            intended = set(expected_logs)
+        else:
+            intended = None
+        evidence[signal]["backend_unique"] = len(set(known_ids)) if known_ids is not None else None
+        evidence[signal]["missing_backend"] = (
+            len(intended - set(known_ids))
+            if intended is not None and known_ids is not None
+            else None
+        )
+        evidence[signal]["backend_duplicate_copies"] = (
+            sum(value - 1 for value in counts.values()) if counts is not None else None
+        )
+    receipt["diagnostic_reconciliation"] = evidence
+    http = receipt.get("server_http") or []
+    receipt["diagnostic_http_timing"] = {}
+    for name, left, right in (
+        ("max_submission_lateness_s", "submitted_s", "scheduled_s"),
+        ("max_admission_delay_s", "admitted_s", "submitted_s"),
+        ("max_wire_delay_s", "http_started_s", "admitted_s"),
+        ("max_ack_wait_s", "ack_s", "body_written_s"),
+    ):
+        values = [
+            row[left] - row[right]
+            for row in http
+            if isinstance(row.get(left), (int, float)) and isinstance(row.get(right), (int, float))
+        ]
+        receipt["diagnostic_http_timing"][name] = max(values) if values else None
+
+
 def run_cohort(directory: Path, *, composed: bool, base_ns: int, image: str) -> dict[str, Any]:
     directory.mkdir(parents=True)
     receipt: dict[str, Any] = {
         "composed": composed,
         "status": "inconclusive",
+        "phase": "runtime_start",
         "acceptance_semantics": {
             "server": "Collector HTTP 200; persistence reconciled separately",
             "client": "emitter returned; SDK exports and Collector counts reconciled separately",
@@ -591,9 +690,12 @@ def exercise_cohort(
     provider.add_span_processor(SimpleSpanProcessor(memory))
     ci: DockerContainer | None = None
     watch: ConsumerWatch | None = None
+    harness: CollectorHarness | None = None
+    captured_logs: list[dict[str, Any]] | None = None
     primary_failure: BaseException | None = None
     try:
         with collector_runtime(directory / "collector", with_openobserve=True) as harness:
+            receipt["phase"] = "producer_setup"
             container = harness.container.get_wrapped_container()
             container.reload()
             receipt["collector_id"] = container.id
@@ -617,6 +719,7 @@ def exercise_cohort(
                 )
             )
             if composed:
+                receipt["phase"] = "ci_start"
                 ci = ci_process(directory, harness, image)
                 ci.start()
                 wait_until(
@@ -637,6 +740,7 @@ def exercise_cohort(
                 ):
                     own_ids.add(candidate.id)
             watch = ConsumerWatch(docker_client, own_ids, resources["probe_id"])
+            receipt["phase"] = "coverage_start"
             watch.start()
             start_utc = time.time() + 1
             start = time.monotonic() + start_utc - time.time()
@@ -737,6 +841,7 @@ def exercise_cohort(
                     errors.append("server_" + type(error).__name__)
 
             with observe_logs(harness) as captured_logs:
+                receipt["phase"] = "offering"
                 producers = [threading.Thread(target=produce_server)]
                 if composed:
                     producers.append(threading.Thread(target=produce_client))
@@ -747,23 +852,32 @@ def exercise_cohort(
                     assert not producer.is_alive(), "producer did not finish"
                 time.sleep(max(0, start + WINDOW_S - time.monotonic()))
                 receipt["drain_started_utc_s"] = time.time()
+                receipt["phase"] = "sdk_drain"
                 receipt["sdk_flush_completed"] = provider.force_flush(timeout_millis=30000)
                 client_spans = decode_spans(
                     sdk_encode(memory.get_finished_spans()).SerializeToString()
                 )
                 expected = {span.key for span in [*server, *client_spans]}
+                cohort = "composition" if composed else "control"
+                receipt["phase"] = "capture_wait"
                 wait_until(
                     lambda: True if expected <= {span.key for span in harness.received()} else None,
-                    "composition captured trace IDs",
+                    cohort + " captured trace IDs",
                     90,
                 )
-                wait_until(
-                    lambda: True if backend_ids(harness, expected) == expected else None,
-                    "composition persisted trace IDs",
-                    120,
-                )
+
+                def backend_complete() -> bool | None:
+                    actual_ids = backend_ids(harness, expected)
+                    receipt["diagnostic_backend_trace_ids"] = sorted(
+                        ":".join(key) for key in actual_ids
+                    )
+                    return True if actual_ids == expected else None
+
+                receipt["phase"] = "backend_wait"
+                wait_until(backend_complete, cohort + " persisted trace IDs", 120)
                 ci_receipt: dict[str, Any] = {}
                 if composed:
+                    receipt["phase"] = "ci_receipt"
                     wait_until(
                         lambda: True if (directory / "ci/ci-receipt.json").exists() else None,
                         "CI process receipt",
@@ -771,21 +885,20 @@ def exercise_cohort(
                     )
                     ci_receipt = json.loads((directory / "ci/ci-receipt.json").read_text())
                     expected_logs = ci_receipt["expected_ids"]
-                    wait_until(
-                        lambda: (
-                            True
-                            if set(backend_counts(harness, expected_logs, logs=True))
-                            == set(expected_logs)
-                            else None
-                        ),
-                        "composition persisted CI log IDs",
-                        120,
-                    )
+
+                    def logs_complete() -> bool | None:
+                        actual_logs = backend_counts(harness, expected_logs, logs=True)
+                        receipt["diagnostic_backend_log_ids"] = sorted(actual_logs)
+                        return True if set(actual_logs) == set(expected_logs) else None
+
+                    receipt["phase"] = "backend_log_wait"
+                    wait_until(logs_complete, "composition persisted CI log IDs", 120)
                 else:
                     expected_logs = []
                 harness.wait_for_sent(len(expected), timeout_s=30)
                 samples.append(pipeline_snapshot(harness.snapshot()))
                 receipt["drain_finished_utc_s"] = time.time()
+                receipt["phase"] = "identity_check"
                 captured = harness.received()
                 assert {span.key: span for span in captured} == {
                     span.key: span for span in [*server, *client_spans]
@@ -820,7 +933,9 @@ def exercise_cohort(
                 assert log_counts == Counter(persisted_logs)
                 assert harness.api is not None
                 declare_columns(harness.api, harness.stream)
-                slis = {}
+                slis: dict[str, list[int]] = {}
+                receipt["slis"] = slis
+                receipt["phase"] = "sli_check"
                 for case, (slo, expected_sli) in SLI_CASES.items():
                     fixture_trace = sli_fixture(case, base_ns)[0].key[0]
                     sql = slo_named(slo).sli_sql(harness.stream)
@@ -844,6 +959,7 @@ def exercise_cohort(
                 receipt["server_corpus_sha256"] = hashlib.sha256(encode_spans(server)).hexdigest()
                 receipt["ci"] = ci_receipt
                 receipt["sdk_exports"] = exporter.results
+                receipt["phase"] = "health_check"
                 assert receipt["sdk_flush_completed"] is True
                 assert all(result["result"] == "SUCCESS" for result in exporter.results)
                 assert not snapshot_problems(samples, composed=composed)
@@ -853,6 +969,7 @@ def exercise_cohort(
                         assert observed["accepted"] == observed["sent"] == count
                 # Variable-sized server sentinels are checked separately from the 1200 cadence.
                 normalized = [replace(offer, count=1) for offer in offers["server"]]
+                receipt["phase"] = "cadence_check"
                 assert not cadence_problems(
                     normalized,
                     batches=MAIN_BATCHES,
@@ -878,6 +995,7 @@ def exercise_cohort(
                 receipt["server_peak_admitted"] = peak
                 assert 0 < peak <= 4
                 if composed:
+                    receipt["phase"] = "ci_budget_check"
                     assert not cadence_problems(
                         offers["client"], batches=MAIN_BATCHES, batch_size=3, window_s=WINDOW_S
                     )
@@ -936,13 +1054,17 @@ def exercise_cohort(
                 stopped.set()
                 sampler.join(timeout=5)
                 assert not errors
+                receipt["phase"] = "coverage_finish"
+                receipt["coverage_finalized_with_runtime"] = True
                 watch.finish()
                 receipt["consumer_coverage"] = asdict(watch.coverage)
                 receipt["external_consumers"] = watch.external_consumers()
                 assert watch.coverage.state == "complete"
                 watch = None
+                receipt["phase"] = "runtime_exit"
     except BaseException as error:
         primary_failure = error
+        receipt["failure_phase"] = receipt.get("phase")
         raise
     finally:
         stopped.set()
@@ -954,6 +1076,7 @@ def exercise_cohort(
             def close_watch() -> None:
                 assert watch is not None
                 watch.finish()
+                receipt["coverage_finalized_with_runtime"] = False
                 receipt["consumer_coverage"] = asdict(watch.coverage)
                 receipt["external_consumers"] = watch.external_consumers()
 
@@ -973,6 +1096,10 @@ def exercise_cohort(
         }
         receipt["collector_samples"] = samples
         receipt["errors"] = errors
+        try:
+            collect_diagnostic_evidence(receipt, server, memory, harness, captured_logs, directory)
+        except Exception as error:
+            receipt["diagnostic_collection_error_type"] = type(error).__name__
         cleanup_steps(actions, receipt, primary_failure)
 
 
@@ -1011,6 +1138,117 @@ def test_cadence_rejects_underload_and_drain_compensation(fault: str) -> None:
 
 def test_missing_pipeline_evidence_is_not_zero() -> None:
     assert snapshot_problems([], composed=True) == ["missing_collector_samples"]
+
+
+def test_capture_timeout_retains_identity_evidence_and_unknown_backend(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    span = synthetic_span(123, "attempt", {"main": True}, time.time_ns())
+    memory = InMemorySpanExporter()
+    harness = cast(CollectorHarness, SimpleNamespace(received=lambda: []))
+    receipt: dict[str, Any] = {
+        "composed": False,
+        "phase": "capture_wait",
+        "offers": {"server": [], "client": []},
+    }
+    target = tmp_path / "receipt.json"
+    try:
+        with pytest.raises(TimeoutError), cohort_receipt(target, receipt):
+            try:
+                wait_until(lambda: None, "synthetic captured IDs", timeout_s=0)
+            finally:
+                collect_diagnostic_evidence(receipt, [span], memory, harness, [], tmp_path)
+    finally:
+        memory.shutdown()
+    saved = json.loads(target.read_text())
+    facts = saved["diagnostic_reconciliation"]["traces"]
+    assert saved["status"] == "inconclusive" and saved["failure_type"] == "TimeoutError"
+    assert (facts["expected"], facts["captured_unique"], facts["missing"]) == (1, 0, 1)
+    assert facts["backend_unique"] is None and facts["missing_backend"] is None
+    lines = [
+        line for line in capsys.readouterr().err.splitlines() if line.startswith(DIAGNOSTIC_PREFIX)
+    ]
+    assert len(lines) == 1
+    diagnostic = json.loads(lines[0].removeprefix(DIAGNOSTIC_PREFIX))
+    assert diagnostic["phase"] == "capture_wait"
+    assert diagnostic["identities"]["traces"]["missing"] == 1
+    assert diagnostic["signals"]["traces"]["accepted"] is None
+    assert diagnostic["coverage"]["reason_codes"] is None
+
+
+def test_diagnostic_caps_lists_and_excludes_private_fields() -> None:
+    canary = "PRIVATE_CANARY_MUST_NOT_REACH_DIAGNOSTIC"
+    identities = [f"{index:032x}:{index:016x}" for index in range(1, 2001)]
+    receipt: dict[str, Any] = {
+        "status": "inconclusive",
+        "composed": True,
+        "phase": "capture_wait",
+        "failure_type": "TimeoutError",
+        "headers": {"Authorization": canary},
+        "url": canary,
+        "user.hash": canary,
+        "payload": canary,
+        "canary": canary,
+        "consumer_coverage": {
+            "state": "unavailable",
+            "reason_codes": ["barrier_timeout"] * 1000,
+            "reader_finished": False,
+            "env": canary,
+        },
+        "diagnostic_reconciliation": {
+            "traces": {
+                "expected": 2000,
+                "captured_unique": 0,
+                "missing": 2000,
+                "extra": 0,
+                "duplicate_copies": 0,
+                "missing_sample": identities,
+            }
+        },
+        "collector_samples": [{"rss_bytes": None, "metrics": {"private_label": canary}}],
+        "offers": {
+            "server": [
+                {
+                    "count": 17,
+                    "accepted": True,
+                    "started_s": 0.01,
+                    "scheduled_s": 0,
+                    "payload": canary,
+                }
+            ]
+        },
+    }
+    line = composition_diagnostic_line(receipt)
+    assert len(line.encode()) + 1 <= DIAGNOSTIC_MAX_BYTES
+    assert canary not in line
+    diagnostic = json.loads(line.removeprefix(DIAGNOSTIC_PREFIX))
+    assert diagnostic["identities"]["traces"]["expected"] == 2000
+    assert diagnostic["identities"]["traces"]["missing"] == 2000
+    assert diagnostic["offers"]["server"]["recorded_events"] == 17
+    assert len(diagnostic["identities"]["traces"]["missing_sample"]) == 8
+    assert diagnostic["truncated_lists"]["traces.missing_sample"] == {"total": 2000, "kept": 8}
+    assert diagnostic["truncated_lists"]["coverage.reason_codes"] == {"total": 1000, "kept": 8}
+    assert diagnostic["resources"]["rss_bytes"] is None
+
+
+def test_diagnostic_emission_failure_cannot_mask_original(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def failed_print(*_args: object, **_kwargs: object) -> None:
+        raise OSError("controlled diagnostic sink unavailable")
+
+    monkeypatch.setattr(
+        composition_diagnostic_line.__module__ + ".print", failed_print, raising=False
+    )
+    receipt: dict[str, Any] = {"phase": "cleanup"}
+    with (
+        pytest.raises(ValueError, match="original"),
+        cohort_receipt(tmp_path / "receipt.json", receipt),
+    ):
+        raise ValueError("original")
+    assert receipt["failure_type"] == "ValueError"
+    assert receipt["status"] == "inconclusive"
+    assert receipt["diagnostic_emission_error_type"] == "OSError"
 
 
 def test_context_exit_failure_cannot_publish_passed_receipt(tmp_path: Path) -> None:
