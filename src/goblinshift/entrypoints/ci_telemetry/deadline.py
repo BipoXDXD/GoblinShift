@@ -117,7 +117,10 @@ class DeadlineWorker[T]:
         if expired:
             raise TimeoutError("wall_deadline")
         if error is not None:
-            raise error
+            try:
+                raise error
+            finally:
+                error = None  # Do not retain payload frames through the exception traceback.
         if result is None:
             raise TimeoutError("operation_cancelled")
         return result

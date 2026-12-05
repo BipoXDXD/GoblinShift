@@ -217,9 +217,12 @@ class GitHubClient:
             raise GitHubError("github_transport") from None
         self.last_headers = fetched.reply.headers
         if fetched.failure is not None:
-            if isinstance(fetched.failure, (OSError, http.client.HTTPException)):
-                raise GitHubError("github_transport") from None
-            raise fetched.failure
+            try:
+                if isinstance(fetched.failure, (OSError, http.client.HTTPException)):
+                    raise GitHubError("github_transport") from None
+                raise fetched.failure
+            finally:
+                del fetched  # The exception must not keep its own failure container alive.
         return fetched
 
     def request(self, path: str) -> HttpReply:

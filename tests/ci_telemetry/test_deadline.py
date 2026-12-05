@@ -1,12 +1,14 @@
 """Local peers keep making socket progress; that must not extend the wall timer."""
 
+import gc
 import http.client
 import json
 import signal
 import socket
 import threading
 import time
-from collections.abc import Iterator, Sequence
+import weakref
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -18,7 +20,8 @@ from goblinshift.entrypoints.ci_telemetry.deadline import (
     ensure_active,
     wall_deadline,
 )
-from goblinshift.entrypoints.ci_telemetry.github import ROOT, GitHubClient, GitHubError
+from goblinshift.entrypoints.ci_telemetry.github import ROOT, GitHubClient, GitHubError, HttpReply
+from goblinshift.entrypoints.ci_telemetry.model import CiError
 from goblinshift.entrypoints.ci_telemetry.otlp import ExportDisposition, OtlpClient
 from goblinshift.entrypoints.ci_telemetry.state import State
 from tests.ci_telemetry.test_state import event
@@ -325,3 +328,73 @@ def test_close_does_not_wait_for_blocked_worker_and_late_work_is_discarded() -> 
     finally:
         release.set()
         worker.close()
+
+
+class _Payload:
+    def __init__(self) -> None:
+        self.body = b"a" * (2 * 1024 * 1024)
+
+
+def test_worker_error_releases_payload_without_cyclic_gc() -> None:
+    refs: list[weakref.ReferenceType[_Payload]] = []
+    worker = DeadlineWorker[int]("ci-retention-test")
+
+    def operation() -> int:
+        payload = _Payload()
+        refs.append(weakref.ref(payload))
+        raise CiError("invalid_json")
+
+    def invoke() -> None:
+        try:
+            worker.call(operation, 1)
+        except CiError:
+            return
+        pytest.fail("worker must propagate the closed error")
+
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        invoke()
+        # A subsequent item proves the previous worker frame released its locals.
+        assert worker.call(lambda: 1, 1) == 1
+        assert len(refs) == 1 and refs[0]() is None
+    finally:
+        worker.close()
+        if was_enabled:
+            gc.enable()
+
+
+@pytest.mark.parametrize("kind", [CiError, OSError, http.client.HTTPException])
+def test_metadata_error_releases_payload_without_cyclic_gc(
+    monkeypatch: pytest.MonkeyPatch, kind: type[Exception]
+) -> None:
+    refs: list[weakref.ReferenceType[_Payload]] = []
+
+    def failed_decode(_body: bytes) -> Mapping[str, object]:
+        payload = _Payload()
+        refs.append(weakref.ref(payload))
+        raise kind("invalid_json")
+
+    def transport(_path: str, _headers: Mapping[str, str], _timeout: float) -> HttpReply:
+        return HttpReply(200, {}, b"{}")
+
+    monkeypatch.setattr(github, "decode_metadata", failed_decode)
+    client = GitHubClient(lambda: True, transport=transport)
+
+    def invoke() -> None:
+        try:
+            client.validate_source()
+        except CiError:
+            return
+        pytest.fail("metadata must propagate the closed error")
+
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        invoke()
+        assert client.request(ROOT).status == 200
+        assert len(refs) == 1 and refs[0]() is None
+    finally:
+        client.close()
+        if was_enabled:
+            gc.enable()
