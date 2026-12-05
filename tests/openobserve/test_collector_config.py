@@ -6,6 +6,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.openobserve.conftest import collector_runtime_limits
+
 pytestmark = pytest.mark.host_python
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,3 +57,24 @@ def test_metricas_de_disco_seguem_para_o_openobserve() -> None:
 
     assert pipelines["metrics"]["receivers"] == ["hostmetrics"]
     assert pipelines["metrics"]["exporters"] == ["otlphttp/openobserve"]
+
+
+def test_limiter_cabe_no_orcamento_e_vem_primeiro_sem_amostragem() -> None:
+    config = _yaml(ROOT / "docker" / "otel-collector" / "config.yaml")
+    assert config["processors"]["memory_limiter"] == {
+        "check_interval": "1s",
+        "limit_mib": 180,
+        "spike_limit_mib": 40,
+    }
+    assert 180 - 40 == 140
+    for pipeline in config["service"]["pipelines"].values():
+        assert pipeline["processors"][0] == "memory_limiter"
+        assert all("sampl" not in processor for processor in pipeline["processors"])
+
+
+def test_limites_do_harness_sao_derivados_da_infra() -> None:
+    assert collector_runtime_limits() == {
+        "mem_limit": "256m",
+        "nano_cpus": 250_000_000,
+        "pids_limit": 64,
+    }

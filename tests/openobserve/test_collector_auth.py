@@ -16,6 +16,7 @@ from testcontainers.core.container import DockerContainer
 from tests.openobserve.conftest import (
     COLLECTOR_CONFIG,
     OTLP_TOKEN,
+    collector_runtime_limits,
     collector_secret_mounts,
     compose_image,
     compose_privileges,
@@ -44,7 +45,7 @@ def collector(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[str, i
         .with_command(["--config=/etc/otelcol/config.yaml"])
         .with_volume_mapping(str(COLLECTOR_CONFIG), "/etc/otelcol/config.yaml", "ro")
         .with_exposed_ports(OTLP_PORT)
-        .with_kwargs(**compose_privileges("otel-collector")),
+        .with_kwargs(**compose_privileges("otel-collector"), **collector_runtime_limits()),
         write_secret_files(secrets_dir),
     )
     with container:
