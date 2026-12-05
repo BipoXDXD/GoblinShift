@@ -27,7 +27,16 @@ O manifesto em `deploy/coolify/app.json` fixa `64M`, `0.10` CPU, 32 pids,
 UID/GID `10001:10001`, rootfs somente leitura, capabilities removidas,
 `no-new-privileges`, tmpfs de 16 MiB e logs locais de 2×1 MiB. Os demais
 serviços somam `2496M`; o agregado passa a `2560M`, sem elevar o gate.
-A admissão exige o ensaio real com RSS ≤42 MiB, sem OOM/restart.
+A admissão exige o ensaio real com RSS ≤42 MiB em cada processo e pico
+conjunto do cgroup ≤64 MiB, sem OOM/restart.
+
+Respostas GitHub acima de 128 KiB são decodificadas por um único helper
+local, sem fila, com interpretador e arquivo fixos, ambiente vazio e pipes
+privados. O helper valida UTF-8 e os limites JSON antes de transmitir o
+resultado; o pai espera sua saída antes de materializar o valor. O IPC usa
+marshal v4 com objetos de código proibidos e aceita somente tipos JSON.
+Bytes HTTP nunca são lidos como marshal. Cancelamento mata o helper, e o
+worker responsável recolhe o processo; os limites de memória incluem ambos.
 
 A única rede é `goblinshift_internal`, externa ao Compose da app. Não há
 porta publicada, `edge`, Docker socket, `env_file`, banco ou `depends_on`.
@@ -51,8 +60,10 @@ da prontidão nem das dependências dos serviços do produto.
 - Repo e workflow são validados no primeiro uso e a cada 24 h, com cache
   persistido. A pinagem da API é `2026-03-10`. Token GitHub é opcional e não
   muda o orçamento. Saldo remoto ≤6 aguarda o reset informado ou 1 h.
-- Cada I/O tem deadline do chamador de até 5 s, reduzido ao tempo restante
-  da rodada. Há um worker daemon por cliente e uma única operação pendente;
+- Cada operação GitHub, incluindo HTTP e decodificação, tem um único
+  deadline do chamador de até 5 s, reduzido ao tempo restante da rodada.
+  O envio OTLP também tem até 5 s. Há um worker daemon por cliente e uma
+  única operação pendente;
   cliente ocupado recusa novo trabalho. Resolver/OS pode continuar após o
   prazo, mas o resultado tardio é descartado sem ACK local. Não se promete
   cancelamento de bytes já enviados; não começa HTTP após connect tardio.
