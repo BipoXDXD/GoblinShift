@@ -85,6 +85,8 @@ def test_0031_aplicada_e_instalacao_nova_convergem_com_inversas_exatas(
         "0042",
         "0043",
         "0044",
+        "0045",
+        "0046",
     ]:
         run_migrations(db_settings, revision)
         after = snapshot(engine)
