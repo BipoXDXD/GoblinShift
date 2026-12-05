@@ -3,7 +3,8 @@
 import http.client
 import json
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -156,6 +157,15 @@ class OtlpClient:
 
     def close(self) -> None:
         self._finalizer()
+
+    @contextmanager
+    def scoped_timeout(self, timeout: Callable[[], float]) -> Iterator[None]:
+        previous = self._timeout
+        self._timeout = timeout
+        try:
+            yield
+        finally:
+            self._timeout = previous
 
     def export(self, events: Sequence[CiEvent]) -> ExportResult:
         seconds = self._timeout()

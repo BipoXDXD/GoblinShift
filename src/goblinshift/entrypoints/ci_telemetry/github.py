@@ -5,7 +5,8 @@ import json
 import re
 import ssl
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -231,6 +232,19 @@ class GitHubClient:
 
     def close(self) -> None:
         self._finalizer()
+
+    @contextmanager
+    def scoped_budget(
+        self,
+        reserve: Callable[[], bool],
+        timeout: Callable[[], float],
+    ) -> Iterator[None]:
+        previous = self.reserve, self._timeout
+        self.reserve, self._timeout = reserve, timeout
+        try:
+            yield
+        finally:
+            self.reserve, self._timeout = previous
 
     def validate_source(self) -> int:
         repo = decode_metadata(self.request(ROOT).body)

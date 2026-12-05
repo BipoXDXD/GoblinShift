@@ -48,6 +48,18 @@ def test_saude_da_api_e_a_mesma_no_compose_e_no_coolify() -> None:
     assert _probed_path(compose_api) == _probed_path(_app_service("api"))
 
 
+def test_ci_sonda_apenas_o_processo_sem_dependencia_de_prontidao() -> None:
+    ci = _app_service("ci-telemetry")
+    command = " ".join(ci["healthcheck"]["test"])
+    assert "/proc/1/cmdline" in command
+    assert "goblinshift.entrypoints.ci_telemetry" in command
+    for dependency in ("connect", "urlopen", "sqlite", "readyz", "github.com", "otel-collector"):
+        assert dependency not in command
+    assert ci["healthcheck"]["timeout"] == "3s"
+    for name in ("api", "migrate", "worker", "maintenance", "nginx"):
+        assert "ci-telemetry" not in _app_service(name).get("depends_on", {})
+
+
 def test_prontidao_continua_no_gate_da_publicacao() -> None:
     pos_release = (RELEASE / "pos_release.py").read_text(encoding="utf-8")
     rule = re.search(r"^def rule_23\(.*?(?=^def )", pos_release, flags=re.MULTILINE | re.DOTALL)

@@ -110,6 +110,12 @@ class StateStats:
     coverage_incomplete: bool
 
 
+@dataclass(frozen=True, slots=True)
+class SourceValidation:
+    workflow_id: int
+    validated_at: datetime
+
+
 def _instant(value: datetime) -> int:
     if value.tzinfo is None:
         raise StateError("invalid_clock")
@@ -381,8 +387,11 @@ class State:
     def next_candidate(self) -> RunCandidate | None:
         try:
             row = self._connection.execute(
-                "SELECT run_id,attempt,created_ns FROM candidates "
-                "ORDER BY created_ns,run_id,attempt LIMIT 1"
+                "SELECT c.run_id,c.attempt,c.created_ns FROM candidates c "
+                "LEFT JOIN control r ON r.name='candidate_retry:'||c.run_id||':'||c.attempt "
+                "WHERE r.value IS NULL OR r.value<=? "
+                "ORDER BY c.created_ns,c.run_id,c.attempt LIMIT 1",
+                (_instant(self.clock()),),
             ).fetchone()
             return RunCandidate(row[0], row[1], _datetime(row[2])) if row else None
         except sqlite3.Error as error:
@@ -402,6 +411,71 @@ class State:
             self._connection.execute(
                 "DELETE FROM candidates WHERE run_id=? AND attempt=?", (run_id, attempt)
             )
+            self._connection.execute(
+                "DELETE FROM control WHERE name=?", (f"candidate_retry:{run_id}:{attempt}",)
+            )
+
+    def known_attempt(self, run_id: int, attempt: int) -> bool:
+        identifier(run_id)
+        identifier(attempt)
+        key = f"1416763346:{run_id}:{attempt}:workflow"
+        try:
+            return (
+                self._connection.execute(
+                    "SELECT 1 FROM candidates WHERE run_id=? AND attempt=? UNION ALL "
+                    "SELECT 1 FROM outbox WHERE event_id=? UNION ALL "
+                    "SELECT 1 FROM delivered WHERE event_id=? LIMIT 1",
+                    (run_id, attempt, key, key),
+                ).fetchone()
+                is not None
+            )
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+
+    def defer_candidate(self, run_id: int, attempt: int, retry_at: datetime) -> None:
+        identifier(run_id)
+        identifier(attempt)
+        with self._transaction():
+            if not self._connection.execute(
+                "SELECT 1 FROM candidates WHERE run_id=? AND attempt=?",
+                (run_id, attempt),
+            ).fetchone():
+                raise StateError("candidate_unknown")
+            self._set_control(f"candidate_retry:{run_id}:{attempt}", _instant(retry_at))
+
+    def source_validation(self) -> SourceValidation | None:
+        try:
+            workflow_id = self._control("validated_workflow")
+            validated_ns = self._control("source_validated_at")
+            if workflow_id is None or validated_ns is None:
+                return None
+            return SourceValidation(identifier(workflow_id), _datetime(validated_ns))
+        except sqlite3.Error as error:
+            raise _storage_error(error) from None
+
+    def save_source_validation(self, workflow_id: int, now: datetime) -> None:
+        identifier(workflow_id)
+        with self._transaction():
+            self._set_control("validated_workflow", workflow_id)
+            self._set_control("source_validated_at", _instant(now))
+
+    def note_gap(self) -> None:
+        with self._transaction():
+            self._set_control("coverage_gap", 1)
+
+    def record_failure(self, scope: str) -> int:
+        if scope not in {"github", "otlp"}:
+            raise StateError("invalid_retry_scope")
+        with self._transaction():
+            count = min(4, (self._control("failures_" + scope) or 0) + 1)
+            self._set_control("failures_" + scope, count)
+            return count
+
+    def clear_failures(self, scope: str) -> None:
+        if scope not in {"github", "otlp"}:
+            raise StateError("invalid_retry_scope")
+        with self._transaction():
+            self._set_control("failures_" + scope, 0)
 
     def set_retry(self, scope: str, retry_at: datetime) -> None:
         if scope not in {"github", "otlp"}:
@@ -439,6 +513,7 @@ class State:
                 scan is None
                 or scan.incomplete
                 or scan.next_page != 0
+                or bool(self._control("coverage_gap"))
                 or bool(pending or quarantined or candidates),
             )
         except sqlite3.Error as error:
