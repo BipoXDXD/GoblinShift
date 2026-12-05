@@ -49,6 +49,10 @@ def inside_worker() -> bool:
     return _CURRENT.work is not None
 
 
+def remaining_seconds() -> float:
+    return _CURRENT.work.check() if _CURRENT.work is not None else 5.0
+
+
 class DeadlineWorker[T]:
     """One daemon and outstanding operation per client, with no waiting shutdown.
 
@@ -56,12 +60,13 @@ class DeadlineWorker[T]:
     completion after expiry is discarded. close() never waits for a stuck resolver.
     """
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, cancel: Callable[[], None] | None = None) -> None:
         self._name = name
         self._condition = threading.Condition()
         self._thread: threading.Thread | None = None
         self._work: _Work[T] | None = None
         self._closed = False
+        self._cancel = cancel
 
     @property
     def busy(self) -> bool:
@@ -90,16 +95,27 @@ class DeadlineWorker[T]:
         try:
             completed = work.done.wait(max(0.0, work.deadline - time.monotonic()))
         except BaseException:
-            work.cancelled.set()
+            with self._condition:
+                work.cancelled.set()
+                if self._work is work and self._cancel is not None:
+                    self._cancel()
             raise
         with self._condition:
             if not completed or time.monotonic() >= work.deadline:
                 work.cancelled.set()
                 work.result = None
                 work.error = None
-                raise TimeoutError("wall_deadline")
-            error, work.error = work.error, None
-            result, work.result = work.result, None
+                # A completed item must never cancel a later operation at the timeout boundary.
+                if self._work is work and self._cancel is not None:
+                    self._cancel()
+                expired = True
+                error = result = None
+            else:
+                expired = False
+                error, work.error = work.error, None
+                result, work.result = work.result, None
+        if expired:
+            raise TimeoutError("wall_deadline")
         if error is not None:
             raise error
         if result is None:
@@ -145,6 +161,8 @@ class DeadlineWorker[T]:
             if self._work is not None:
                 self._work.cancelled.set()
             self._condition.notify()
+        if self._cancel is not None:
+            self._cancel()
 
 
 def _expired(_number: int, _frame: FrameType | None) -> NoReturn:

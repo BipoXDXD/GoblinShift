@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from goblinshift.entrypoints.ci_telemetry.decoder import CHILD_PATH
 from goblinshift.entrypoints.ci_telemetry.github import (
     MAX_BODY,
     ROOT,
@@ -34,6 +35,7 @@ from goblinshift.entrypoints.ci_telemetry.state import (
 
 NOW = datetime(2026, 12, 4, tzinfo=UTC)
 RSS_LIMIT_BYTES = 42 * 1024 * 1024
+DECODE_CASES: list[dict[str, object]] = []
 
 
 def event(run: int) -> CiEvent:
@@ -53,6 +55,38 @@ def adversarial_decode() -> None:
     decoded = decode_metadata(wide)
     assert isinstance(decoded["padding"], str) and decoded["padding"][-1] == "\U0001f600"
     del decoded, wide
+    for label, symbol in (
+        ("ascii", "a"),
+        ("sparse", "😀"),
+        ("bmp", "界"),
+        ("nonbmp", "😀"),
+        ("mixed", "a😀界é"),
+    ):
+        encoded = symbol.encode()
+        count = 1 if label == "sparse" else (MAX_BODY - len(prefix) - len(suffix)) // len(encoded)
+        body = (
+            prefix
+            + b"a" * (MAX_BODY - len(prefix) - len(suffix) - count * len(encoded))
+            + encoded * count
+            + suffix
+        )
+        _decode_case(label, body)
+    for label, depth, numbers, accepted in (
+        ("depth32_tokens50000", 31, 49934, True),
+        ("depth_over", 32, 49932, False),
+        ("tokens_over", 31, 49935, False),
+    ):
+        tail = b'","items":' + b"[" * depth + b"0," * (numbers - 1) + b"0" + b"]" * depth + b"}"
+        body = prefix + b"a" * (MAX_BODY - len(prefix) - len(tail) - 4) + "😀".encode() + tail
+        _decode_case(label, body, accepted)
+    count = (MAX_BODY - len(prefix) - len(suffix)) // 2
+    _decode_case(
+        "escaped_quotes",
+        prefix
+        + b"a" * (MAX_BODY - len(prefix) - len(suffix) - 2 * count)
+        + b'\\"' * count
+        + suffix,
+    )
     decode_metadata(b'{"x":' + b"[" * 31 + b"0" + b"]" * 31 + b"}")
     decode_metadata(b'{"x":[' + b"0," * 24997 + b"0]}")
     for raw in (
@@ -66,6 +100,20 @@ def adversarial_decode() -> None:
             pass
         else:
             raise AssertionError("adversarial JSON accepted")
+
+
+def _decode_case(label: str, body: bytes, accepted: bool = True) -> None:
+    assert len(body) == MAX_BODY
+    started = time.monotonic()
+    try:
+        value = decode_metadata(body)
+    except CiError as error:
+        assert not accepted and str(error) == "json_structure_limit"
+    else:
+        assert accepted and isinstance(value, dict)
+    elapsed = time.monotonic() - started
+    DECODE_CASES.append({"case": label, "body_bytes": len(body), "seconds": elapsed})
+    assert elapsed <= 5.0
 
 
 def main() -> None:
@@ -151,6 +199,8 @@ def main() -> None:
                 assert report.candidates == DEFAULT_LIMITS.max_candidates
             assert before == (calls, exports)
             stats = state.stats()
+            # Exercise the largest response with SQLite/dedupe/candidates already at capacity.
+            adversarial_decode()
             # Exercise the largest outbox ACK and expiry of the full dedupe table too.
             state.ack(
                 [
@@ -182,7 +232,15 @@ def main() -> None:
     assert not [
         name for name in sys.modules if any(name == p or name.startswith(p + ".") for p in blocked)
     ]
+    # Verify installed source after workload without importing evidence-only tooling at startup.
+    import hashlib
+
+    source_hashes = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(CHILD_PATH.parent.glob("*.py"))
+    }
     peak_rss_bytes = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+    child_peak_rss_bytes = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024
     cgroup_peak = next(
         (
             path
@@ -195,10 +253,12 @@ def main() -> None:
         None,
     )
     assert cgroup_peak is not None, "cgroup peak accounting is required"
+    cgroup_peak_bytes = int(cgroup_peak.read_text())
     result = {
         "peak_rss_bytes": peak_rss_bytes,
+        "child_peak_rss_bytes": child_peak_rss_bytes,
         "rss_limit_bytes": RSS_LIMIT_BYTES,
-        "cgroup_peak_bytes": int(cgroup_peak.read_text()),
+        "cgroup_peak_bytes": cgroup_peak_bytes,
         "disk_peak_bytes": disk_peak,
         "disk_reserve_bytes": DISK_RESERVE_BYTES,
         "database_bytes": db.stat().st_size,
@@ -211,9 +271,13 @@ def main() -> None:
         "candidates": stats.candidates,
         "max_body_bytes": MAX_BODY,
         "isolated_imports": True,
+        "source_hashes": source_hashes,
+        "decode_cases": DECODE_CASES,
     }
     print(json.dumps(result), flush=True)
     assert peak_rss_bytes <= RSS_LIMIT_BYTES, result
+    assert 0 < child_peak_rss_bytes <= RSS_LIMIT_BYTES, result
+    assert cgroup_peak_bytes <= 64 * 1024 * 1024, result
     assert disk_peak <= DISK_RESERVE_BYTES and db.stat().st_size <= 32 * 1024 * 1024, result
 
 

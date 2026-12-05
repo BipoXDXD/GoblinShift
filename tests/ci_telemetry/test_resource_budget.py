@@ -1,5 +1,6 @@
 """Real Linux app-image gate; requires the coordinator's exclusive Docker window."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -36,6 +37,10 @@ def test_app_image_under_sidecar_limits_and_adversarial_workload(tmp_path: Path)
     volume, container, initializer = key + "-state", key + "-probe", key + "-init"
     image = os.environ.get("GS_CI_RESOURCE_IMAGE", key + ":app")
     evidence: dict[str, Any] = {"image": image, "volume": volume, "container": container}
+    expected_source = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted((ROOT / "src/goblinshift/entrypoints/ci_telemetry").glob("*.py"))
+    }
     created_volume = created_container = False
     try:
         if "GS_CI_RESOURCE_IMAGE" not in os.environ:
@@ -85,7 +90,7 @@ def test_app_image_under_sidecar_limits_and_adversarial_workload(tmp_path: Path)
                 image,
                 "python",
                 "-c",
-                f"import os; os.chown('{STATE_DIR}',10001,10001); os.chmod('{STATE_DIR}',0o700)",
+                f"import os; os.chmod('{STATE_DIR}',0o700); os.chown('{STATE_DIR}',10001,10001)",
             ]
         )
         assert init.returncode == 0, init.stderr
@@ -153,6 +158,9 @@ def test_app_image_under_sidecar_limits_and_adversarial_workload(tmp_path: Path)
         assert limits["PidsLimit"] == 32 and limits["ReadonlyRootfs"] is True
         assert details["Config"]["User"] == "10001:10001"
         assert metrics["peak_rss_bytes"] <= 42 * 1024 * 1024
+        assert 0 < metrics["child_peak_rss_bytes"] <= 42 * 1024 * 1024
+        assert metrics["cgroup_peak_bytes"] <= 64 * 1024 * 1024
+        assert metrics["source_hashes"] == expected_source
         assert metrics["disk_peak_bytes"] <= 96 * 1024 * 1024
         assert metrics["active_rounds"] == metrics["full_rounds"] == 100
         assert metrics["pending"] == 4096 and metrics["candidates"] == 256
