@@ -1,0 +1,328 @@
+"""GitHub metadata client with closed destinations and bounded decoding."""
+
+import http.client
+import json
+import re
+import ssl
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from .model import (
+    REPOSITORY,
+    REPOSITORY_ID,
+    WORKFLOW_PATH,
+    AttemptMeta,
+    CiError,
+    conclusion,
+    identifier,
+    mapping,
+    sha_value,
+    timestamp,
+)
+
+ROOT = f"/repos/{REPOSITORY}"
+MAX_BODY = 2 * 1024 * 1024
+API_VERSION = "2026-03-10"
+
+
+@dataclass(frozen=True, slots=True)
+class HttpReply:
+    status: int
+    headers: Mapping[str, str]
+    body: bytes
+
+
+class GitHubError(CiError):
+    def __init__(self, reason: str, reply: HttpReply | None = None) -> None:
+        super().__init__(reason)
+        self.reply = reply
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveredRun:
+    run_id: int
+    latest_attempt: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RunPage:
+    items: tuple[DiscoveredRun, ...]
+    total_count: int
+    has_next: bool
+
+
+@dataclass(frozen=True, slots=True)
+class JobPage:
+    items: tuple[Mapping[str, object], ...]
+    total_count: int
+    has_next: bool
+
+
+def decode_metadata(body: bytes) -> Mapping[str, object]:
+    if len(body) > MAX_BODY:
+        raise CiError("response_too_large")
+    depth = tokens = 0
+    quoted = escaped = False
+    for value in body:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif value == 92:
+                escaped = True
+            elif value == 34:
+                quoted = False
+        elif value == 34:
+            quoted = True
+        elif value in b"{}[]:,":
+            tokens += 1
+            if value in b"{[":
+                depth += 1
+            elif value in b"}]":
+                depth -= 1
+            if depth > 32 or tokens > 50000:
+                raise CiError("json_structure_limit")
+    try:
+        return mapping(json.loads(body, parse_constant=_reject_constant, object_pairs_hook=_pairs))
+    except ValueError, UnicodeError, RecursionError:
+        raise CiError("invalid_json") from None
+
+
+def _reject_constant(_value: str) -> object:
+    raise CiError("invalid_json")
+
+
+def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise CiError("invalid_json")
+        result[key] = value
+    return result
+
+
+def https_request(path: str, headers: Mapping[str, str], timeout: float) -> HttpReply:
+    connection = http.client.HTTPSConnection(
+        "api.github.com", 443, timeout=timeout, context=ssl.create_default_context()
+    )
+    try:
+        connection.request("GET", path, headers=dict(headers))
+        response = connection.getresponse()
+        body = response.read(MAX_BODY + 1)
+        if len(body) > MAX_BODY:
+            raise CiError("response_too_large")
+        allowed = {"link", "retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"}
+        safe_headers = {
+            key.lower(): val for key, val in response.getheaders() if key.lower() in allowed
+        }
+        return HttpReply(response.status, safe_headers, body)
+    except OSError, http.client.HTTPException:
+        raise GitHubError("github_transport") from None
+    finally:
+        connection.close()
+
+
+def _validate_path(path: str) -> None:
+    parsed = urlsplit(path)
+    if parsed.scheme or parsed.netloc or parsed.fragment or not path.startswith(ROOT):
+        raise CiError("invalid_api_path")
+    endpoint = parsed.path.removeprefix(ROOT)
+    query = parse_qs(parsed.query, strict_parsing=True)
+    if endpoint in {"", "/actions/workflows/ci.yml"} and not query:
+        return
+    if endpoint == "/actions/runs" and (
+        set(query) == {"branch", "event", "created", "per_page", "page"}
+        and query["branch"] == ["main"]
+        and query["event"] == ["push"]
+        and query["per_page"] == ["100"]
+        and len(query["created"]) == 1
+        and re.fullmatch(r"[0-9TZ:.-]+\.\.[0-9TZ:.-]+", query["created"][0])
+        and len(query["page"]) == 1
+        and query["page"][0].isdigit()
+        and 1 <= int(query["page"][0]) <= 10
+    ):
+        return
+    if (
+        re.fullmatch(r"/actions/runs/[1-9][0-9]{0,18}/attempts/[1-9][0-9]{0,2}", endpoint)
+        and not query
+    ):
+        return
+    if (
+        re.fullmatch(r"/actions/runs/[1-9][0-9]{0,18}/attempts/[1-9][0-9]{0,2}/jobs", endpoint)
+        and query.get("per_page") == ["100"]
+        and query.get("page") in (["1"], ["2"])
+        and set(query) == {"per_page", "page"}
+    ):
+        return
+    raise CiError("invalid_api_path")
+
+
+class GitHubClient:
+    def __init__(
+        self,
+        reserve: Callable[[], bool],
+        *,
+        token: str = "",
+        transport: Callable[[str, Mapping[str, str], float], HttpReply] = https_request,
+        workflow_id: int | None = None,
+    ) -> None:
+        if any(ord(char) < 33 or ord(char) > 126 for char in token):
+            raise CiError("invalid_token_file")
+        self.reserve = reserve
+        self.transport = transport
+        self.workflow_id = workflow_id
+        self.last_headers: Mapping[str, str] = {}
+        self._headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "goblinshift-ci-telemetry",
+            "X-GitHub-Api-Version": API_VERSION,
+        }
+        if token:
+            self._headers["Authorization"] = "Bearer " + token
+
+    def request(self, path: str) -> HttpReply:
+        _validate_path(path)
+        if not self.reserve():
+            raise GitHubError("request_budget")
+        reply = self.transport(path, self._headers, 5.0)
+        self.last_headers = reply.headers
+        if len(reply.body) > MAX_BODY:
+            raise GitHubError("response_too_large")
+        if reply.status != 200:
+            # Do not retain or expose error bodies in the exception.
+            raise GitHubError("github_http", HttpReply(reply.status, reply.headers, b""))
+        return reply
+
+    def validate_source(self) -> int:
+        repo = decode_metadata(self.request(ROOT).body)
+        if (
+            repo.get("id") != REPOSITORY_ID
+            or repo.get("default_branch") != "main"
+            or repo.get("visibility") != "public"
+            or repo.get("private") is not False
+        ):
+            raise CiError("source_changed")
+        workflow = decode_metadata(self.request(ROOT + "/actions/workflows/ci.yml").body)
+        if workflow.get("path") != WORKFLOW_PATH:
+            raise CiError("workflow_changed")
+        self.workflow_id = identifier(workflow.get("id"))
+        return self.workflow_id
+
+    def _run(self, raw: Mapping[str, object]) -> AttemptMeta:
+        if self.workflow_id is None:
+            raise CiError("source_not_validated")
+        if (
+            mapping(raw.get("repository")).get("id") != REPOSITORY_ID
+            or mapping(raw.get("head_repository")).get("id") != REPOSITORY_ID
+            or raw.get("head_branch") != "main"
+            or raw.get("event") != "push"
+            or raw.get("path") != WORKFLOW_PATH
+            or raw.get("workflow_id") != self.workflow_id
+        ):
+            raise CiError("run_context_mismatch")
+        if raw.get("status") != "completed":
+            raise CiError("run_incomplete")
+        attempt = identifier(raw.get("run_attempt"))
+        if attempt > 100:
+            raise CiError("attempt_limit")
+        return AttemptMeta(
+            REPOSITORY_ID,
+            self.workflow_id,
+            identifier(raw.get("id")),
+            attempt,
+            sha_value(raw.get("head_sha")),
+            conclusion(raw.get("conclusion")),
+            timestamp(raw.get("run_started_at")),
+        )
+
+    def runs_page(self, start: datetime, end: datetime, page: int) -> RunPage:
+        if type(page) is not int or not 1 <= page <= 10:
+            raise CiError("run_page_limit")
+        query = urlencode(
+            {
+                "branch": "main",
+                "event": "push",
+                "created": start.isoformat().replace("+00:00", "Z")
+                + ".."
+                + end.isoformat().replace("+00:00", "Z"),
+                "per_page": 100,
+                "page": page,
+            }
+        )
+        reply = self.request(ROOT + "/actions/runs?" + query)
+        payload = decode_metadata(reply.body)
+        rows = payload.get("workflow_runs")
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise CiError("invalid_run_page")
+        total = _total(payload)
+        _page_size(len(rows), page, total)
+        items: list[DiscoveredRun] = []
+        for row in rows:
+            raw = mapping(row)
+            if raw.get("path") != WORKFLOW_PATH or raw.get("status") != "completed":
+                continue
+            meta = self._run(raw)
+            created = timestamp(raw.get("created_at"))
+            if created is None or not start <= created <= end:
+                raise CiError("run_window_mismatch")
+            items.append(DiscoveredRun(meta.run_id, meta.attempt, created))
+        return RunPage(tuple(items), total, _has_next(reply, page, total))
+
+    def attempt(self, run_id: int, attempt: int) -> AttemptMeta:
+        identifier(run_id)
+        if not 1 <= identifier(attempt) <= 100:
+            raise CiError("attempt_limit")
+        raw = decode_metadata(self.request(f"{ROOT}/actions/runs/{run_id}/attempts/{attempt}").body)
+        meta = self._run(raw)
+        if meta.run_id != run_id or meta.attempt != attempt:
+            raise CiError("attempt_context_mismatch")
+        return meta
+
+    def jobs_page(self, run_id: int, attempt: int, page: int) -> JobPage:
+        identifier(run_id)
+        if not 1 <= identifier(attempt) <= 100 or type(page) is not int or page not in {1, 2}:
+            raise CiError("job_page_limit")
+        reply = self.request(
+            f"{ROOT}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}"
+        )
+        payload = decode_metadata(reply.body)
+        rows = payload.get("jobs")
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise CiError("invalid_job_page")
+        total = _total(payload)
+        _page_size(len(rows), page, total)
+        # Only metadata required for projection crosses the client boundary.
+        fields = {
+            "id",
+            "run_id",
+            "run_attempt",
+            "head_sha",
+            "head_branch",
+            "status",
+            "conclusion",
+            "name",
+            "started_at",
+            "completed_at",
+        }
+        jobs = tuple(
+            {key: value for key, value in mapping(row).items() if key in fields} for row in rows
+        )
+        return JobPage(jobs, total, _has_next(reply, page, total))
+
+
+def _total(payload: Mapping[str, object]) -> int:
+    value = payload.get("total_count")
+    if type(value) is not int or not 0 <= value <= 2**63 - 1:
+        raise CiError("invalid_total")
+    return value
+
+
+def _page_size(count: int, page: int, total: int) -> None:
+    if count != min(100, max(0, total - (page - 1) * 100)):
+        raise CiError("page_changed")
+
+
+def _has_next(reply: HttpReply, page: int, total: int) -> bool:
+    return 'rel="next"' in reply.headers.get("link", "") or page * 100 < total
