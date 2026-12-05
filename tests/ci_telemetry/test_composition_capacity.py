@@ -20,6 +20,7 @@ from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -42,6 +43,7 @@ from opentelemetry.sdk.trace.export import (
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.util.types import AttributeValue
 from testcontainers.core.container import DockerContainer
+from testcontainers.core.exceptions import ContainerStartException
 
 from goblinshift.entrypoints.api.telemetry_client import (
     ClientTelemetryBatch,
@@ -501,6 +503,7 @@ def ci_process(directory: Path, harness: CollectorHarness, image: str) -> Docker
             "ro",
         )
         .with_env("MALLOC_MMAP_THRESHOLD_", "131072")
+        .with_tmpfs_mount("/tmp", "size=16m,mode=1777")  # noqa: S108 - bounded container tmpfs.
         .with_kwargs(
             user="10001:10001",
             mem_limit="64m",
@@ -509,7 +512,6 @@ def ci_process(directory: Path, harness: CollectorHarness, image: str) -> Docker
             read_only=True,
             cap_drop=["ALL"],
             security_opt=["no-new-privileges:true"],
-            tmpfs={"/tmp": "size=16m,mode=1777"},  # noqa: S108 - production container tmpfs.
             extra_hosts={"host.docker.internal": "host-gateway"},
         )
     )
@@ -920,6 +922,7 @@ def exercise_cohort(
                     }
                     assert details["State"]["OOMKilled"] is False and details["RestartCount"] == 0
                     assert details["State"]["ExitCode"] == 0
+                    assert details["HostConfig"]["Tmpfs"] == {"/tmp": "size=16m,mode=1777"}  # noqa: S108
                     assert list(receipt["ci_runtime"]["limits"].values()) == [
                         67108864,
                         100000000,
@@ -957,8 +960,13 @@ def exercise_cohort(
             actions.append(close_watch)
         actions.append(provider.shutdown)
         if ci is not None:
-            wrapped = ci.get_wrapped_container()
-            actions.append(lambda: (directory / "ci-process.log").write_bytes(wrapped.logs()))
+
+            def save_ci_logs() -> None:
+                assert ci is not None
+                wrapped = ci.get_wrapped_container()
+                (directory / "ci-process.log").write_bytes(wrapped.logs())
+
+            actions.append(save_ci_logs)
             actions.append(ci.stop)
         receipt["offers"] = {
             name: [asdict(offer) for offer in values] for name, values in offers.items()
@@ -1022,6 +1030,54 @@ def test_context_exit_failure_cannot_publish_passed_receipt(tmp_path: Path) -> N
     saved = json.loads(target.read_text())
     assert saved["status"] == "inconclusive"
     assert saved["failure_type"] == "RuntimeError"
+
+
+def test_failed_ci_start_preserves_primary_and_still_stops(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    stopped = []
+
+    class Unstarted:
+        def start(self) -> None:
+            raise TypeError("synthetic duplicate container argument")
+
+        def get_wrapped_container(self) -> None:
+            raise ContainerStartException("Container is not started")
+
+        def stop(self) -> None:
+            stopped.append(True)
+
+    @contextmanager
+    def runtime(*_args: object, **_kwargs: object) -> Iterator[Any]:
+        wrapped = SimpleNamespace(
+            id="synthetic",
+            reload=lambda: None,
+            attrs={"HostConfig": {"Memory": 268435456, "NanoCpus": 250000000, "PidsLimit": 64}},
+        )
+        yield SimpleNamespace(
+            container=SimpleNamespace(get_wrapped_container=lambda: wrapped),
+            stream="synthetic",
+            address=("127.0.0.1", 1),
+            config={
+                "processors": {
+                    "memory_limiter": {
+                        "check_interval": "1s",
+                        "limit_mib": 180,
+                        "spike_limit_mib": 40,
+                    }
+                }
+            },
+        )
+
+    monkeypatch.setattr(__name__ + ".collector_runtime", runtime)
+    monkeypatch.setattr(__name__ + ".ci_process", lambda *_args: Unstarted())
+    directory = tmp_path / "start-failed"
+    with pytest.raises(TypeError, match="duplicate"):
+        run_cohort(directory, composed=True, base_ns=time.time_ns(), image="synthetic")
+    receipt = json.loads((directory / "receipt.json").read_text())
+    assert stopped == [True]
+    assert receipt["status"] == "inconclusive" and receipt["failure_type"] == "TypeError"
+    assert receipt["cleanup_failure_types"] == ["ContainerStartException"]
 
 
 @pytest.mark.parametrize("primary_fails", [False, True])
