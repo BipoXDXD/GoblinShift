@@ -9,6 +9,11 @@ import { z } from "zod";
 
 import type { components } from "../../src/api/schema";
 import { CATALOG_BODY } from "../../src/test/catalogBody";
+import {
+  clientTelemetryBatchSchema,
+  MAX_BATCH_BYTES,
+  type ClientTelemetryBatch,
+} from "../../src/telemetry/contract";
 import { THUMBNAIL_JPEG } from "../fixtures/files";
 import { writeArtifact } from "./artifacts";
 import { E2E } from "./env";
@@ -82,6 +87,8 @@ export interface SeededOutput {
 }
 
 export interface FakeApi {
+  /** Lotes analíticos aceitos pela sessão sintética; não são eventos de SLO. */
+  readonly clientTelemetry: readonly ClientTelemetryBatch[];
   /** Corpo de cada POST /runs aceito, na ordem. */
   readonly createdRuns: readonly RunCommand[];
   /** Nome de cada upload excluído por DELETE /uploads/{id}, na ordem. */
@@ -168,6 +175,31 @@ export async function installFakeApi(
       await fulfillProblem(route, termsRefusal.code, termsRefusal);
       return;
     }
+    if (template === "POST /telemetry/client") {
+      if (principal === null) {
+        await fulfillProblem(route, "AUTHENTICATION_REQUIRED", { status: 401 });
+      } else if (principal.via !== "session") {
+        await fulfillProblem(route, "FORBIDDEN", { status: 403 });
+      } else if ((request.postDataBuffer()?.byteLength ?? 0) > MAX_BATCH_BYTES) {
+        await fulfillProblem(route, "BODY_TOO_LARGE", { status: 413 });
+      } else {
+        let body: unknown;
+        try {
+          body = request.postDataJSON();
+        } catch {
+          await fulfillProblem(route, "VALIDATION_FAILED", { status: 422 });
+          return;
+        }
+        const parsed = clientTelemetryBatchSchema.safeParse(body);
+        if (!parsed.success) {
+          await fulfillProblem(route, "VALIDATION_FAILED", { status: 422 });
+        } else {
+          state.clientTelemetry.push(parsed.data);
+          await route.fulfill({ status: 204 });
+        }
+      }
+      return;
+    }
     if (!(await account.handle(route, principal, template))) {
       await state.handle(route, request);
     }
@@ -180,6 +212,7 @@ export async function installFakeApi(
     }
   });
   return {
+    clientTelemetry: state.clientTelemetry,
     createdRuns: state.createdRuns,
     deletedUploads: state.deletedUploads,
     unhandled: state.unhandled,
@@ -201,6 +234,7 @@ function routeTemplate(request: Request): string {
 }
 
 class FakeState {
+  readonly clientTelemetry: ClientTelemetryBatch[] = [];
   readonly uploads = new Map<string, StoredUpload>();
   readonly runs = new Map<string, StoredRun>();
   readonly createdRuns: RunCommand[] = [];
@@ -791,7 +825,7 @@ async function fulfillJson(
   await route.fulfill({
     status,
     contentType: "application/json",
-    headers,
+    headers: { "X-Request-ID": randomUUID(), ...headers },
     body: JSON.stringify(body),
   });
 }
