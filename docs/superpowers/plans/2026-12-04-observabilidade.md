@@ -125,6 +125,8 @@ As revisões das tarefas liberadas ocupam vagas depois de seus autores concluír
 
 **Conclusão:** comportamento integrado demonstra o objetivo do desenho, e as evidências apontam ao mesmo estado de código.
 
+**Subtarefa de capacidade integrada (I1).** O coordenador cede a B um ensaio adicional em `tests/ci_telemetry/test_composition_capacity.py`, com apoio de A sobre o harness e revisão independente por R. Manter os dez cenários T3 intactos. Comparar três pares seriais de controle/composição, com os mesmos 1.200 eventos principais e auxiliares SQL em 60 s. Na composição, acrescentar 3.600 observações cliente (três etapas por operação; envelope de 40 contas × 30 lotes/minuto × três eventos) e backlog de 4.096 logs CI, em 128 lotes de 32 durante até 30 s. Usar emissores/serializadores reais e declarar os limites de qualquer transporte sintético, sem apresentar esse envelope como taxa observada em produção. Separar oferta de drenagem, reconciliar IDs/links/SLIs e medir os recursos e erros nos limites vigentes. Ausência de evidência ou perda sem causa mantém o aceite inconclusivo; não autoriza redução auxiliar. Execução e revisão permanecem pendentes até os respectivos recibos.
+
 ## Task 3: gates, entrega e eventual publicação autorizada
 
 **Dono:** coordenador. **Saída:** evidências, estado de implementação e roteiro de ativação revisável.
