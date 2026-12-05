@@ -64,28 +64,32 @@ class JobPage:
 def decode_metadata(body: bytes) -> Mapping[str, object]:
     if len(body) > MAX_BODY:
         raise CiError("response_too_large")
+    try:
+        text = body.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        raise CiError("invalid_json") from None
     depth = tokens = 0
     quoted = escaped = False
-    for value in body:
+    for value in text:
         if quoted:
             if escaped:
                 escaped = False
-            elif value == 92:
+            elif value == "\\":
                 escaped = True
-            elif value == 34:
+            elif value == '"':
                 quoted = False
-        elif value == 34:
+        elif value == '"':
             quoted = True
-        elif value in b"{}[]:,":
+        elif value in "{}[]:,":
             tokens += 1
-            if value in b"{[":
+            if value in "{[":
                 depth += 1
-            elif value in b"}]":
+            elif value in "}]":
                 depth -= 1
             if depth > 32 or tokens > 50000:
                 raise CiError("json_structure_limit")
     try:
-        return mapping(json.loads(body, parse_constant=_reject_constant, object_pairs_hook=_pairs))
+        return mapping(json.loads(text, parse_constant=_reject_constant, object_pairs_hook=_pairs))
     except ValueError, UnicodeError, RecursionError:
         raise CiError("invalid_json") from None
 

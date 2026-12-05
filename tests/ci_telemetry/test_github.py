@@ -102,6 +102,32 @@ def test_string_punctuation_is_not_structure() -> None:
     assert decode_metadata(json.dumps({"safe": '{[,:]}\\"' * 10000}).encode())["safe"]
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize("limit", ["depth", "tokens"])
+def test_decoder_encoding_cannot_bypass_structure_limits(encoding: str, limit: str) -> None:
+    nested: object = 0
+    for _ in range(40):
+        nested = [nested]
+    payload = {"prefix": '"', "items": nested if limit == "depth" else [0] * 60000}
+    body = json.dumps(payload).encode(encoding)
+    assert len(body) < MAX_BODY
+    reason = "json_structure_limit" if encoding == "utf-8" else "invalid_json"
+    with pytest.raises(CiError, match=reason):
+        decode_metadata(body)
+
+
+def test_decoder_accepts_valid_utf8_with_string_punctuation() -> None:
+    payload = {"safe": 'ação: {[,:]}\\"' * 10000}
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    assert decode_metadata(body) == payload
+
+
+@pytest.mark.parametrize("body", [b'{"value":"\xff"}', b'{"value":"\xc3("}'])
+def test_decoder_rejects_invalid_utf8(body: bytes) -> None:
+    with pytest.raises(CiError, match="invalid_json"):
+        decode_metadata(body)
+
+
 def test_redirect_is_not_followed_and_error_body_not_retained() -> None:
     with pytest.raises(GitHubError) as error:
         client_for({"secret": "CANARY"}, status=302).attempt(11, 1)
