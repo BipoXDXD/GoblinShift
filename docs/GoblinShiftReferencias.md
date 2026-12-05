@@ -112,7 +112,7 @@
 | ID  | Obra e autoria                                                                                                                                                                | Aplicação no GoblinShift                                                            |
 |-----|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
 | B29 | [**Fundamentals of DevOps and Software Delivery**](https://www.oreilly.com/library/view/fundamentals-of-devops/9781098174583/) — Yevgeniy Brikman. O’Reilly.                  | CI/CD de API, workers e frontend.                                                   |
-| B30 | [**Observability Engineering**, 2ª ed.](https://www.oreilly.com/library/view/observability-engineering-2nd/9781098179915/) — Charity Majors, Liz Fong-Jones e George Miranda. | Traces, métricas e logs correlacionados de API, fila e workers, sem dados privados. |
+| B30 | [**Observability Engineering**, 2ª ed.](https://www.oreilly.com/library/view/observability-engineering-2nd/9781098179915/) — Charity Majors, Liz Fong-Jones e George Miranda, com Austin Parker. O’Reilly, junho de 2026; exemplar PDF fornecido pelo responsável, ISBN impresso 979-8-341-60841-2. | Eventos amplos e correlação (caps. 5–7), análise e feedback (8–9), SLOs (11–12), amostragem/pipelines (15–16), CI/CD (18) e frontend (19), aplicados com as restrições de privacidade e operação do projeto. |
 
 [↑ Sumário](#sumario)
 
