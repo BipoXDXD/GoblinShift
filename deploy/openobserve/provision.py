@@ -34,6 +34,15 @@ TEMPLATE_BODY = (
 TRACE_COLUMNS = tuple(
     sorted({column for slo in SLOS for column in slo.columns} | set(CAUSE_COLUMNS))
 )
+LOG_SEED_RECORD: Mapping[str, object] = {
+    "status": 200,
+    "client": "0.0.0.0",  # noqa: S104 (registro neutro de schema, não é bind de rede)
+    "path": "/livez",
+    "method": "GET",
+    "upstream_status": "200",
+    "count": 0,
+}
+LOG_COLUMNS = tuple(sorted(LOG_SEED_RECORD))
 
 
 class ProvisionError(Exception):
@@ -53,6 +62,8 @@ def provision(
         _check_destinations(alerts, destinations)
         for stream in sorted({a.stream_name for a in alerts if a.stream_type == "traces"}):
             declare_columns(api, stream, log)
+        for stream in sorted({a.stream_name for a in alerts if a.stream_type == "logs"}):
+            declare_log_columns(api, stream, log)
         _validate_queries(api, alerts)
         template = f"{prefix}notificacao"
         _log_change(log, "template", template, api.save_template(template, TEMPLATE_BODY))
@@ -91,12 +102,28 @@ def declare_columns(
     if not missing:
         return
     api.ingest_traces(stream, [_seed_span(missing)])
+    _wait_schema(api, stream, "traces", set(TRACE_COLUMNS))
+    log(f"colunas declaradas no stream {stream}: {', '.join(sorted(missing))}")
+
+
+def declare_log_columns(
+    api: OpenObserve, stream: str, log: Callable[[str], None] = lambda _line: None
+) -> None:
+    """Garante no stream de logs as colunas lidas pelos alertas da borda, com registro neutro."""
+    missing = set(LOG_COLUMNS) - api.stream_fields(stream, "logs")
+    if not missing:
+        return
+    api.ingest_logs(stream, [LOG_SEED_RECORD])
+    _wait_schema(api, stream, "logs", set(LOG_COLUMNS))
+    log(f"colunas declaradas no stream de logs {stream}: {', '.join(sorted(missing))}")
+
+
+def _wait_schema(api: OpenObserve, stream: str, stream_type: str, required: set[str]) -> None:
     deadline = time.monotonic() + SCHEMA_TIMEOUT_S
-    while not set(TRACE_COLUMNS) <= api.stream_fields(stream, "traces"):
+    while not required <= api.stream_fields(stream, stream_type):
         if time.monotonic() > deadline:
             raise ProvisionError(f"o stream {stream} não registrou as colunas da semente a tempo")
         time.sleep(SCHEMA_POLL_S)
-    log(f"colunas declaradas no stream {stream}: {', '.join(sorted(missing))}")
 
 
 def _seed_span(columns: set[str]) -> dict[str, Any]:

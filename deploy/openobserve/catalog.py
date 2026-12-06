@@ -5,9 +5,11 @@ elas são lidas, sem os comentários, e montadas com `string.Template` (`${strea
 O provisionamento (`provision.py`) só envia o que este módulo descreve.
 """
 
+import struct
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
 from string import Template
 
@@ -121,6 +123,20 @@ class Alert:
 
 
 DISK_STREAM = "system_filesystem_utilization"
+EDGE_STREAM = "edge_refusals"
+CLOUDFLARE_IPS_FILE = (
+    Path(__file__).resolve().parents[2] / "docker" / "gateway" / "sites" / "cloudflare-ips.conf"
+)
+_CLOUDFLARE_RULE_PREFIX = "remote_ip "
+_IPV4_TRUNCATED_PREFIX = 24
+_IPV6_TRUNCATED_PREFIX = 48
+_PRIVATE_CLIENT_CONDITIONS: tuple[str, ...] = (
+    "client LIKE '10.%'",
+    "(client LIKE '172.%' AND TRY_CAST(split_part(client, '.', 2) AS BIGINT) BETWEEN 16 AND 31)",
+    "client LIKE '192.168.%'",
+    "lower(client) LIKE 'fc__:%'",
+    "lower(client) LIKE 'fd__:%'",
+)
 
 # Atributos dos spans que as causas abaixo leem, com os nomes do OpenObserve ("." vira "_"); o
 # provisionamento os declara no stream junto com os dos SLOs.
@@ -401,7 +417,105 @@ SPAN_CAUSES: tuple[_SpanCause, ...] = (
 )
 
 
-def alerts(stream: str, prefix: str) -> list[Alert]:
+def cloudflare_ranges(path: Path = CLOUDFLARE_IPS_FILE) -> tuple[IPv4Network | IPv6Network, ...]:
+    """Faixas da Cloudflare lidas de `cloudflare-ips.conf`, válidas para IPs truncados."""
+    rules = [
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not rules:
+        raise ValueError(f"{path.name} sem nenhuma faixa")
+    ranges: list[IPv4Network | IPv6Network] = []
+    for rule in rules:
+        if not rule.startswith(_CLOUDFLARE_RULE_PREFIX):
+            raise ValueError(f"linha inesperada em {path.name}: {rule}")
+        network = ip_network(rule.removeprefix(_CLOUDFLARE_RULE_PREFIX).strip(), strict=True)
+        max_prefix = (
+            _IPV4_TRUNCATED_PREFIX if isinstance(network, IPv4Network) else _IPV6_TRUNCATED_PREFIX
+        )
+        if network.prefixlen > max_prefix:
+            raise ValueError(
+                f"faixa {network} mais estreita que o truncamento /{max_prefix} do log de acesso"
+            )
+        ranges.append(network)
+    return tuple(ranges)
+
+
+def cidr_sql_conditions(network: IPv4Network | IPv6Network) -> list[str]:
+    """Condições SQL sobre `client` (/24 v4, /48 v6) equivalentes à faixa `network`."""
+    if isinstance(network, IPv4Network):
+        return _ipv4_cidr_conditions(network)
+    return _ipv6_cidr_conditions(network)
+
+
+def _ipv4_cidr_conditions(network: IPv4Network) -> list[str]:
+    if network.prefixlen > _IPV4_TRUNCATED_PREFIX:
+        raise ValueError(f"faixa IPv4 mais estreita que /24: {network}")
+    a0, b0, c0, _ = network.network_address.packed
+    a1, b1, c1, _ = network.broadcast_address.packed
+    if network.prefixlen <= 8:
+        if a0 == a1:
+            return [f"client LIKE '{a0}.%'"]
+        return [f"TRY_CAST(split_part(client, '.', 1) AS BIGINT) BETWEEN {a0} AND {a1}"]
+    if network.prefixlen <= 16:
+        if b0 == b1:
+            return [f"client LIKE '{a0}.{b0}.%'"]
+        return [
+            f"(client LIKE '{a0}.%' AND TRY_CAST(split_part(client, '.', 2) AS BIGINT) "
+            f"BETWEEN {b0} AND {b1})"
+        ]
+    if c0 == c1:
+        return [f"client LIKE '{a0}.{b0}.{c0}.%'"]
+    return [
+        f"(client LIKE '{a0}.{b0}.%' AND TRY_CAST(split_part(client, '.', 3) AS BIGINT) "
+        f"BETWEEN {c0} AND {c1})"
+    ]
+
+
+def _ipv6_cidr_conditions(network: IPv6Network) -> list[str]:
+    if network.prefixlen > _IPV6_TRUNCATED_PREFIX:
+        raise ValueError(f"faixa IPv6 mais estreita que /48: {network}")
+    h1_start, h2_start, h3_start = struct.unpack("!HHH", network.network_address.packed[:6])
+    h1_end, h2_end, h3_end = struct.unpack("!HHH", network.broadcast_address.packed[:6])
+    if network.prefixlen <= 16:
+        return [
+            "(lower(client) LIKE '0:%' OR client = '::')"
+            if h1 == 0
+            else f"lower(client) LIKE '{h1:x}:%'"
+            for h1 in range(h1_start, h1_end + 1)
+        ]
+    if network.prefixlen <= 32:
+        return [
+            f"(lower(client) LIKE '{h1_start:x}:0:%' OR lower(client) LIKE '{h1_start:x}::%')"
+            if h2 == 0
+            else f"lower(client) LIKE '{h1_start:x}:{h2:x}:%'"
+            for h2 in range(h2_start, h2_end + 1)
+        ]
+    conditions: list[str] = []
+    for h3 in range(h3_start, h3_end + 1):
+        if h3 == 0 and h2_start == 0:
+            conditions.append(
+                f"(lower(client) LIKE '{h1_start:x}:0:0:%' OR lower(client) LIKE '{h1_start:x}::%')"
+            )
+        elif h3 == 0:
+            conditions.append(
+                f"(lower(client) LIKE '{h1_start:x}:{h2_start:x}:0:%' "
+                f"OR lower(client) LIKE '{h1_start:x}:{h2_start:x}::%')"
+            )
+        else:
+            conditions.append(f"lower(client) LIKE '{h1_start:x}:{h2_start:x}:{h3:x}:%'")
+    return conditions
+
+
+def _client_ranges_sql(cloudflare_ips_path: Path = CLOUDFLARE_IPS_FILE) -> str:
+    conditions = list(_PRIVATE_CLIENT_CONDITIONS)
+    for network in cloudflare_ranges(cloudflare_ips_path):
+        conditions.extend(cidr_sql_conditions(network))
+    return "\n    OR ".join(conditions)
+
+
+def alerts(stream: str, prefix: str, edge_stream: str = EDGE_STREAM) -> list[Alert]:
     """Todos os alertas: queima por SLO e nível, causas, ausência de telemetria e o heartbeat."""
     return [
         *(
@@ -438,6 +552,40 @@ def alerts(stream: str, prefix: str) -> list[Alert]:
             destination=DestinationKey.URGENT,
         ),
         *(_span_alert(cause, stream, prefix) for cause in SPAN_CAUSES),
+        Alert(
+            name=f"{prefix}causa-borda-sem-ip-real",
+            description=(
+                "Recusas 429 da borda com IP privado ou faixa da Cloudflare nos últimos 10 min: "
+                "a chave do limite colapsou no Nginx (set_real_ip_from) ou no gateway "
+                "(cloudflare-ips.conf). Veja o runbook em deploy/openobserve/README.md."
+            ),
+            stream_type="logs",
+            stream_name=edge_stream,
+            sql=_render(
+                "causa-borda-sem-ip-real.sql",
+                stream=edge_stream,
+                client_ranges=_client_ranges_sql(),
+            ),
+            period_minutes=10,
+            frequency_minutes=5,
+            silence_minutes=60,
+            destination=DestinationKey.URGENT,
+        ),
+        Alert(
+            name=f"{prefix}causa-borda-limitando",
+            description=(
+                "Cinco clientes distintos ou mais recusados com 429 pela borda em pelo menos 3 "
+                "dos últimos 10 min: confira primeiro se os clientes são faixas da Cloudflare "
+                "antes de revisar as zonas do Nginx. Veja o runbook."
+            ),
+            stream_type="logs",
+            stream_name=edge_stream,
+            sql=_render("causa-borda-limitando.sql", stream=edge_stream),
+            period_minutes=10,
+            frequency_minutes=5,
+            silence_minutes=180,
+            destination=DestinationKey.WARNING,
+        ),
         Alert(
             name=f"{prefix}heartbeat",
             description="Heartbeat dos alertas: pinga o healthchecks.io a cada hora.",

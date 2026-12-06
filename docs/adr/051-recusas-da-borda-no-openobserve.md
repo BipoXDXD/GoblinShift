@@ -1,6 +1,6 @@
 # ADR 051. Recusas da borda (429 do Nginx) no OpenObserve
 
-- **Estado:** proposto (2026-11-10). Decisão do dono: a alternativa recomendada muda o template do Nginx, a configuração do Collector e `deploy/coolify/infra.json`, que são produção. Este ADR não altera código nem configuração.
+- **Estado:** aceito (C1, 2026-12-06). Implementado com o Collector em `172.30.0.250` na rede `goblinshift_internal` (sub-rede `172.30.0.0/24` verificada na VPS), pipeline `logs/edge` (`udplog/edge` → `logdedup/edge` → `otlphttp/openobserve_edge` no stream `edge_refusals`), semeadura de schema de streams `logs` em `deploy/openobserve/provision.py` e os alertas `gs-causa-borda-sem-ip-real` e `gs-causa-borda-limitando`.
 - **Plano:** [3.7](../GoblinShiftPlan.md#s3-7) (sinais, SLOs e alertas) e [3.8](../GoblinShiftPlan.md#s3-8) (deploy e VPS)
 - **Relacionado:** [ADR 041](041-ip-do-cliente-atras-da-cloudflare.md) (IP real do cliente e chave do limite), [ADR 048](048-limite-por-ip-na-borda-da-app-e-error-log-em-crit.md) (zonas `limit_req` e teto do uvicorn), [ADR 050](050-sondas-de-saude-sob-o-teto-de-concorrencia.md) (sondas sob o teto), PR #240 (alerta `gs-causa-api-saturada`), lacuna L4 da frente 5f
 
@@ -45,9 +45,9 @@ No log de acesso (`access-log.conf.template`, formato `privacy`), a linha da rec
 | **G. Métrica do Nginx ou do uvicorn** | Métrica é barata de armazenar e de consultar | O uvicorn não expõe métricas, e o 503 já é contado pelo log (F). O `stub_status` do Nginx OSS não conta por status. Por status, só com o módulo VTS ou o NGINX Plus, ou seja, imagem própria do Nginx |
 | **H. Contar as recusas da borda como eventos ruins nos SLOs** | O SLO deixaria de ficar verde com usuários recusados | Contraria 3.7: recusa de política é o serviço se protegendo e não gasta orçamento. Um cliente abusivo esgotaria o orçamento de todos e congelaria as fatias pela política de orçamento. O sinal certo é de causa, não de sintoma |
 
-## Decisão (proposta)
+## Decisão (aceita: C1)
 
-**Recomendação: C, antes de abrir o cadastro (fatia 8). Até lá, A.** O 503 do teto fica como está: o alerta de causa do PR #240 já o cobre, e as recusas continuam fora dos SLOs.
+**Escolha: C1, com o Collector em `172.30.0.250` na rede `goblinshift_internal` (`172.30.0.0/24` verificada na VPS).** O 503 do teto fica como está: o alerta de causa do PR #240 já o cobre, e as recusas continuam fora dos SLOs.
 
 A forma proposta de C:
 
