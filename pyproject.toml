@@ -30,6 +30,7 @@ dependencies = [
 ]
 
 [project.scripts]
+gs = "goblinshift.entrypoints.cli:main"
 gs-admin = "goblinshift.entrypoints.admin_cli:main"
 gs-csv-janitor = "goblinshift.entrypoints.csv_janitor_cli:main"
 gs-export-openapi = "goblinshift.entrypoints.openapi_export:main"

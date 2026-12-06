@@ -197,6 +197,21 @@ Segredos nunca entram no repositório: os de desenvolvimento ficam em `.secrets/
 
 Dependências e código também passam por análise própria, fora do `ci.yml` e do gate da release ([ADR 042](docs/adr/042-auditoria-de-dependencias-e-codeql-fora-do-gate.md)): o `pip-audit` lê o `uv.lock` inteiro e o CodeQL analisa Python e TypeScript, em todo PR e toda semana. No merge, os dois são obrigatórios pelo ruleset da `main` ([ADR 044](docs/adr/044-auditoria-e-codeql-obrigatorios-no-merge.md)).
 
+## CLI pública (`gs`)
+
+A CLI `gs` conversa com a API `/api/v1` via HTTP usando `GS_API_KEY` (obrigatória para `run`, `status`, `download` e `reuse`) e `GS_API_URL` (padrão `https://goblinshift.dev`):
+
+```bash
+export GS_API_KEY="gsk_..."
+uv run gs recipes
+uv run gs run image-forge foto.jpg --param fit=contain --param max_width=1600 --wait --out saida/
+uv run gs status <run_id>
+uv run gs download <run_id> --out saida/ --all
+uv run gs reuse <artifact_id> --filename entrada-nova.jpg
+```
+
+Use `--json` em `recipes`, `run`, `status` ou `reuse` para saída estruturada.
+
 ## CSV Janitor pela linha de comando
 
 A receita de tabelas ([1.3](docs/GoblinShiftPlan.md#s1-3)) é uma biblioteca pura em `goblinshift.processing.csv_janitor`, só com a biblioteca padrão. A CLI chama a mesma função que o executor vai chamar:
