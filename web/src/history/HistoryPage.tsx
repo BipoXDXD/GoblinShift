@@ -58,7 +58,7 @@ export function HistoryPage({ now }: HistoryPageProps): ReactElement {
   // então o início do período não pode andar enquanto a lista está aberta.
   const [anchorMs] = useState(now);
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6 md:gap-8">
       <FocusHeading focusKey={filtersToSearchParams(filters).toString()}>{T.title}</FocusHeading>
       <HistoryResults
         query={toRunListQuery(filters, anchorMs)}
@@ -193,18 +193,16 @@ function HistoryResults({
             <FailureNotice error={runs.error} />
           )}
           {runs.hasNextPage && (
-            <div className="flex flex-col sm:items-start">
-              <Button
-                type="button"
-                variant="secondary"
-                aria-disabled={runs.isFetchingNextPage}
-                onClick={() => {
-                  void loadMore();
-                }}
-              >
-                {T.loadMore}
-              </Button>
-            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              aria-disabled={runs.isFetchingNextPage}
+              onClick={() => {
+                void loadMore();
+              }}
+            >
+              {T.loadMore}
+            </Button>
           )}
         </div>
       )}
