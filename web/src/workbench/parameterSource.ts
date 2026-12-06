@@ -7,10 +7,11 @@ import { formatDateTime } from "../format";
 import { getPreset, PRESETS_QUERY_KEY, type Preset } from "../presets/api";
 import { getRun } from "../runs/api";
 import { TEXT } from "../text";
+import type { WorkbenchDraft } from "./draft";
 
-/** De onde vêm os parâmetros iniciais da Bancada, pela URL: um preset ou uma execução. */
+/** De onde vêm os parâmetros iniciais da Bancada: preset, execução ou rascunho pós-401. */
 export interface SourceRef {
-  readonly kind: "preset" | "run";
+  readonly kind: "preset" | "run" | "draft";
   readonly id: string;
 }
 
@@ -57,20 +58,33 @@ export function sourceFromSearch(search: URLSearchParams): SourceRef | null {
  */
 export function useParameterSource(ref: SourceRef | null): UseQueryResult<ParameterSource> {
   const client = useApiClient();
+  const queryRef = ref !== null && ref.kind !== "draft" ? ref : null;
   return useQuery({
-    queryKey: ref?.kind === "preset" ? presetSourceKey(ref.id) : ["runs", ref?.id, "source"],
+    queryKey:
+      queryRef?.kind === "preset" ? presetSourceKey(queryRef.id) : ["runs", queryRef?.id, "source"],
     queryFn: async ({ signal }): Promise<ParameterSource> => {
-      if (ref === null) {
+      if (queryRef === null) {
         throw new Error("origem ausente: a consulta só roda com uma");
       }
-      return ref.kind === "preset"
-        ? presetSource(await getPreset(client, ref.id, signal))
-        : runSource((await getRun(client, ref.id, signal)).data);
+      return queryRef.kind === "preset"
+        ? presetSource(await getPreset(client, queryRef.id, signal))
+        : runSource((await getRun(client, queryRef.id, signal)).data);
     },
-    enabled: ref !== null,
+    enabled: queryRef !== null,
     retry: false,
     gcTime: 0,
   });
+}
+
+export function draftSource(draft: WorkbenchDraft): ParameterSource {
+  return {
+    recipeId: draft.recipeId,
+    recipeVersion: Number(draft.recipeVersion),
+    stored: draft.stored,
+    loadedNotice: TEXT.workbench.draftRestored,
+    wrongRecipeNotice: "",
+    preset: null,
+  };
 }
 
 function presetSourceKey(id: string): readonly unknown[] {

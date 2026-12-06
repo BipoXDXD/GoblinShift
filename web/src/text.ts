@@ -338,6 +338,8 @@ export const TEXT = {
       fileTooLarge: (name: string, size: string, max: string) =>
         `${name} tem ${size}; o máximo por arquivo nesta receita é ${max}.`,
     },
+    waitingConnection: "Esperando a conexão. A execução começa quando a internet voltar.",
+    draftRestored: "Seus ajustes voltaram. Os arquivos precisam ser enviados de novo.",
   },
   run: {
     title: "Execução",

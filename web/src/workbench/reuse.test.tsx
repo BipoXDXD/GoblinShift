@@ -1,6 +1,6 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 
 import { appRoutes, preloadRoutes } from "../test/appRoutes";
 import { catalogHandler } from "../test/catalog";
@@ -15,6 +15,7 @@ import {
 import { presetBody, PRESET_ID } from "../test/presets";
 import { renderRoutes } from "../test/renderRoutes";
 import { TEXT } from "../text";
+import { DRAFT_TTL_MS, saveDraft } from "./draft";
 
 await preloadRoutes(
   "/bancada/csv-janitor",
@@ -234,5 +235,201 @@ describe("Bancada aberta pela execução (reutilizar parâmetros)", () => {
     expect(screen.getByRole("textbox", { name: "Faixa de áudio" })).toHaveValue("1");
     expect(screen.getByRole("radio", { name: "Três, em 10%, 50% e 90% da duração" })).toBeChecked();
     expect(screen.getByRole("textbox", { name: "Fim do trecho" })).toHaveValue("");
+  });
+});
+
+describe("Bancada: rascunho pós-401", () => {
+  afterEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  function setupSubmit(runs: () => Response, path = "/bancada/csv-janitor") {
+    const api = fakeApi({
+      "GET /api/v1/catalog": catalogHandler(),
+      "POST /api/v1/uploads": () =>
+        jsonResponse(
+          {
+            items: [
+              {
+                id: "0b9f6c1e-3a2d-4e5f-8a7b-6c5d4e3f2a1b",
+                name: "sigilo.csv",
+                size: 8,
+                state: "created",
+                expires_at: "2026-10-15T12:00:00Z",
+                content: {
+                  method: "PUT",
+                  url: "/api/v1/uploads/0b9f6c1e-3a2d-4e5f-8a7b-6c5d4e3f2a1b/content",
+                  headers: { "Content-Type": "application/octet-stream" },
+                },
+              },
+            ],
+          },
+          201,
+        ),
+      "PUT /api/v1/uploads/0b9f6c1e-3a2d-4e5f-8a7b-6c5d4e3f2a1b/content": () =>
+        jsonResponse({
+          id: "0b9f6c1e-3a2d-4e5f-8a7b-6c5d4e3f2a1b",
+          state: "ready",
+          size: 8,
+          sha256: "0".repeat(64),
+        }),
+      [`GET /api/v1/presets/${PRESET_ID}`]: () => jsonResponse(presetBody()),
+      [`GET /api/v1/runs/${RUN_ID}`]: () =>
+        jsonResponse(runBody({ status: "succeeded", parameters: PARAMETERS })),
+      "POST /api/v1/runs": runs,
+    });
+    const view = renderRoutes({ routes: appRoutes(api.client), path, client: api.client });
+    return { ...view, api, user: userEvent.setup() };
+  }
+
+  it("401 ao processar guarda o rascunho e a volta o restaura com o aviso", async () => {
+    const first = setupSubmit(() => problemResponse(401, "AUTHENTICATION_REQUIRED"));
+    await first.user.upload(await screen.findByLabelText("Escolher arquivos"), [
+      new File(["a,b\n1,2\n"], "sigilo.csv", { type: "text/csv" }),
+    ]);
+    await screen.findByText("Enviado");
+    await first.user.selectOptions(
+      screen.getByRole("combobox", { name: "Delimitador dos arquivos de saída" }),
+      ";",
+    );
+
+    await first.user.click(screen.getByRole("button", { name: "Executar" }));
+
+    await screen.findByRole("region", { name: "Entre para continuar" });
+    const rawDraft = window.sessionStorage.getItem("gs-rascunho:csv-janitor");
+    expect(rawDraft).not.toBeNull();
+    expect(rawDraft).not.toContain("sigilo.csv");
+    expect(rawDraft).not.toContain("0b9f6c1e-3a2d-4e5f-8a7b-6c5d4e3f2a1b");
+    first.unmount();
+
+    setupSubmit(() => problemResponse(500, "INTERNAL_ERROR"));
+
+    expect(await screen.findByText(TEXT.workbench.draftRestored)).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Delimitador dos arquivos de saída" })).toHaveValue(
+      ";",
+    );
+    expect(window.sessionStorage.getItem("gs-rascunho:csv-janitor")).toBeNull();
+  });
+
+  it("401 com REAUTH_REQUIRED também guarda o rascunho e a volta o restaura", async () => {
+    const first = setupSubmit(() => problemResponse(401, "REAUTH_REQUIRED"));
+    await first.user.upload(await screen.findByLabelText("Escolher arquivos"), [
+      new File(["a,b\n1,2\n"], "sigilo.csv", { type: "text/csv" }),
+    ]);
+    await screen.findByText("Enviado");
+    await first.user.selectOptions(
+      screen.getByRole("combobox", { name: "Delimitador dos arquivos de saída" }),
+      ";",
+    );
+
+    await first.user.click(screen.getByRole("button", { name: "Executar" }));
+    await screen.findByRole("region", { name: "Entre de novo para confirmar" });
+    expect(window.sessionStorage.getItem("gs-rascunho:csv-janitor")).not.toBeNull();
+    first.unmount();
+
+    setupSubmit(() => problemResponse(500, "INTERNAL_ERROR"));
+
+    expect(await screen.findByText(TEXT.workbench.draftRestored)).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Delimitador dos arquivos de saída" })).toHaveValue(
+      ";",
+    );
+  });
+
+  it("rascunho de outra receita não entra", async () => {
+    saveDraft(() => window.sessionStorage, {
+      recipeId: "csv-janitor",
+      recipeVersion: "2",
+      stored: { kind: "kept", parameters: { output_delimiter: ";" } },
+      savedAtMs: Date.now(),
+    });
+
+    setupSubmit(() => problemResponse(500, "INTERNAL_ERROR"), "/bancada/image-forge");
+
+    await screen.findByLabelText("Escolher arquivos");
+    expect(screen.queryByText(TEXT.workbench.draftRestored)).toBeNull();
+    expect(window.sessionStorage.getItem("gs-rascunho:csv-janitor")).not.toBeNull();
+  });
+
+  it("rascunho expirado ou de outra versão não entra e é apagado", async () => {
+    saveDraft(() => window.sessionStorage, {
+      recipeId: "csv-janitor",
+      recipeVersion: "2",
+      stored: { kind: "kept", parameters: { output_delimiter: ";" } },
+      savedAtMs: Date.now() - DRAFT_TTL_MS - 1_000,
+    });
+
+    const expired = setupSubmit(() => problemResponse(500, "INTERNAL_ERROR"));
+    await screen.findByLabelText("Escolher arquivos");
+    expect(screen.queryByText(TEXT.workbench.draftRestored)).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Delimitador dos arquivos de saída" })).toHaveValue(
+      ",",
+    );
+    expect(window.sessionStorage.getItem("gs-rascunho:csv-janitor")).toBeNull();
+    expired.unmount();
+
+    saveDraft(() => window.sessionStorage, {
+      recipeId: "csv-janitor",
+      recipeVersion: "1",
+      stored: { kind: "kept", parameters: { output_delimiter: ";" } },
+      savedAtMs: Date.now(),
+    });
+
+    setupSubmit(() => problemResponse(500, "INTERNAL_ERROR"));
+    await screen.findByLabelText("Escolher arquivos");
+    expect(screen.queryByText(TEXT.workbench.draftRestored)).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Delimitador dos arquivos de saída" })).toHaveValue(
+      ",",
+    );
+    expect(window.sessionStorage.getItem("gs-rascunho:csv-janitor")).toBeNull();
+  });
+
+  it("preset na URL vence o rascunho e apaga o salvo", async () => {
+    saveDraft(() => window.sessionStorage, {
+      recipeId: "csv-janitor",
+      recipeVersion: "2",
+      stored: { kind: "kept", parameters: { output_delimiter: "\t" } },
+      savedAtMs: Date.now(),
+    });
+
+    setupSubmit(
+      () => problemResponse(500, "INTERNAL_ERROR"),
+      `/bancada/csv-janitor?preset=${PRESET_ID}`,
+    );
+
+    expect(await screen.findByText(/^Parâmetros do preset Clientes do mês\./)).toBeVisible();
+    expect(screen.getByLabelText("Delimitador dos arquivos de saída")).toHaveValue(";");
+    expect(screen.queryByText(TEXT.workbench.draftRestored)).toBeNull();
+    await act(() => Promise.resolve());
+    expect(window.sessionStorage.getItem("gs-rascunho:csv-janitor")).toBeNull();
+  });
+
+  it("401 no PDF Press em select guarda operação sem persistir upload_id ou nome de arquivo", async () => {
+    const view = setupSubmit(
+      () => problemResponse(401, "AUTHENTICATION_REQUIRED"),
+      "/bancada/pdf-press",
+    );
+    await view.user.upload(await screen.findByLabelText("Escolher arquivos"), [
+      new File(["%PDF-1.4\n"], "sigilo.pdf", { type: "application/pdf" }),
+    ]);
+    await screen.findByText("Enviado");
+    await view.user.selectOptions(
+      screen.getByRole("combobox", { name: "O que fazer com os PDFs" }),
+      "select",
+    );
+    await view.user.click(screen.getByRole("button", { name: "Adicionar item" }));
+    await view.user.selectOptions(
+      screen.getByRole("combobox", { name: "PDF do item 1" }),
+      "sigilo.pdf",
+    );
+    await view.user.type(screen.getByRole("textbox", { name: "Páginas do item 1" }), "1");
+
+    await view.user.click(screen.getByRole("button", { name: "Executar" }));
+
+    await screen.findByRole("region", { name: "Entre para continuar" });
+    const rawDraft = window.sessionStorage.getItem("gs-rascunho:pdf-press");
+    expect(rawDraft).not.toBeNull();
+    expect(rawDraft).not.toContain("sigilo.pdf");
+    expect(rawDraft).not.toContain("0b9f6c1e-3a2d-4e5f-8a7b-6c5d4e3f2a1b");
+    expect(rawDraft).toContain('"operation":"select"');
   });
 });

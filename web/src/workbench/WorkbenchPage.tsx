@@ -24,7 +24,9 @@ import {
 import type { RecipeId } from "../recipes/types";
 import { TEXT } from "../text";
 import type { UploadServices } from "../upload/useUploadBatch";
+import { peekDraft, takeDraft, type WorkbenchDraft } from "./draft";
 import {
+  draftSource,
   sourceFromSearch,
   useParameterSource,
   type ParameterSource,
@@ -91,6 +93,10 @@ interface CatalogGateProps {
  * tivesse o seu, o `h1` remontaria quando o catálogo chega e o FocusHeading tomaria o foco de quem
  * já estivesse usando a página (o seletor de tema, por exemplo).
  */
+function sessionDraftStorage(): Storage {
+  return window.sessionStorage;
+}
+
 function CatalogGate({
   recipe,
   source,
@@ -101,12 +107,28 @@ function CatalogGate({
 }: CatalogGateProps): ReactElement {
   const client = useApiClient();
   const loaded = useParameterSource(source);
+  const [restoredDraft] = useState<WorkbenchDraft | null>(() =>
+    source === null
+      ? peekDraft(sessionDraftStorage, {
+          recipeId: recipe.id,
+          recipeVersion: String(recipe.version),
+          nowMs: Date.now(),
+        })
+      : null,
+  );
+  useEffect(() => {
+    // Apaga sempre qualquer rascunho ao entrar (com ou sem ?preset=/?execucao=), fora do render
+    // para que o StrictMode não descarte o rascunho antes da montagem.
+    takeDraft(sessionDraftStorage, recipe.id, String(recipe.version), Date.now());
+  }, [recipe.id, recipe.version]);
   const catalog = useQuery({
     queryKey: CATALOG_QUERY_KEY,
     queryFn: ({ signal }) => getCatalog(client, signal),
     // Muda só com um deploy; o navegador revalida pelo ETag a cada carga da página.
     staleTime: Infinity,
   });
+  const effectiveSource: SourceRef | null =
+    source ?? (restoredDraft === null ? null : { kind: "draft", id: recipe.id });
   const { announcement, body } = gateBody({
     recipe,
     source,
@@ -116,9 +138,10 @@ function CatalogGate({
     onSampleRequested,
     catalog,
     loaded,
+    restoredDraft,
   });
   return (
-    <SourceAnnouncer source={source} message={announcement}>
+    <SourceAnnouncer source={effectiveSource} message={announcement}>
       <div className="flex flex-col gap-8">
         <WorkbenchHeader title={TEXT.workbench.title(recipe.title)} />
         {body}
@@ -130,6 +153,7 @@ function CatalogGate({
 interface GateBodyInput extends CatalogGateProps {
   readonly catalog: UseQueryResult<Catalog>;
   readonly loaded: UseQueryResult<ParameterSource>;
+  readonly restoredDraft: WorkbenchDraft | null;
 }
 
 /** O que vai abaixo do título: carregando, falha da receita ou a Bancada, e o aviso a anunciar. */
@@ -142,6 +166,7 @@ function gateBody({
   onSampleRequested,
   catalog,
   loaded,
+  restoredDraft,
 }: GateBodyInput): {
   readonly announcement: string | null;
   readonly body: ReactNode;
@@ -175,15 +200,22 @@ function gateBody({
       ),
     };
   }
+  const hasOrigin = source !== null || restoredDraft !== null;
+  const activeSource =
+    source !== null
+      ? (loaded.data ?? null)
+      : restoredDraft === null
+        ? null
+        : draftSource(restoredDraft);
   const prefilled =
-    source === null || version === null
+    !hasOrigin || version === null
       ? { form, notice: null, announcement: null, preset: null }
       : prefilledForm({
           recipe,
           version,
           fallback: form,
-          source: loaded.data ?? null,
-          error: loaded.error,
+          source: activeSource,
+          error: source === null ? null : loaded.error,
         });
   return {
     announcement: prefilled.announcement,
@@ -272,7 +304,9 @@ function prefilledForm({ recipe, version, fallback, source, error }: PrefillSour
   const olderVersion = source.recipeVersion !== recipe.version;
   const sameRecipe = acceptsSource(recipe, source);
   if (!sameRecipe) {
-    return withNotice(fallback, source.wrongRecipeNotice);
+    return source.wrongRecipeNotice === ""
+      ? { form: fallback, notice: null, announcement: null, preset: null }
+      : withNotice(fallback, source.wrongRecipeNotice);
   }
   if (source.stored.kind === "gone") {
     return withNotice(fallback, source.stored.notice);
@@ -283,7 +317,9 @@ function prefilledForm({ recipe, version, fallback, source, error }: PrefillSour
     defaults: { ...version.defaults, ...reusable.parameters },
   });
   if (form === null) {
-    return withNotice(fallback, source.wrongRecipeNotice);
+    return source.wrongRecipeNotice === ""
+      ? { form: fallback, notice: null, announcement: null, preset: null }
+      : withNotice(fallback, source.wrongRecipeNotice);
   }
   const notices = [
     source.loadedNotice,
