@@ -56,6 +56,7 @@ import { DownloadFailureNotice } from "./DownloadFailureNotice";
 import { isTerminalStatus } from "./polling";
 import { ResultPreview } from "./preview/ResultPreview";
 import { ResultsAvailability } from "./ResultsAvailability";
+import { ReuseArtifactMenu } from "./ReuseArtifactMenu";
 import { RunItems } from "./RunItems";
 import { useRunPolling } from "./useRunPolling";
 
@@ -174,6 +175,7 @@ function RunView({
       {run !== undefined && SUCCEEDED.has(run.status) && (
         <RunResults
           runId={run.id}
+          recipeId={run.recipe_id}
           now={now}
           downloadFailure={downloadFailure}
           onDownload={dismissDownloadFailure}
@@ -320,6 +322,7 @@ function flavorOf(status: RunStatus): string | null {
 
 interface RunResultsProps {
   readonly runId: string;
+  readonly recipeId: string;
   readonly now: () => number;
   /** Falha do download que voltou à tela, mostrada acima da lista; some ao baixar de novo. */
   readonly downloadFailure: DownloadFailureCode | null;
@@ -330,7 +333,13 @@ interface ObservedResultsResponse extends ApiResponse<RunResultsData> {
   readonly telemetryGeneration: number | null;
 }
 
-function RunResults({ runId, now, downloadFailure, onDownload }: RunResultsProps): ReactElement {
+function RunResults({
+  runId,
+  recipeId,
+  now,
+  downloadFailure,
+  onDownload,
+}: RunResultsProps): ReactElement {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const telemetry = useClientTelemetry();
@@ -416,7 +425,7 @@ function RunResults({ runId, now, downloadFailure, onDownload }: RunResultsProps
             nowMs={nowMs}
             onDeleted={() => heading.current?.focus()}
           >
-            <ResultFiles results={results.data} onDownload={download} />
+            <ResultFiles results={results.data} recipeId={recipeId} onDownload={download} />
           </ResultsAvailability>
         </>
       )}
@@ -431,9 +440,11 @@ function RunResults({ runId, now, downloadFailure, onDownload }: RunResultsProps
  */
 function ResultFiles({
   results,
+  recipeId,
   onDownload,
 }: {
   readonly results: RunResultsData;
+  readonly recipeId: string;
   readonly onDownload: () => void;
 }): ReactElement {
   if (!results.published || results.artifacts.length === 0) {
@@ -444,11 +455,15 @@ function ResultFiles({
     );
   }
   const packages = results.artifacts.filter((artifact) => artifact.role === "package");
-  // O preview não é um resultado a baixar: aparece junto da saída de que deriva (ADR 037).
+  // Previews (saída e entrada) não são downloads: aparecem junto da saída de que derivam (ADR 037, D18).
   const others = results.artifacts.filter(
-    (artifact) => artifact.role !== "package" && artifact.role !== "preview",
+    (artifact) =>
+      artifact.role !== "package" &&
+      artifact.role !== "preview" &&
+      artifact.role !== "source_preview",
   );
-  const previews = previewsBySource(results.artifacts);
+  const previews = artifactsBySource(results.artifacts, "preview");
+  const sourcePreviews = artifactsBySource(results.artifacts, "source_preview");
   return (
     <div className="flex flex-col gap-6">
       {packages.map((artifact) => {
@@ -481,29 +496,39 @@ function ResultFiles({
             {others.map((artifact) => {
               const reason = unavailableReason(artifact.availability, results.expires_at);
               const preview = previews.get(artifact.artifact_id);
+              const sourcePreview = sourcePreviews.get(artifact.artifact_id);
               return (
                 <li key={artifact.artifact_id} className="flex flex-col gap-3">
-                  <span className="flex flex-wrap items-baseline gap-x-2">
-                    {reason === null ? (
-                      <>
-                        <a
-                          href={artifactDownloadPath(artifact.artifact_id)}
-                          onClick={onDownload}
-                          className="inline-flex min-h-11 items-center font-mono text-sm wrap-anywhere"
-                        >
-                          {T.results.download(artifact.file_name)}
-                        </a>
-                        <span className="text-sm text-fg-muted">
-                          ({T.results.roles[artifact.role]})
-                        </span>
-                      </>
-                    ) : (
-                      <UnavailableFile reference={artifact} reason={reason} />
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      {reason === null ? (
+                        <>
+                          <a
+                            href={artifactDownloadPath(artifact.artifact_id)}
+                            onClick={onDownload}
+                            className="inline-flex min-h-11 items-center font-mono text-sm wrap-anywhere"
+                          >
+                            {T.results.download(artifact.file_name)}
+                          </a>
+                          <span className="text-sm text-fg-muted">
+                            ({T.results.roles[artifact.role]})
+                          </span>
+                        </>
+                      ) : (
+                        <UnavailableFile reference={artifact} reason={reason} />
+                      )}
+                    </span>
+                    {reason === null && artifact.role === "output" && (
+                      <ReuseArtifactMenu artifact={artifact} currentRecipeId={recipeId} />
                     )}
-                  </span>
+                  </div>
                   {/* Saída indisponível já diz o motivo; o preview dela só o repetiria. */}
                   {reason === null && preview !== undefined && (
-                    <ResultPreview source={artifact} preview={preview} />
+                    <ResultPreview
+                      source={artifact}
+                      preview={preview}
+                      sourcePreview={sourcePreview}
+                    />
                   )}
                 </li>
               );
@@ -515,18 +540,19 @@ function ResultFiles({
   );
 }
 
-/** O primeiro preview de cada saída, pelo id dela; os demais papéis não têm origem. */
-function previewsBySource(
+/** O primeiro artefato derivado (`preview` ou `source_preview`) de cada saída, pelo id dela. */
+function artifactsBySource(
   artifacts: readonly ResultReference[],
+  role: "preview" | "source_preview",
 ): ReadonlyMap<string, ResultReference> {
-  const previews = new Map<string, ResultReference>();
+  const bySource = new Map<string, ResultReference>();
   for (const artifact of artifacts) {
     const source = artifact.source_artifact_id;
-    if (artifact.role === "preview" && source !== null && !previews.has(source)) {
-      previews.set(source, artifact);
+    if (artifact.role === role && source !== null && !bySource.has(source)) {
+      bySource.set(source, artifact);
     }
   }
-  return previews;
+  return bySource;
 }
 
 interface UnavailableFileProps {
