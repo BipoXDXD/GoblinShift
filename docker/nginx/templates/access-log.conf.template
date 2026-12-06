@@ -27,3 +27,10 @@ log_format privacy escape=json
     '"path":"$uri","status":$status,"bytes_sent":$bytes_sent,"request_time":$request_time,'
     '"upstream_status":"$upstream_status","upstream_response_time":"$upstream_response_time",'
     '"upstream_connect_time":"$upstream_connect_time"}';
+
+# Recusa da própria borda (ADR 051, C1): 429 do limit_req sem ter chegado ao upstream.
+# O 429 da API (cota, transferências) traz upstream_status="429" e fica de fora.
+map "$status:$upstream_status" $edge_refused {
+    "~^429:$" 1;
+    default   0;
+}

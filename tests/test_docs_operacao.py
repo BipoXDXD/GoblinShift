@@ -6,6 +6,7 @@ descreve um syslog que o Nginx não tem; e o SQL do roteiro do OpenObserve que s
 de armazenamento roda no schema migrado e acerta exatamente uma linha.
 """
 
+import json
 import re
 import shutil
 import subprocess
@@ -45,9 +46,14 @@ def test_mensagens_do_coolify_nao_apontam_para_o_dev() -> None:
 
 
 def test_compose_nao_descreve_syslog_que_nao_existe() -> None:
-    if "syslog:" in NGINX_TEMPLATE.read_text(encoding="utf-8"):
-        pytest.skip("o Nginx já manda o access log por syslog")
+    infra = json.loads((COOLIFY / "infra.json").read_text(encoding="utf-8"))
+    collector_ip = infra["services"]["otel-collector"]["networks"]["internal"]["ipv4_address"]
+    nginx_conf = NGINX_TEMPLATE.read_text(encoding="utf-8")
 
+    assert (
+        f"access_log syslog:server={collector_ip}:5514,tag=gs_edge privacy if=$edge_refused;"
+        in nginx_conf
+    )
     assert "manda o access log por syslog" not in COMPOSE.read_text(encoding="utf-8")
 
 

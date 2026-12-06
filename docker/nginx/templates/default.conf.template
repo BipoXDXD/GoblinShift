@@ -104,6 +104,9 @@ server {
     root /usr/share/nginx/html;
     # Substitui o log `main` da imagem, que grava IP completo e query string (access-log.conf).
     access_log /var/log/nginx/access.log privacy;
+    # Recusas 429 da própria borda ao Collector por syslog UDP (ADR 051, C1). Por IP fixo,
+    # nunca por nome: o Nginx resolve nomes na partida e não subiria sem o Collector de pé.
+    access_log syslog:server=172.30.0.250:5514,tag=gs_edge privacy if=$edge_refused;
 
     set $api http://api:8000;
     # Logo depois do rollout, o cache do resolver ainda pode apontar para o IP de uma API que
