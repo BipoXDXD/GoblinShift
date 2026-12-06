@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { LoaderCircle, SlidersHorizontal } from "lucide-react";
 import {
   useId,
   useLayoutEffect,
@@ -183,7 +184,7 @@ function HistoryResults({
       ) : items.length === 0 ? (
         <EmptyResults filtered={active} />
       ) : (
-        <div ref={rows} className="flex flex-col gap-4">
+        <div ref={rows} className="flex flex-col gap-6">
           <RunRows
             runs={items}
             renderExtras={(run) => <RunHistoryExtras run={run} nowMs={nowMs} />}
@@ -192,16 +193,18 @@ function HistoryResults({
             <FailureNotice error={runs.error} />
           )}
           {runs.hasNextPage && (
-            <Button
-              type="button"
-              variant="secondary"
-              aria-disabled={runs.isFetchingNextPage}
-              onClick={() => {
-                void loadMore();
-              }}
-            >
-              {T.loadMore}
-            </Button>
+            <div className="flex flex-col sm:items-start">
+              <Button
+                type="button"
+                variant="secondary"
+                aria-disabled={runs.isFetchingNextPage}
+                onClick={() => {
+                  void loadMore();
+                }}
+              >
+                {T.loadMore}
+              </Button>
+            </div>
           )}
         </div>
       )}
@@ -212,7 +215,10 @@ function HistoryResults({
 
 function FirstPagePending({ error }: { readonly error: Error | null }): ReactElement {
   return error === null ? (
-    <p className="text-fg-muted">{T.loading}</p>
+    <p className="flex items-center gap-3 rounded-lg bg-surface p-6 text-fg-muted shadow-card">
+      <LoaderCircle aria-hidden="true" className="size-4 flex-none" />
+      <span>{T.loading}</span>
+    </p>
   ) : (
     <FailureNotice error={error} />
   );
@@ -222,7 +228,7 @@ function EmptyResults({ filtered }: { readonly filtered: boolean }): ReactElemen
   if (filtered) {
     return (
       <EmptyState title={T.noMatches}>
-        <p>{T.noMatchesHint}</p>
+        <p className="max-w-prose">{T.noMatchesHint}</p>
       </EmptyState>
     );
   }
@@ -231,7 +237,7 @@ function EmptyResults({ filtered }: { readonly filtered: boolean }): ReactElemen
       title={T.empty}
       illustration={<GoblinIllustration state="vazio" rotationKey="historico" />}
     >
-      <p>{T.emptyHint}</p>
+      <p className="max-w-prose">{T.emptyHint}</p>
       <Link to={PATHS.home} className="inline-flex min-h-11 items-center font-semibold">
         {T.goToWorkshop}
       </Link>
@@ -255,13 +261,27 @@ function FiltersForm({ filters, onApply }: FiltersFormProps): ReactElement {
     event.preventDefault();
     onApply(draft);
   };
+  const activeCount = [filters.recipe, filters.status, filters.period].filter(
+    (value) => value !== null,
+  ).length;
   return (
-    <details open={hasActiveFilters(filters)} className="rounded-lg bg-surface p-4 shadow-card">
-      <summary className="inline-flex min-h-11 cursor-pointer items-center font-semibold">
-        {T.filters}
+    <details
+      open={hasActiveFilters(filters)}
+      className="rounded-lg bg-surface p-4 shadow-card md:px-6"
+    >
+      <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-3 font-semibold text-fg">
+        <span className="inline-flex items-center gap-2">
+          <SlidersHorizontal aria-hidden="true" className="size-4 text-fg-muted" />
+          <span>{T.filters}</span>
+        </span>
+        {activeCount > 0 && (
+          <span className="rounded-full bg-info-bg px-3 py-0 text-xs font-semibold text-info-fg tabular-nums">
+            {activeCount}
+          </span>
+        )}
       </summary>
-      <form onSubmit={onSubmit} className="flex flex-col gap-6 pt-4">
-        <div className="grid gap-4 md:grid-cols-3">
+      <form onSubmit={onSubmit} className="mt-3 flex flex-col gap-6 border-t border-line-soft pt-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <FilterSelect
             id={ids.recipe}
             label={T.recipe}
