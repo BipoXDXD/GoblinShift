@@ -1,7 +1,7 @@
 # Aviso de Privacidade do GoblinShift
 
-- **Versão:** v5
-- **Vigência:** 2026-11-05
+- **Versão:** v6
+- **Vigência:** 2026-12-05
 - **Endereço do serviço:** https://goblinshift.dev
 
 Este aviso explica quais dados pessoais o GoblinShift trata, para quê, com base em quê, com quem
@@ -24,10 +24,10 @@ Pessoais (Lei nº 13.709/2018, "LGPD").
   usuário público.
 - Seus arquivos e resultados são **privados** e **apagados em até 48 horas** depois de cada
   execução. Não há backup de arquivos.
-- Você vê o que guardamos sobre você na própria conta e pode **excluir a conta** a qualquer
-  momento.
-- Usamos só **cookies estritamente necessários**. Não há publicidade, rastreadores nem
-  analytics de terceiros.
+- Você vê e pode exportar em JSON o que guardamos sobre você na própria conta e pode **excluir a
+  conta** a qualquer momento.
+- Usamos só **cookies estritamente necessários** e armazenamento local técnico no navegador. Não há
+  publicidade, rastreadores nem analytics de terceiros.
 - O servidor fica no Brasil, mas o site passa pela **Cloudflare**, que recebe as conexões antes
   dele. Ficam fora do país o **backup cifrado do banco de dados**, guardado nos Estados Unidos
   por até 31 dias, e, se você nos escrever, a **mensagem de e-mail**, guardada na Zoho, em local que
@@ -42,8 +42,9 @@ Pessoais (Lei nº 13.709/2018, "LGPD").
 |---|---|---|
 | Identificador da conta no provedor (`issuer` + `subject`) | Google: o `sub` do login OpenID Connect. GitHub: o `id` numérico da conta | É a sua identidade no GoblinShift |
 | Nome de exibição | GitHub: o seu nome de usuário público (`login`). Google: o texto fixo "Conta Google" | Para contas Google, nenhum nome é recebido, porque pedimos só o escopo `openid`; por isso todas aparecem como "Conta Google" |
-| Estado da conta (`active` ou `blocked`) e data de criação | Gerado pelo serviço | Enquanto o cadastro estiver fechado, a conta nova fica como `blocked`, à espera de liberação |
+| Estado da conta (`active` ou `blocked`) e data de criação | Gerado pelo serviço | Enquanto o cadastro estiver fechado, a conta nova fica como `blocked`, à espera de liberação, e é excluída automaticamente se não for aprovada em 90 dias |
 | Versão dos Termos e do Aviso aceitos e data do aceite | Gerado no aceite | |
+| Limites próprios da conta (execuções por 24 h, bytes de entrada por 24 h e armazenamento) | Definido pelo administrador | Quando ajustados para a conta, substituem os limites padrão publicados; caso contrário, valem os padrões |
 
 **Pedimos o mínimo aos provedores:** ao Google, só o escopo `openid`; ao GitHub, nenhum escopo.
 O acesso concedido pelo GitHub serve para uma única consulta ao seu perfil público e é
@@ -56,11 +57,17 @@ no GoblinShift.
   datas de criação, do login no provedor, do último uso, de expiração e de revogação.
 - **Chaves de API:** identificador público, hash do segredo (o segredo em si não é guardado),
   escopos, datas de criação, expiração, último uso e revogação.
-- **Eventos de segurança (auditoria):** login e falha de login, logout, emissão e revogação de
-  chave, recusas de segurança, negações de autorização, exclusão e bloqueio de conta. Cada
-  evento guarda a conta, o tipo, o momento, o resultado e o **endereço IP truncado** (os
-  últimos 8 bits no IPv4, ficando o /24; no IPv6, só o prefixo /48). Sem nomes de arquivo nem
-  conteúdo.
+- **Eventos de segurança (auditoria):** login bem-sucedido, falha de login, logout, encerramento de
+  todas as sessões e chaves, emissão de chave de API, revogação de chave de API, exigência de login
+  recente, falha de proteção CSRF, negação de autorização, pedido de exclusão de conta, bloqueio de
+  conta, desbloqueio de conta, aceite dos termos e do aviso, alteração de limites da conta, criação
+  de conta pelo administrador, busca de conta pela telemetria e aprovação de conta pendente. Cada
+  evento guarda a conta (quando identificada), o tipo, o resultado, o momento, quem agiu (titular,
+  administrador ou sistema), o **endereço IP truncado** (os últimos 8 bits no IPv4, ficando o /24;
+  no IPv6, só o prefixo /48; ausente nas ações do administrador e do sistema), o **identificador da
+  requisição** quando houver (usado também como código de referência na tela de login recusado) e,
+  na alteração de limites da conta, os **valores antigos e novos** de cada limite alterado. Sem
+  nomes de arquivo nem conteúdo.
 - **Estado transitório do login:** dados técnicos do fluxo de login (`state`, `nonce`,
   verificador PKCE), guardados por poucos minutos.
 
@@ -133,7 +140,7 @@ mensagens são recebidas e guardadas (item 6).
 |---|---|---|
 | Criar a conta, autenticar e manter a sessão | Identificador do provedor, nome de exibição, sessão, chaves | Execução de contrato (inciso V) |
 | Receber, processar e entregar seus arquivos; histórico e presets | Arquivos, nomes, parâmetros, histórico, presets | Execução de contrato (inciso V) |
-| Aplicar cotas e limites justos entre usuários | Consumo da conta | Execução de contrato (inciso V) |
+| Aplicar cotas e limites justos entre usuários | Consumo da conta e eventuais limites próprios da conta | Execução de contrato (inciso V) |
 | Entregar o site com proteção contra ataques | IP, requisição e conteúdo em trânsito, tratados pela Cloudflare (item 6) | Execução de contrato (inciso V) |
 | Registrar o aceite dos Termos e do Aviso | Versão e data do aceite | Execução de contrato (inciso V) e exercício regular de direitos (inciso VI), para provar o aceite |
 | Proteger o serviço e as contas: auditoria de segurança, investigação de abuso, bloqueio | Eventos de segurança com IP truncado, estado da conta | Legítimo interesse (inciso IX), na segurança do próprio serviço e dos usuários; avaliação registrada, com resumo disponível a pedido |
@@ -147,20 +154,23 @@ mensagens são recebidas e guardadas (item 6).
 
 Não usamos seus dados para publicidade, para traçar perfil, para treinar modelos de aprendizado
 de máquina nem para decisões automatizadas que afetem seus interesses. Os bloqueios de cota e
-de taxa são regras fixas e públicas, aplicadas igualmente a todas as contas.
+de taxa aplicam os limites padrão publicados (ou o limite individual ajustado pelo administrador
+para a conta, ajuste que fica registrado na auditoria de segurança).
 
 ## 5. Por quanto tempo guardamos
 
 | Dado | Prazo | Como termina |
 |---|---|---|
 | Upload incompleto | 1 hora sem atividade | Arquivo e registro apagados |
-| Upload enviado e não usado | 24 horas | Arquivo apagado |
-| Arquivos usados, resultados, manifesto e relatório | 48 horas após o término da execução | Arquivos apagados |
-| Nomes de arquivos, parâmetros e detalhes por arquivo | 30 dias (ou antes, se você excluir) | Campos apagados; fica o resumo da execução |
+| Upload enviado e não usado | 24 horas (com teto absoluto de 30 dias desde a criação, mesmo quando reutilizado entre execuções) | Arquivo apagado |
+| Arquivos usados, resultados, manifesto e relatório | 48 horas após o término da execução (respeitando, para uploads reutilizados, o teto absoluto de 30 dias desde a criação) | Arquivos apagados |
+| Nomes de arquivos, parâmetros e detalhes por arquivo | 30 dias (ou na hora se você excluir, após o fim de eventual execução em andamento) | Campos apagados; fica o resumo da execução |
 | Histórico resumido das execuções | 90 dias | Registros apagados |
+| Reservas de capacidade liberadas | 90 dias | Registros apagados |
 | Presets | Até você excluir o preset ou a conta | Registro apagado |
 | Estado transitório do login | 10 minutos | Apagado |
 | Sessões encerradas (expiradas ou revogadas) | 7 dias após o fim | Registro apagado |
+| Chaves de API inativas (revogadas ou vencidas) | 30 dias após o fim | Registro apagado |
 | Eventos de segurança (auditoria) | 90 dias, inclusive depois da exclusão da conta | Registros apagados |
 | Registros de idempotência (proteção contra pedido repetido) | 24 horas | Registro apagado |
 | Telemetria | 30 dias | Expiração automática no servidor de telemetria |
@@ -169,17 +179,21 @@ de taxa são regras fixas e públicas, aplicadas igualmente a todas as contas.
 | Backup cifrado do banco de dados | Até 31 dias: cada cópia fica imutável por 30 dias, é ocultada nesse prazo e apagada 1 dia depois | Expiração automática no provedor do backup |
 | Mensagens que você nos envia por e-mail (item 3.6) | 12 meses depois do fim da conversa | Mensagens apagadas da caixa de e-mail |
 | Registros preservados em caso de abuso sexual infantil (item 7 dos Termos de Uso) | O prazo que a autoridade indicar; sem indicação, 6 meses a partir da comunicação | Registros apagados |
-| Conta bloqueada ou à espera de liberação: identificador do provedor, nome de exibição e estado | Enquanto o bloqueio ou a espera durar, com revisão ao menos uma vez por ano | Liberação da conta ou exclusão |
+| Conta à espera de liberação (cadastro fechado) | 90 dias sem aprovação | Pedido automático de exclusão e purga em até 24 horas |
+| Conta bloqueada por abuso: identificador do provedor, nome de exibição e estado | Enquanto o bloqueio durar, com revisão ao menos uma vez por ano | Liberação da conta ou exclusão |
 | Dados da conta | Enquanto a conta existir | Exclusão da conta (item 8) |
 
 Os prazos acima são aplicados por rotinas automáticas de manutenção. Arquivos não têm backup:
 depois de apagados, não podem ser recuperados.
 
-**Conta bloqueada.** Uma conta bloqueada não entra mais e, por isso, não consegue usar a
-exclusão pela própria conta. O identificador do provedor fica guardado para que o bloqueio
-continue valendo, e os demais dados seguem os prazos acima. Você pode pedir a revisão do bloqueio
-ou a eliminação pelo canal de privacidade. Nesse caso, nós pedimos a exclusão da conta, que segue
-o mesmo caminho do item 8. Atendemos, salvo se a conservação for necessária para
+**Conta pendente e conta bloqueada.** Contas criadas enquanto o cadastro está fechado ficam à
+espera de liberação e, se não forem aprovadas em 90 dias, recebem pedido automático de exclusão
+pela manutenção (seguindo a purga do item 8). Já uma conta bloqueada por abuso não entra mais e,
+por isso, não consegue usar a exclusão pela própria conta. O identificador do provedor fica
+guardado para que o bloqueio continue valendo, e os demais dados seguem os prazos acima. Você pode
+pedir a revisão do bloqueio por contato@goblinshift.dev (item 8 dos Termos de Uso) ou a eliminação
+pelo canal de privacidade (`privacidade@goblinshift.dev`). Nesse caso, nós pedimos a exclusão da
+conta, que segue o mesmo caminho do item 8. Atendemos, salvo se a conservação for necessária para
 cumprir obrigação legal ou para exercer direitos em processo (LGPD, arts. 7º, II e VI, e 16, I).
 Depois da exclusão de uma conta, não guardamos nenhum identificador do provedor; se a mesma
 pessoa voltar a entrar, será uma conta nova, sujeita a novo bloqueio.
@@ -247,19 +261,21 @@ A LGPD (art. 18) garante a você, entre outros, o direito de:
 
 | Direito | Como |
 |---|---|
-| Acesso | A área da conta (`GET /me`), o histórico de execuções e a lista de presets mostram o que a conta guarda, incluindo o consumo |
-| Portabilidade | Baixe os resultados e relatórios das execuções enquanto estiverem disponíveis; presets e histórico podem ser lidos pela API em JSON |
-| Eliminação de arquivos | Excluir um arquivo ou resultado o torna indisponível na hora; a remoção física acontece assim que nenhuma execução ou download em andamento o estiver usando |
-| Eliminação da conta | Excluir a conta (`DELETE /me`, exige login recente) revoga sessões e chaves, cancela a execução em andamento e remove arquivos, resultados, presets e histórico **em até 24 horas**. Os eventos de segurança (item 3.2) continuam guardados por até 90 dias depois da exclusão, com o identificador interno da conta e o IP truncado, para proteger o serviço. Cópias no backup do banco deixam de existir quando o backup expira, **em até 31 dias**; até lá elas só seriam usadas para recuperar o banco num desastre. Uma cópia não sabe das exclusões feitas depois dela, e o registro delas pode se perder junto com o banco. Por isso, depois de uma restauração, publicamos no site a data da cópia usada, e quem excluiu a conta depois dessa data precisa repetir o pedido pela conta ou pelo canal de privacidade. Se ainda tivermos registro dessas exclusões fora da cópia, nós as refazemos antes de reabrir o serviço |
+| Acesso | A área da conta (`GET /me`), o histórico de execuções, a lista de presets e a exportação completa da conta (`GET /me/export`, que exige login recente) mostram o que a conta guarda, incluindo limites, consumo, sessões, chaves de API e eventos de segurança |
+| Portabilidade | Baixe os resultados e relatórios das execuções enquanto estiverem disponíveis; baixe em JSON todos os dados da conta pelo ponto `GET /me/export` (conta, aceite dos termos, limites, consumo, sessões, chaves de API, eventos de segurança, histórico resumido e presets) |
+| Eliminação de arquivos | Excluir um arquivo ou resultado o torna indisponível e apaga o nome original, os parâmetros e os detalhes por arquivo na hora (ou assim que nenhuma execução em andamento o estiver usando); a remoção física acontece quando nenhuma execução ou download em curso depender dele |
+| Eliminação da conta | Excluir a conta (`DELETE /me`, exige login recente) revoga sessões e chaves, cancela a execução em andamento e remove arquivos, resultados, presets e histórico **em até 24 horas**. Os eventos de segurança (item 3.2) continuam guardados por até 90 dias depois da exclusão, com o identificador interno da conta e o IP truncado, para proteger o serviço. Cópias no backup do banco deixam de existir quando o backup expira, **em até 31 dias**; até lá elas só seriam usadas para recuperar o banco num desastre. Uma cópia não sabe das exclusões feitas depois dela; por isso, após uma restauração do banco, refazemos as exclusões posteriores ao dump usando os registros da telemetria (que duram 30 dias) e publicamos no site a data da cópia usada. Se alguma exclusão não estiver mais nos registros disponíveis, quem a pediu depois dessa data pode repetir o pedido pela conta ou pelo canal de privacidade |
 | Encerrar acessos | "Sair de todas as sessões" revoga todas as sessões e chaves da conta |
 
-**Pelo canal de privacidade** (privacidade@goblinshift.dev), para os demais pedidos, como correção,
-oposição ou informações sobre compartilhamento. Como não temos seu e-mail, confirmamos a sua
-identidade pelo próprio login: você entra no GoblinShift e nos informa o identificador da conta.
-Para quem não consegue entrar (por exemplo, conta bloqueada), vale o código da tela de login
-recusado. Confirmação de tratamento e acesso em forma simplificada são respondidos de imediato;
-os demais pedidos e a declaração completa, em **até 15 dias** contados do pedido com a identidade
-confirmada (art. 19). Quando não pudermos atender, respondemos com o motivo.
+**Pelo canal de privacidade** (privacidade@goblinshift.dev), para pedidos previstos na LGPD, como
+eliminação de conta bloqueada, correção, oposição ou informações sobre compartilhamento. **Para
+contestar ou pedir revisão de um bloqueio de conta**, escreva para contato@goblinshift.dev (item 8
+dos Termos de Uso). Como não temos seu e-mail, confirmamos a sua identidade pelo próprio login: você
+entra no GoblinShift e nos informa o identificador da conta. Para quem não consegue entrar (por
+exemplo, conta bloqueada), vale o código da tela de login recusado. Confirmação de tratamento e
+acesso em forma simplificada são respondidos de imediato; os demais pedidos e a declaração
+completa, em **até 15 dias** contados do pedido com a identidade confirmada (art. 19). Quando não
+pudermos atender, respondemos com o motivo.
 
 **Correção do nome de exibição:** para contas GitHub, ele é o seu nome de usuário no GitHub e é
 atualizado a cada login; para corrigi-lo, altere-o no GitHub e entre de novo no GoblinShift. Para
@@ -280,6 +296,29 @@ Não usamos cookies de publicidade nem de analytics. Se a Cloudflare identificar
 ela pode gravar um cookie técnico próprio de segurança (como `__cf_bm` ou `cf_clearance`), usado
 só para distinguir pessoas de robôs. Ao sair, o serviço pede ao navegador que apague os cookies e
 o armazenamento do site.
+
+### Armazenamento local e notificações no navegador
+
+Além dos cookies de sessão, a aplicação web guarda apenas os seguintes dados técnicos no próprio
+navegador, sem envio a terceiros:
+
+- **`gs-theme` (`localStorage`):** preferência de aparência (claro, escuro ou seguir o sistema),
+  mantida até você trocar ou limpar os dados do navegador.
+- **`gs-notice-dismissed` (`localStorage`):** identificador do último aviso global do site fechado
+  por você, mantido até surgir novo aviso ou você limpar os dados do navegador.
+- **`gs-run-alerts` (`localStorage`):** sua escolha de ligar ou desligar avisos quando uma execução
+  termina (`on` ou `off`), mantida até você alterar o controle ou limpar os dados do navegador.
+- **`gs-share` (Cache Storage):** arquivos recebidos pelo compartilhamento do sistema operacional
+  (`POST /compartilhar`) para abrir na Bancada; lidos uma única vez ao iniciar o lote ou apagados
+  automaticamente após 1 hora sem uso.
+- **`gs-rascunho:*` (`sessionStorage`):** apenas os parâmetros escolhidos na Bancada, salvos
+  temporariamente na aba quando uma tentativa de processamento exige novo login (401); nunca guarda
+  arquivos nem nomes ou identificadores de upload, é lido uma única vez ao voltar para a receita e
+  expira em 30 minutos ou ao fechar a aba.
+- **Notificações locais do navegador:** quando você liga o aviso de término e concede permissão no
+  navegador, a página ou o service worker exibe notificações locais ao concluir uma execução em
+  segundo plano, mostrando apenas o estado, o nome da receita e a quantidade de arquivos, sem nomes
+  de arquivo nem servidor externo de push.
 
 ## 10. Segurança
 
@@ -316,3 +355,4 @@ texto e em [https://github.com/BipoXDXD/GoblinShift/commits/main/docs/legal](htt
 | `v3-rascunho` | 2026-10-15 | Provedor dos endereços de e-mail identificado: ImprovMX (encaminhamento) e Google/Gmail (caixa de entrada), nos itens 2, 3.6, 6 e 7 |
 | `v4-rascunho` | 2026-10-21 | Redação editorial e referência ao registro de licenças atualizadas; novo aceite conjunto, sem alterar aceites anteriores |
 | `v5` | 2026-11-05 | Primeira versão vigente, sem marcações pendentes: Cloudflare incluída como fornecedora; Zoho no lugar de ImprovMX e Gmail; dispensa de encarregado; bases legais completas; papel de cada fornecedor; mecanismo da transferência internacional; conta bloqueada; restauração de backup; verificação de identidade e prazo de 15 dias; serviço só para maiores de 18 anos; identificação do controlador. Revisado em 2026-11-10: descrição do registro de erro do servidor web corrigida (item 3.4), sem mudar a versão nem pedir novo aceite. Revisado em 2026-11-27: cookie de login renomeado para `__Host-gs_login` (item 9), sem mudar a versão nem pedir novo aceite |
+| `v6` | 2026-12-05 | Alinhamento integral ao código em vigor: limites próprios da conta ajustados pelo administrador (3.1 e 4); todos os 17 eventos de auditoria, quem agiu, identificador da requisição e valores antigos e novos (3.2); retenção de reservas de capacidade liberadas em 90 dias, chaves de API inativas em 30 dias, teto absoluto de 30 dias para uploads reutilizados, remoção imediata de nomes/parâmetros na exclusão pelo titular, e separação entre conta à espera de liberação (exclusão automática em 90 dias) e conta bloqueada por abuso (revisão anual) (5); exportação da conta via `GET /me/export` em JSON, distinção entre recurso contra bloqueio (`contato@`) e eliminação (`privacidade@`), e reexecução de exclusões pós-backup pela telemetria de 30 dias (8); chaves locais e caches do navegador (`gs-theme`, `gs-notice-dismissed`, `gs-run-alerts`, `gs-share`, `gs-rascunho:*`) e notificações locais (9) |
