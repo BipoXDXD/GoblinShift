@@ -1,0 +1,354 @@
+/* Comparador antes/depois (D18 + CSP style-src 'self'): zero inline style, posição via data-split. */
+
+.gs-compare-stage {
+  --compare-pos: 50%;
+  touch-action: none;
+  user-select: none;
+}
+
+.gs-compare-before {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 calc(100% - var(--compare-pos)) 0 0);
+  pointer-events: none;
+  transition: clip-path var(--duration-fast) var(--ease-standard);
+}
+
+.gs-compare-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--compare-pos);
+  width: 0;
+  border-left: 2px solid var(--fg);
+  translate: -50% 0;
+  pointer-events: none;
+  transition: left var(--duration-fast) var(--ease-standard);
+}
+
+.gs-compare-handle {
+  position: absolute;
+  top: 50%;
+  left: var(--compare-pos);
+  translate: -50% -50%;
+  z-index: var(--z-menu);
+  transition: left var(--duration-fast) var(--ease-standard);
+}
+
+.gs-compare-stage[data-dragging="true"] .gs-compare-before,
+.gs-compare-stage[data-dragging="true"] .gs-compare-divider,
+.gs-compare-stage[data-dragging="true"] .gs-compare-handle {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gs-compare-before,
+  .gs-compare-divider,
+  .gs-compare-handle {
+    transition: none;
+  }
+}
+
+.gs-compare-stage[data-split="0"] {
+  --compare-pos: 0%;
+}
+.gs-compare-stage[data-split="1"] {
+  --compare-pos: 1%;
+}
+.gs-compare-stage[data-split="2"] {
+  --compare-pos: 2%;
+}
+.gs-compare-stage[data-split="3"] {
+  --compare-pos: 3%;
+}
+.gs-compare-stage[data-split="4"] {
+  --compare-pos: 4%;
+}
+.gs-compare-stage[data-split="5"] {
+  --compare-pos: 5%;
+}
+.gs-compare-stage[data-split="6"] {
+  --compare-pos: 6%;
+}
+.gs-compare-stage[data-split="7"] {
+  --compare-pos: 7%;
+}
+.gs-compare-stage[data-split="8"] {
+  --compare-pos: 8%;
+}
+.gs-compare-stage[data-split="9"] {
+  --compare-pos: 9%;
+}
+.gs-compare-stage[data-split="10"] {
+  --compare-pos: 10%;
+}
+.gs-compare-stage[data-split="11"] {
+  --compare-pos: 11%;
+}
+.gs-compare-stage[data-split="12"] {
+  --compare-pos: 12%;
+}
+.gs-compare-stage[data-split="13"] {
+  --compare-pos: 13%;
+}
+.gs-compare-stage[data-split="14"] {
+  --compare-pos: 14%;
+}
+.gs-compare-stage[data-split="15"] {
+  --compare-pos: 15%;
+}
+.gs-compare-stage[data-split="16"] {
+  --compare-pos: 16%;
+}
+.gs-compare-stage[data-split="17"] {
+  --compare-pos: 17%;
+}
+.gs-compare-stage[data-split="18"] {
+  --compare-pos: 18%;
+}
+.gs-compare-stage[data-split="19"] {
+  --compare-pos: 19%;
+}
+.gs-compare-stage[data-split="20"] {
+  --compare-pos: 20%;
+}
+.gs-compare-stage[data-split="21"] {
+  --compare-pos: 21%;
+}
+.gs-compare-stage[data-split="22"] {
+  --compare-pos: 22%;
+}
+.gs-compare-stage[data-split="23"] {
+  --compare-pos: 23%;
+}
+.gs-compare-stage[data-split="24"] {
+  --compare-pos: 24%;
+}
+.gs-compare-stage[data-split="25"] {
+  --compare-pos: 25%;
+}
+.gs-compare-stage[data-split="26"] {
+  --compare-pos: 26%;
+}
+.gs-compare-stage[data-split="27"] {
+  --compare-pos: 27%;
+}
+.gs-compare-stage[data-split="28"] {
+  --compare-pos: 28%;
+}
+.gs-compare-stage[data-split="29"] {
+  --compare-pos: 29%;
+}
+.gs-compare-stage[data-split="30"] {
+  --compare-pos: 30%;
+}
+.gs-compare-stage[data-split="31"] {
+  --compare-pos: 31%;
+}
+.gs-compare-stage[data-split="32"] {
+  --compare-pos: 32%;
+}
+.gs-compare-stage[data-split="33"] {
+  --compare-pos: 33%;
+}
+.gs-compare-stage[data-split="34"] {
+  --compare-pos: 34%;
+}
+.gs-compare-stage[data-split="35"] {
+  --compare-pos: 35%;
+}
+.gs-compare-stage[data-split="36"] {
+  --compare-pos: 36%;
+}
+.gs-compare-stage[data-split="37"] {
+  --compare-pos: 37%;
+}
+.gs-compare-stage[data-split="38"] {
+  --compare-pos: 38%;
+}
+.gs-compare-stage[data-split="39"] {
+  --compare-pos: 39%;
+}
+.gs-compare-stage[data-split="40"] {
+  --compare-pos: 40%;
+}
+.gs-compare-stage[data-split="41"] {
+  --compare-pos: 41%;
+}
+.gs-compare-stage[data-split="42"] {
+  --compare-pos: 42%;
+}
+.gs-compare-stage[data-split="43"] {
+  --compare-pos: 43%;
+}
+.gs-compare-stage[data-split="44"] {
+  --compare-pos: 44%;
+}
+.gs-compare-stage[data-split="45"] {
+  --compare-pos: 45%;
+}
+.gs-compare-stage[data-split="46"] {
+  --compare-pos: 46%;
+}
+.gs-compare-stage[data-split="47"] {
+  --compare-pos: 47%;
+}
+.gs-compare-stage[data-split="48"] {
+  --compare-pos: 48%;
+}
+.gs-compare-stage[data-split="49"] {
+  --compare-pos: 49%;
+}
+.gs-compare-stage[data-split="50"] {
+  --compare-pos: 50%;
+}
+.gs-compare-stage[data-split="51"] {
+  --compare-pos: 51%;
+}
+.gs-compare-stage[data-split="52"] {
+  --compare-pos: 52%;
+}
+.gs-compare-stage[data-split="53"] {
+  --compare-pos: 53%;
+}
+.gs-compare-stage[data-split="54"] {
+  --compare-pos: 54%;
+}
+.gs-compare-stage[data-split="55"] {
+  --compare-pos: 55%;
+}
+.gs-compare-stage[data-split="56"] {
+  --compare-pos: 56%;
+}
+.gs-compare-stage[data-split="57"] {
+  --compare-pos: 57%;
+}
+.gs-compare-stage[data-split="58"] {
+  --compare-pos: 58%;
+}
+.gs-compare-stage[data-split="59"] {
+  --compare-pos: 59%;
+}
+.gs-compare-stage[data-split="60"] {
+  --compare-pos: 60%;
+}
+.gs-compare-stage[data-split="61"] {
+  --compare-pos: 61%;
+}
+.gs-compare-stage[data-split="62"] {
+  --compare-pos: 62%;
+}
+.gs-compare-stage[data-split="63"] {
+  --compare-pos: 63%;
+}
+.gs-compare-stage[data-split="64"] {
+  --compare-pos: 64%;
+}
+.gs-compare-stage[data-split="65"] {
+  --compare-pos: 65%;
+}
+.gs-compare-stage[data-split="66"] {
+  --compare-pos: 66%;
+}
+.gs-compare-stage[data-split="67"] {
+  --compare-pos: 67%;
+}
+.gs-compare-stage[data-split="68"] {
+  --compare-pos: 68%;
+}
+.gs-compare-stage[data-split="69"] {
+  --compare-pos: 69%;
+}
+.gs-compare-stage[data-split="70"] {
+  --compare-pos: 70%;
+}
+.gs-compare-stage[data-split="71"] {
+  --compare-pos: 71%;
+}
+.gs-compare-stage[data-split="72"] {
+  --compare-pos: 72%;
+}
+.gs-compare-stage[data-split="73"] {
+  --compare-pos: 73%;
+}
+.gs-compare-stage[data-split="74"] {
+  --compare-pos: 74%;
+}
+.gs-compare-stage[data-split="75"] {
+  --compare-pos: 75%;
+}
+.gs-compare-stage[data-split="76"] {
+  --compare-pos: 76%;
+}
+.gs-compare-stage[data-split="77"] {
+  --compare-pos: 77%;
+}
+.gs-compare-stage[data-split="78"] {
+  --compare-pos: 78%;
+}
+.gs-compare-stage[data-split="79"] {
+  --compare-pos: 79%;
+}
+.gs-compare-stage[data-split="80"] {
+  --compare-pos: 80%;
+}
+.gs-compare-stage[data-split="81"] {
+  --compare-pos: 81%;
+}
+.gs-compare-stage[data-split="82"] {
+  --compare-pos: 82%;
+}
+.gs-compare-stage[data-split="83"] {
+  --compare-pos: 83%;
+}
+.gs-compare-stage[data-split="84"] {
+  --compare-pos: 84%;
+}
+.gs-compare-stage[data-split="85"] {
+  --compare-pos: 85%;
+}
+.gs-compare-stage[data-split="86"] {
+  --compare-pos: 86%;
+}
+.gs-compare-stage[data-split="87"] {
+  --compare-pos: 87%;
+}
+.gs-compare-stage[data-split="88"] {
+  --compare-pos: 88%;
+}
+.gs-compare-stage[data-split="89"] {
+  --compare-pos: 89%;
+}
+.gs-compare-stage[data-split="90"] {
+  --compare-pos: 90%;
+}
+.gs-compare-stage[data-split="91"] {
+  --compare-pos: 91%;
+}
+.gs-compare-stage[data-split="92"] {
+  --compare-pos: 92%;
+}
+.gs-compare-stage[data-split="93"] {
+  --compare-pos: 93%;
+}
+.gs-compare-stage[data-split="94"] {
+  --compare-pos: 94%;
+}
+.gs-compare-stage[data-split="95"] {
+  --compare-pos: 95%;
+}
+.gs-compare-stage[data-split="96"] {
+  --compare-pos: 96%;
+}
+.gs-compare-stage[data-split="97"] {
+  --compare-pos: 97%;
+}
+.gs-compare-stage[data-split="98"] {
+  --compare-pos: 98%;
+}
+.gs-compare-stage[data-split="99"] {
+  --compare-pos: 99%;
+}
+.gs-compare-stage[data-split="100"] {
+  --compare-pos: 100%;
+}

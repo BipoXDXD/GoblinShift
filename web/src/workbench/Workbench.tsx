@@ -11,7 +11,7 @@ import {
   type ReactNode,
   type SubmitEvent,
 } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, CircleAlert, CircleCheck, LoaderCircle, Upload, WifiOff } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 
 import { useApiClient } from "../api/ApiClientContext";
@@ -37,7 +37,7 @@ import type { DisplayableFailure } from "../components/feedback/ProblemAlert";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
-import { formatBytes } from "../format";
+import { formatBytes, formatCount } from "../format";
 import type { Preset } from "../presets/api";
 import {
   withoutUploadBoundParameters,
@@ -156,6 +156,9 @@ export function Workbench({
   const entries = orderEntries(batch.entries, order);
   const inputs = runInputs(entries, form.inputLimits);
   const readyInputs = useStableInputs(entries);
+  const totalBytes = entries.reduce((sum, entry) => sum + entry.file.size, 0);
+  const failedCount = entries.filter((entry) => entry.state.status === "failed").length;
+  const formats = acceptedFormats(recipe.accept);
   const command = commandFrom(draft, inputs);
   const intent = command === null ? "" : JSON.stringify(command);
   const idempotency = useIdempotencyKey(intent);
@@ -375,53 +378,69 @@ export function Workbench({
         {/* Duas colunas a partir de 1024 px (D9): arquivos fluida, parâmetros com largura fixa. A
             ordem do DOM é a da leitura e a do Tab: arquivos, parâmetros, Executar. */}
         <div className="flex flex-col gap-8 lg:flex-row lg:items-start">
-          <section aria-labelledby={filesHeadingId} className="flex min-w-0 flex-1 flex-col gap-4">
-            <h2 id={filesHeadingId} className={SECTION_LABEL}>
-              {TEXT.workbench.filesHeading}
-            </h2>
-            <FileDropzone
-              id={FILES_FIELD_ID}
-              label={TEXT.workbench.chooseFiles}
-              description={`${TEXT.workbench.chooseFilesHint} ${limitsHint(form)}`}
-              {...(recipe.accept === null ? {} : { accept: recipe.accept })}
-              error={fieldErrors.get(FILES_FIELD_ID) ?? pickError}
-              chosenCount={entries.length}
-              onFiles={chooseFiles}
-              folder={{
-                maxFiles: form.inputLimits.maxInputs,
-                onPick: (pick) => {
-                  receiveFolder(pick, TEXT.workbench.folderAdded);
-                },
-              }}
-              notice={pickNotice?.tone === "info" ? pickNotice.message : null}
-              extraAction={
-                // Com o compartilhado em leitura ou à espera da decisão, a amostra iria no
-                // mesmo lote.
-                entries.length === 0 &&
-                !shared.reading &&
-                shared.pending.length === 0 && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    aria-disabled={sample.status === "loading"}
-                    onClick={loadSampleFromButton}
-                  >
-                    {sample.status === "loading"
-                      ? TEXT.workbench.sampleLoading
-                      : TEXT.workbench.trySample}
-                  </Button>
-                )
-              }
-            />
-            {sample.status === "failed" && entries.length === 0 && (
-              <p
-                role="alert"
-                className="rounded-lg border-l-4 border-danger-accent bg-danger-bg p-4 font-semibold text-danger-fg"
-              >
-                {TEXT.workbench.sampleFailed}
-              </p>
-            )}
-            <SharedFilesPrompt shared={shared} onDone={focusFilesField} />
+          <section aria-labelledby={filesHeadingId} className="flex min-w-0 flex-1 flex-col gap-6">
+            <div className="flex flex-col gap-4 rounded-lg bg-surface p-4 shadow-card md:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft pb-3">
+                <h2 id={filesHeadingId} className={SECTION_HEADING}>
+                  {TEXT.workbench.filesHeading}
+                </h2>
+                {formats.length > 0 && (
+                  <ul aria-hidden="true" className="flex flex-wrap items-center gap-1">
+                    {formats.map((format) => (
+                      <li
+                        key={format}
+                        className="rounded-full bg-info-bg px-2 py-0 font-mono text-xs font-semibold text-info-fg"
+                      >
+                        {format}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <FileDropzone
+                id={FILES_FIELD_ID}
+                label={TEXT.workbench.chooseFiles}
+                description={`${TEXT.workbench.chooseFilesHint} ${limitsHint(form)}`}
+                {...(recipe.accept === null ? {} : { accept: recipe.accept })}
+                error={fieldErrors.get(FILES_FIELD_ID) ?? pickError}
+                chosenCount={entries.length}
+                onFiles={chooseFiles}
+                folder={{
+                  maxFiles: form.inputLimits.maxInputs,
+                  onPick: (pick) => {
+                    receiveFolder(pick, TEXT.workbench.folderAdded);
+                  },
+                }}
+                notice={pickNotice?.tone === "info" ? pickNotice.message : null}
+                extraAction={
+                  // Com o compartilhado em leitura ou à espera da decisão, a amostra iria no
+                  // mesmo lote.
+                  entries.length === 0 &&
+                  !shared.reading &&
+                  shared.pending.length === 0 && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      aria-disabled={sample.status === "loading"}
+                      onClick={loadSampleFromButton}
+                    >
+                      {sample.status === "loading"
+                        ? TEXT.workbench.sampleLoading
+                        : TEXT.workbench.trySample}
+                    </Button>
+                  )
+                }
+              />
+              {sample.status === "failed" && entries.length === 0 && (
+                <p
+                  role="alert"
+                  className="rounded-lg border-l-4 border-danger-accent bg-danger-bg p-4 font-semibold text-danger-fg"
+                >
+                  {TEXT.workbench.sampleFailed}
+                </p>
+              )}
+              <SharedFilesPrompt shared={shared} onDone={focusFilesField} />
+            </div>
             {entries.length === 0 ? (
               <EmptyState
                 title={TEXT.workbench.noFilesYet}
@@ -431,7 +450,7 @@ export function Workbench({
                 <p>{TEXT.workbench.noFilesYetHint}</p>
               </EmptyState>
             ) : (
-              <>
+              <div className="flex flex-col gap-4">
                 <ReorderableList
                   label={TEXT.workbench.orderLabel}
                   items={entries}
@@ -447,7 +466,10 @@ export function Workbench({
                 />
                 {entries.length >= 2 && (
                   // O Button não aceita className: o wrapper evita que ele estique na coluna.
-                  <div className="self-start">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface px-4 py-3 shadow-card">
+                    <span className="font-mono text-sm text-fg-muted tabular-nums">
+                      {formatBytes(totalBytes)}
+                    </span>
                     <Button
                       type="button"
                       variant="tertiary"
@@ -460,7 +482,7 @@ export function Workbench({
                     </Button>
                   </div>
                 )}
-              </>
+              </div>
             )}
             <DeletionFailures failures={batch.failedDeletions} onRetry={batch.retryDeletions} />
             <LiveRegion message={announcement} visuallyHidden />
@@ -470,7 +492,10 @@ export function Workbench({
           <div className="flex flex-col gap-6 lg:w-112 lg:flex-none">
             <Card as="section" aria-labelledby={parametersHeadingId}>
               <div className="flex flex-col gap-6">
-                <h2 id={parametersHeadingId} className={SECTION_LABEL}>
+                <h2
+                  id={parametersHeadingId}
+                  className={`border-b border-line-soft pb-3 ${SECTION_HEADING}`}
+                >
                   {TEXT.workbench.parametersHeading}
                 </h2>
                 <SystemPresets presets={systemPresets} onApply={applyPreset} />
@@ -484,21 +509,32 @@ export function Workbench({
                 </Fragment>
               </div>
             </Card>
-            {/* Secundárias antes da primária: Executar fecha o conteúdo e a ordem do Tab. */}
-            {sourcePreset !== null && <UpdatePreset draft={draft} preset={sourcePreset} />}
-            <SavePreset draft={draft} />
-            {mutation.error !== null && serverIssues === null && (
-              <FailureNotice error={mutation.error} />
-            )}
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              fullWidth
-              aria-disabled={mutation.isPending}
-            >
-              {TEXT.workbench.run}
-            </Button>
+            <div className="flex flex-col gap-4 rounded-lg bg-surface p-4 shadow-card md:p-6">
+              {/* Secundárias antes da primária: Executar fecha o conteúdo e a ordem do Tab. */}
+              <div className="flex flex-col gap-3 border-b border-line-soft pb-4">
+                {sourcePreset !== null && <UpdatePreset draft={draft} preset={sourcePreset} />}
+                <SavePreset draft={draft} />
+              </div>
+              <ActionStatus
+                isPaused={mutation.isPaused}
+                isPending={mutation.isPending}
+                error={serverIssues === null ? mutation.error : null}
+                entryCount={entries.length}
+                readyCount={readyInputs.length}
+                failedCount={failedCount}
+                maxInputs={form.inputLimits.maxInputs}
+                totalBytes={totalBytes}
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                fullWidth
+                aria-disabled={mutation.isPending}
+              >
+                {TEXT.workbench.run}
+              </Button>
+            </div>
           </div>
         </div>
         <LiveRegion
@@ -530,8 +566,100 @@ export function Workbench({
   );
 }
 
-/** Rótulo de seção: pequeno e rebaixado; a hierarquia visual não precisa seguir a do HTML. */
-const SECTION_LABEL = "text-sm font-semibold text-fg-muted";
+/** Rótulo de seção alinhado nos dois painéis da Bancada. */
+const SECTION_HEADING = "font-display text-xl font-semibold text-fg";
+
+interface ActionStatusProps {
+  readonly isPaused: boolean;
+  readonly isPending: boolean;
+  readonly error: Error | null;
+  readonly entryCount: number;
+  readonly readyCount: number;
+  readonly failedCount: number;
+  readonly maxInputs: number;
+  readonly totalBytes: number;
+}
+
+/** Estado visível da barra de ação: offline, em envio, falha do pedido, fila ou pronta. */
+function ActionStatus({
+  isPaused,
+  isPending,
+  error,
+  entryCount,
+  readyCount,
+  failedCount,
+  maxInputs,
+  totalBytes,
+}: ActionStatusProps): ReactElement {
+  if (isPaused) {
+    return (
+      <p className="flex items-start gap-2 rounded-lg border-l-4 border-warning-accent bg-warning-bg p-3 text-sm font-semibold text-warning-fg">
+        <WifiOff aria-hidden="true" className="mt-1 size-4 flex-none" />
+        <span>{TEXT.workbench.waitingConnection}</span>
+      </p>
+    );
+  }
+  if (isPending) {
+    return (
+      <p className="flex items-center gap-2 rounded-lg bg-info-bg p-3 text-sm font-semibold text-info-fg">
+        <LoaderCircle aria-hidden="true" className="size-4 flex-none" />
+        <span>{TEXT.workbench.creatingRun}</span>
+      </p>
+    );
+  }
+  if (error !== null) {
+    return <FailureNotice error={error} />;
+  }
+  if (entryCount === 0) {
+    return (
+      <p className="flex items-center justify-between gap-2 rounded-lg bg-surface-sunken px-3 py-2 text-sm text-fg-muted tabular-nums">
+        <span className="inline-flex items-center gap-2">
+          <Upload aria-hidden="true" className="size-4 flex-none" />
+          <span>{`0 / ${formatCount(maxInputs)}`}</span>
+        </span>
+      </p>
+    );
+  }
+  if (failedCount > 0) {
+    return (
+      <p className="flex items-start gap-2 rounded-lg border-l-4 border-danger-accent bg-danger-bg p-3 text-sm font-semibold text-danger-fg">
+        <CircleAlert aria-hidden="true" className="mt-1 size-4 flex-none" />
+        <span>{TEXT.workbench.errors.failedFiles}</span>
+      </p>
+    );
+  }
+  if (readyCount < entryCount) {
+    return (
+      <p className="flex items-center justify-between gap-2 rounded-lg bg-info-bg px-3 py-2 text-sm text-info-fg tabular-nums">
+        <span className="inline-flex items-center gap-2">
+          <LoaderCircle aria-hidden="true" className="size-4 flex-none" />
+          <span>{`${formatCount(readyCount)} / ${formatCount(entryCount)}`}</span>
+        </span>
+        <span className="font-mono">{formatBytes(totalBytes)}</span>
+      </p>
+    );
+  }
+  return (
+    <p className="flex items-center justify-between gap-2 rounded-lg bg-success-bg px-3 py-2 text-sm font-semibold text-success-fg tabular-nums">
+      <span className="inline-flex items-center gap-2">
+        <CircleCheck aria-hidden="true" className="size-4 flex-none" />
+        <span>{`${formatCount(readyCount)} / ${formatCount(entryCount)}`}</span>
+      </span>
+      <span className="font-mono">{formatBytes(totalBytes)}</span>
+    </p>
+  );
+}
+
+function acceptedFormats(accept: string | null): readonly string[] {
+  if (accept === null) {
+    return [];
+  }
+  return accept
+    .split(",")
+    .map((token) => token.trim())
+    .filter((token) => token.startsWith("."))
+    .map((ext) => ext.slice(1).toUpperCase());
+}
 
 /** Volta à Oficina e o título da Bancada; fica no CatalogGate, estável da espera à Bancada. */
 export function WorkbenchHeader({ title }: { readonly title: string }): ReactElement {

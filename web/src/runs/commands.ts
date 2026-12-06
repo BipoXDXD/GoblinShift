@@ -26,7 +26,7 @@ const acceptedRunSchema = runSchema.extend({
 const resultReferenceSchema = z.object({
   artifact_id: z.uuid(),
   logical_name: z.string(),
-  role: z.enum(["output", "report", "manifest", "package", "preview"]),
+  role: z.enum(["output", "report", "manifest", "package", "preview", "source_preview"]),
   file_name: fileNameSchema,
   availability: z.enum(["available", "expired", "deleted", "missing"]),
   source_artifact_id: z.uuid().nullable(),

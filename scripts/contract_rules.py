@@ -196,6 +196,12 @@ _RULES = (
         "IDEMPOTENCY_KEY_REUSED",
         lambda rejection: rejection.has_header("Idempotency-Key"),
     ),
+    _Rule(
+        "POST /api/v1/artifacts/{artifact_id}/reuse",
+        _UNPROCESSABLE,
+        "IDEMPOTENCY_KEY_REUSED",
+        lambda rejection: rejection.has_header("Idempotency-Key"),
+    ),
     # A chave só é exigida sem `validate_only`, e OpenAPI não tem parâmetro condicional. Enviada
     # no formato publicado, a recusa seria defeito.
     _Rule(

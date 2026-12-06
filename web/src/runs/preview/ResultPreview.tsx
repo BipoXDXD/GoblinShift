@@ -15,6 +15,7 @@ import {
   MalformedPreviewError,
   type PageMap,
 } from "./api";
+import { BeforeAfterCompare } from "./BeforeAfterCompare";
 import type { CsvSample } from "./csvSample";
 
 const T = TEXT.run.results.preview;
@@ -35,13 +36,20 @@ interface ResultPreviewProps {
   /** A saída que o preview mostra; a rota de preview recebe o id dela. */
   readonly source: ResultReference;
   readonly preview: ResultReference;
+  /** Preview sanitizado da entrada (Image Forge, D18); quando disponível, abre o comparador. */
+  readonly sourcePreview?: ResultReference | undefined;
 }
 
 /**
- * O preview de uma saída, ao lado do download dela (2.2): imagem reduzida, amostra CSV em tabela
- * ou mapa de páginas do PDF. Formato que a interface não conhece não aparece (tolerant reader).
+ * O preview de uma saída, ao lado do download dela (2.2): imagem reduzida (ou comparador
+ * antes/depois quando há `source_preview`), amostra CSV em tabela ou mapa de páginas do PDF.
+ * Formato que a interface não conhece não aparece (tolerant reader).
  */
-export function ResultPreview({ source, preview }: ResultPreviewProps): ReactElement | null {
+export function ResultPreview({
+  source,
+  preview,
+  sourcePreview,
+}: ResultPreviewProps): ReactElement | null {
   const kind = previewKindOf(preview.logical_name);
   if (kind === null) {
     return null;
@@ -50,9 +58,15 @@ export function ResultPreview({ source, preview }: ResultPreviewProps): ReactEle
   if (unavailable !== null) {
     return <PreviewNote>{T.unavailable[unavailable]}</PreviewNote>;
   }
+  const hasSourcePreview =
+    sourcePreview !== undefined && unavailabilityOf(source, sourcePreview) === null;
   switch (kind) {
     case "image":
-      return <ImagePreview source={source} />;
+      return hasSourcePreview ? (
+        <BeforeAfterCompare source={source} />
+      ) : (
+        <ImagePreview source={source} />
+      );
     case "table":
       return <TablePreview source={source} />;
     case "pages":

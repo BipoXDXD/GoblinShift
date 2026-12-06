@@ -47,6 +47,11 @@ const runCommandSchema = z.object({
   parameters: z.record(z.string(), z.unknown()),
   input_upload_ids: z.array(z.string()),
 });
+const reuseArtifactSchema = z
+  .object({
+    filename: z.string().min(1).optional(),
+  })
+  .strict();
 
 // GET /runs: os parâmetros que a interface manda, com os limites da spec (1 a 100 por página).
 const runListQuerySchema = z
@@ -84,6 +89,7 @@ export interface SeededOutput {
   readonly name: string;
   readonly body: Buffer;
   readonly preview?: SeededPreview;
+  readonly sourcePreview?: SeededPreview;
 }
 
 export interface FakeApi {
@@ -247,6 +253,18 @@ class FakeState {
   readonly unhandled: string[] = [];
   /** Preview publicado, pelo id da saída de origem. */
   readonly previews = new Map<string, SeededPreview>();
+  /** Preview da entrada (antes), pelo id da saída de origem. */
+  readonly sourcePreviews = new Map<string, SeededPreview>();
+  /** Artefatos publicados, pelo artifact_id, para suportar reuso. */
+  readonly publishedArtifacts = new Map<
+    string,
+    {
+      readonly runId: string;
+      readonly name: string;
+      readonly body: Buffer;
+      readonly role: ArtifactReference["role"];
+    }
+  >();
   readonly #artifactsDir: string;
 
   constructor(artifactsDir: string) {
@@ -265,6 +283,8 @@ class FakeState {
       await this.createUploads(route, request);
     } else if (method === "PUT" && resource === "uploads" && action === "content" && id) {
       await this.receiveContent(route, request, id);
+    } else if (method === "GET" && resource === "uploads" && id && segments.length === 2) {
+      await this.getUpload(route, id);
     } else if (resource === "presets" && action === undefined) {
       await this.handlePreset(route, request, id);
     } else if (method === "DELETE" && resource === "uploads" && id && segments.length === 2) {
@@ -287,6 +307,10 @@ class FakeState {
       await route.continue();
     } else if (method === "GET" && resource === "artifacts" && id && action === "preview") {
       await this.preview(route, id);
+    } else if (method === "GET" && resource === "artifacts" && id && action === "source-preview") {
+      await this.sourcePreview(route, id);
+    } else if (method === "POST" && resource === "artifacts" && id && action === "reuse") {
+      await this.reuseArtifact(route, request, id);
     } else {
       this.unhandled.push(`${method} ${path}`);
       await fulfillProblem(route, "NOT_FOUND", { status: 404 });
@@ -536,8 +560,8 @@ class FakeState {
     const availability = this.availabilityOf(id);
     const artifacts =
       stored.outputs.length > 0
-        ? this.publishSeededOutputs(stored.outputs, availability)
-        : this.publishArtifacts(stored, availability);
+        ? this.publishSeededOutputs(id, stored.outputs, availability)
+        : this.publishArtifacts(id, stored, availability);
     const results: Schemas["RunResultsResponse"] = {
       published: true,
       expires_at: this.resultsExpiry(id),
@@ -568,6 +592,7 @@ class FakeState {
 
   /** Pacote `<receita>.zip` (nome da API real, packaging/spec.py) e um arquivo por entrada. */
   private publishArtifacts(
+    runId: string,
     stored: StoredRun,
     availability: ArtifactReference["availability"],
   ): ArtifactReference[] {
@@ -582,13 +607,14 @@ class FakeState {
         (output) => ({ role: "output" as const, ...output }),
       ),
     ];
-    return files.flatMap(({ role, name, body, preview }) => {
+    return files.flatMap(({ role, name, body, preview, sourcePreview }) => {
       const artifactId = randomUUID();
       writeArtifact(this.#artifactsDir, artifactId, {
         fileName: name,
         body,
         contentType: role === "package" ? "application/zip" : "application/octet-stream",
       });
+      this.publishedArtifacts.set(artifactId, { runId, name, body, role });
       const reference: ArtifactReference = {
         artifact_id: artifactId,
         logical_name: name,
@@ -597,14 +623,19 @@ class FakeState {
         availability,
         source_artifact_id: null,
       };
-      return preview === undefined
-        ? [reference]
-        : [reference, this.publishPreview(artifactId, preview, availability)];
+      return [
+        reference,
+        ...(preview === undefined ? [] : [this.publishPreview(artifactId, preview, availability)]),
+        ...(sourcePreview === undefined
+          ? []
+          : [this.publishSourcePreview(artifactId, sourcePreview, availability)]),
+      ];
     });
   }
 
-  /** As saídas semeadas, cada uma seguida do seu preview, como a publicação do worker grava. */
+  /** As saídas semeadas, cada uma seguida do seu preview e source_preview (D18). */
   private publishSeededOutputs(
+    runId: string,
     outputs: readonly SeededOutput[],
     availability: ArtifactReference["availability"],
   ): ArtifactReference[] {
@@ -615,6 +646,12 @@ class FakeState {
         body: output.body,
         contentType: "application/octet-stream",
       });
+      this.publishedArtifacts.set(artifactId, {
+        runId,
+        name: output.name,
+        body: output.body,
+        role: "output",
+      });
       const reference: ArtifactReference = {
         artifact_id: artifactId,
         logical_name: output.name,
@@ -623,10 +660,33 @@ class FakeState {
         availability,
         source_artifact_id: null,
       };
-      return output.preview === undefined
-        ? [reference]
-        : [reference, this.publishPreview(artifactId, output.preview, availability)];
+      return [
+        reference,
+        ...(output.preview === undefined
+          ? []
+          : [this.publishPreview(artifactId, output.preview, availability)]),
+        ...(output.sourcePreview === undefined
+          ? []
+          : [this.publishSourcePreview(artifactId, output.sourcePreview, availability)]),
+      ];
     });
+  }
+
+  /** Preview da entrada (antes), com papel `source_preview` e o id da saída (D18). */
+  private publishSourcePreview(
+    sourceId: string,
+    sourcePreview: SeededPreview,
+    availability: ArtifactReference["availability"],
+  ): ArtifactReference {
+    this.sourcePreviews.set(sourceId, sourcePreview);
+    return {
+      artifact_id: randomUUID(),
+      logical_name: `previews/source-${sourcePreview.name}`,
+      role: "source_preview",
+      file_name: sourcePreview.name,
+      availability,
+      source_artifact_id: sourceId,
+    };
   }
 
   /** Preview de uma saída, com papel `preview` e o id da saída de origem (ADR 037). */
@@ -662,6 +722,83 @@ class FakeState {
       },
       body: preview.body,
     });
+  }
+
+  /** GET /artifacts/{id}/source-preview: recebe o id da saída; sem source_preview, 404. */
+  private async sourcePreview(route: Route, sourceId: string): Promise<void> {
+    const preview = this.sourcePreviews.get(sourceId);
+    if (preview === undefined) {
+      await fulfillProblem(route, "NOT_FOUND", { status: 404 });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: preview.contentType,
+      headers: {
+        "Content-Disposition": `attachment; filename="${preview.name}"`,
+        ...PREVIEW_PROTECTION_HEADERS,
+      },
+      body: preview.body,
+    });
+  }
+
+  /** GET /uploads/{id}: metadados de um upload já existente. */
+  private async getUpload(route: Route, id: string): Promise<void> {
+    const upload = this.uploads.get(id);
+    if (upload === undefined) {
+      await fulfillProblem(route, "NOT_FOUND", { status: 404 });
+      return;
+    }
+    const details: Schemas["UploadDetails"] = {
+      id,
+      name: upload.name,
+      size: upload.size,
+      state: upload.content === null ? "created" : "ready",
+      availability: "available",
+      sha256:
+        upload.content === null ? null : createHash("sha256").update(upload.content).digest("hex"),
+      created_at: NOW,
+      ready_at: upload.content === null ? null : NOW,
+      expires_at: LATER,
+    };
+    await fulfillJson(route, details, { status: 200 });
+  }
+
+  /** POST /artifacts/{id}/reuse: cria um upload `ready` sem copiar bytes (ADR 007). */
+  private async reuseArtifact(route: Route, request: Request, artifactId: string): Promise<void> {
+    const artifact = this.publishedArtifacts.get(artifactId);
+    if (artifact === undefined) {
+      await fulfillProblem(route, "NOT_FOUND", { status: 404 });
+      return;
+    }
+    if (artifact.role !== "output" || this.availabilityOf(artifact.runId) !== "available") {
+      await fulfillProblem(route, "STATE_CONFLICT", { status: 409 });
+      return;
+    }
+    const rawBody = request.postData();
+    const parsed = reuseArtifactSchema.parse(
+      rawBody === null || rawBody.trim() === "" ? {} : request.postDataJSON(),
+    );
+    const baseName = artifact.name.split(/[\\/]/).at(-1) ?? "";
+    const chosenName = parsed.filename ?? (baseName === "" ? artifact.name : baseName);
+    const uploadId = randomUUID();
+    this.uploads.set(uploadId, {
+      name: chosenName,
+      size: artifact.body.length,
+      content: artifact.body,
+    });
+    const details: Schemas["UploadDetails"] = {
+      id: uploadId,
+      name: chosenName,
+      size: artifact.body.length,
+      state: "ready",
+      availability: "available",
+      sha256: createHash("sha256").update(artifact.body).digest("hex"),
+      created_at: NOW,
+      ready_at: NOW,
+      expires_at: LATER,
+    };
+    await fulfillJson(route, details, { status: 201 });
   }
 }
 

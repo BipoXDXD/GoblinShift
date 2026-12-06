@@ -22,6 +22,7 @@ from goblinshift.processing.recipe import (
     OutputGroup,
     OutputRole,
     Preview,
+    PreviewRole,
     Progress,
     Report,
 )
@@ -44,6 +45,7 @@ class PendingPreview:
     of: str
     logical_name: str
     content: bytes
+    role: PreviewRole = "preview"
 
 
 # Processa uma entrada e acrescenta à lista os previews pendentes dela.
@@ -83,10 +85,14 @@ def report_with_previews(
 def write_previews(
     out: OutputDir, pending: Iterable[PendingPreview]
 ) -> Mapping[int, tuple[Preview, ...]]:
-    """Grava na ordem recebida o que cabe no teto do formato e no espaço que resta; devolve os
-    gravados por posição de entrada."""
+    """Grava primeiro os previews de saída e depois `source_preview`, enquanto couber nos tetos.
+
+    A prioridade garante que `source_preview` nunca derrube um preview de resultado no limite de
+    220 arquivos nem falhe a execução quando faltar espaço.
+    """
     written: dict[int, tuple[Preview, ...]] = {}
-    for preview in pending:
+    ordered = sorted(pending, key=lambda item: 0 if item.role == "preview" else 1)
+    for preview in ordered:
         size = len(preview.content)
         if size > _max_bytes(preview.logical_name) or not out.room_for(size):
             continue
@@ -97,7 +103,7 @@ def write_previews(
             stream.write(preview.content)
         written[preview.position] = (
             *written.get(preview.position, ()),
-            Preview(output.name, preview.of),
+            Preview(output.name, preview.of, role=preview.role),
         )
     return written
 

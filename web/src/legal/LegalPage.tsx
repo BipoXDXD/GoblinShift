@@ -1,7 +1,10 @@
+import { Info } from "lucide-react";
 import { useEffect, useMemo, type ReactElement } from "react";
 import { useLocation } from "react-router";
 
 import { FocusHeading } from "../components/a11y/FocusHeading";
+import { useLocale } from "../i18n/context";
+import { TEXT } from "../text";
 import { LegalDocument, sectionsOf } from "./LegalDocument";
 import { parseMarkdown, type Block } from "./markdown";
 
@@ -17,6 +20,7 @@ interface LegalPageProps {
  * texto que a pessoa aceita é o mesmo que está versionado.
  */
 export function LegalPage({ fallbackTitle, markdown }: LegalPageProps): ReactElement {
+  const { locale } = useLocale();
   const { title, blocks } = useMemo(() => splitTitle(parseMarkdown(markdown)), [markdown]);
   const sections = useMemo(() => sectionsOf(blocks), [blocks]);
   const { hash } = useLocation();
@@ -32,6 +36,15 @@ export function LegalPage({ fallbackTitle, markdown }: LegalPageProps): ReactEle
   return (
     <article className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       <FocusHeading takesFocus={target === undefined}>{title ?? fallbackTitle}</FocusHeading>
+      {locale === "en" && (
+        <div
+          role="note"
+          className="flex gap-3 rounded-lg border-l-4 border-warning-accent bg-warning-bg p-4 text-warning-fg"
+        >
+          <Info aria-hidden="true" className="mt-1 size-4 flex-none" />
+          <p className="max-w-prose text-sm">{TEXT.legal.portugueseBindingNotice}</p>
+        </div>
+      )}
       <LegalDocument blocks={blocks} sections={sections} />
     </article>
   );

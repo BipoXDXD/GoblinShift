@@ -12,6 +12,7 @@ from goblinshift.processing.recipe import (
     ItemDuplicate,
     ItemOk,
     ItemRejected,
+    Preview,
     RecipeFailure,
     Report,
     ReportItem,
@@ -71,7 +72,7 @@ def _item(item: ReportItem, original_name: str) -> dict[str, object]:
                 "counts": dict(item.counts),
                 "details": dict(item.details),
                 "warnings": _warnings(item.warnings),
-                "previews": [{"path": p.path, "of": p.of} for p in item.previews],
+                "previews": [_preview(p) for p in item.previews],
                 "notices": [notice.value for notice in item.notices],
             }
         case ItemRejected():
@@ -91,6 +92,14 @@ def _item(item: ReportItem, original_name: str) -> dict[str, object]:
             }
         case unreachable:
             assert_never(unreachable)
+
+
+def _preview(preview: Preview) -> dict[str, object]:
+    """`role` só aparece fora do padrão (`preview`), mantendo o formato anterior dos demais."""
+    encoded: dict[str, object] = {"path": preview.path, "of": preview.of}
+    if preview.role != "preview":
+        encoded["role"] = preview.role
+    return encoded
 
 
 def _warnings(warnings: Sequence[ReportWarning]) -> list[dict[str, object]]:

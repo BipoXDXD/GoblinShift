@@ -1,3 +1,4 @@
+import { Terminal } from "lucide-react";
 import { useEffect, useId, useState, type ReactElement } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -10,7 +11,13 @@ import { RECIPE_LIST } from "../recipes/registry";
 import { ShareNotice } from "../share/ShareNotice";
 import { TEXT } from "../text";
 import { buttonClassName } from "../components/ui/Button";
-import { SHARE_STATUS_PARAM, SHARE_UNAVAILABLE, workbenchPath, workbenchSamplePath } from "./paths";
+import {
+  PATHS,
+  SHARE_STATUS_PARAM,
+  SHARE_UNAVAILABLE,
+  workbenchPath,
+  workbenchSamplePath,
+} from "./paths";
 
 const T = TEXT.home;
 /** Âncora da seção das receitas, alvo do "ou escolha uma receita" da abertura. */
@@ -30,10 +37,12 @@ export function HomePage(): ReactElement {
       {/* A partir de 1024 px o palco é alto (480 px mais controles e seletor): o título sobe para o
           topo, ao lado do palco, em vez de boiar no meio da coluna, e a faixa perde 32 px de
           padding vertical, para as receitas ficarem mais perto da primeira tela. */}
-      <section className="flex flex-col gap-8 rounded-lg bg-hero-band px-6 py-12 md:flex-row md:items-center md:px-12 md:py-16 lg:items-start lg:py-12">
-        <div className="flex max-w-prose flex-col gap-4">
-          <FocusHeading size="hero">{T.title}</FocusHeading>
-          <p className="text-lg text-fg-muted">{T.lead}</p>
+      <section className="flex flex-col gap-8 rounded-lg bg-hero-band px-6 py-8 shadow-card md:flex-row md:items-center md:justify-between md:px-12 md:py-12 lg:items-start lg:gap-12">
+        <div className="flex min-w-0 flex-1 flex-col gap-6">
+          <div className="flex max-w-prose flex-col gap-3">
+            <FocusHeading size="hero">{T.title}</FocusHeading>
+            <p className="text-lg leading-relaxed text-fg-muted">{T.lead}</p>
+          </div>
           {shareUnavailable && <ShareNotice role="status">{TEXT.share.unavailable}</ShareNotice>}
           {/* Antes da cena na ordem do DOM: no celular, a cena e os cartões ficam abaixo da dobra,
               e o primeiro uso fica a um clique. */}
@@ -48,18 +57,29 @@ export function HomePage(): ReactElement {
               {T.orChoose}
             </a>
           </div>
+          <div className="border-t border-line-soft pt-4">
+            <Link
+              to={PATHS.apiGuide}
+              className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-link"
+            >
+              <Terminal aria-hidden="true" className="size-4 flex-none" />
+              {TEXT.apiGuide.title}
+            </Link>
+          </div>
         </div>
         <OficinaHero />
       </section>
       <section
         id={RECIPES_ANCHOR}
         aria-labelledby={recipesHeadingId}
-        className="flex scroll-mt-4 flex-col gap-4"
+        className="flex scroll-mt-4 flex-col gap-6"
       >
-        <h2 id={recipesHeadingId} className="text-sm font-semibold text-fg-muted">
-          {T.recipesHeading}
-        </h2>
-        <ul className="grid gap-4 md:grid-cols-3 md:gap-6">
+        <div className="border-b border-line-soft pb-3">
+          <h2 id={recipesHeadingId} className="font-display text-xl font-semibold text-fg">
+            {T.recipesHeading}
+          </h2>
+        </div>
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-6">
           {RECIPE_LIST.map((recipe) => (
             <RecipeCard key={recipe.id} recipeId={recipe.id} to={workbenchPath(recipe.id)} />
           ))}

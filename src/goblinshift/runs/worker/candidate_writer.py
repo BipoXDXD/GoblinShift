@@ -32,6 +32,7 @@ from goblinshift.files.candidates import held_input_contents
 from goblinshift.files.retention import remove_file_after_commit
 from goblinshift.files.states import ArtifactRole
 from goblinshift.files.storage import FileStorage
+from goblinshift.processing.recipe import PreviewRole
 from goblinshift.runs.store import LostFencing, run_transaction
 from goblinshift.runs.worker.claim import ClaimedAttempt
 from goblinshift.runs.worker.collection import (
@@ -147,13 +148,19 @@ def _files_to_publish(collected: Collected) -> list[tuple[OutputFile, ArtifactRo
     O preview vem depois de todo o conteúdo: a publicação precisa do artefato de origem já criado.
     """
     files = [(output, ArtifactRole.OUTPUT) for output in collected.outputs]
-    files += [(preview.file, ArtifactRole.PREVIEW) for preview in collected.previews]
+    files += [
+        (preview.file, _preview_artifact_role(preview.role)) for preview in collected.previews
+    ]
     files.append((collected.report_file, ArtifactRole.REPORT))
     if collected.manifest_file is not None:
         files.append((collected.manifest_file, ArtifactRole.MANIFEST))
     if collected.package_file is not None:
         files.append((collected.package_file, ArtifactRole.PACKAGE))
     return files
+
+
+def _preview_artifact_role(role: PreviewRole) -> ArtifactRole:
+    return ArtifactRole.SOURCE_PREVIEW if role == "source_preview" else ArtifactRole.PREVIEW
 
 
 def _preview_sources(collected: Collected) -> dict[str, str]:

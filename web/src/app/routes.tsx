@@ -1,5 +1,7 @@
+import type { ComponentType, ReactElement } from "react";
 import type { RouteObject } from "react-router";
 
+import { useLocale } from "../i18n/context";
 import type { SiteNotice } from "../notice/notice";
 import { RECIPE_IDS, RECIPE_TITLES } from "../recipes/titles";
 import type { UploadServices } from "../upload/useUploadBatch";
@@ -21,6 +23,10 @@ export interface AppServices {
   readonly notice: SiteNotice | null;
 }
 
+const LocalizedNotFound = withLocale(NotFoundPage);
+const LocalizedRootFailure = withLocale(RootFailure);
+const LocalizedRouteFailure = withLocale(RouteFailure);
+
 /**
  * Cada tela é um chunk próprio (`lazy`), baixado só quando a rota abre: o JS inicial fica com o
  * React, o router e a moldura. A 404 fica no chunk de entrada porque é pequena e o `*` a usa
@@ -31,7 +37,7 @@ export function createRoutes({ uploadServices, now, notice }: AppServices): Rout
   return [
     {
       element: <Layout now={now} notice={notice} />,
-      errorElement: <RootFailure />,
+      errorElement: <LocalizedRootFailure />,
       // Na primeira carga o router espera o chunk da tela antes de pintar; é um pedido curto, e
       // um indicador ali piscaria. Sem este componente o React Router avisa no console.
       HydrateFallback: EmptyFallback,
@@ -40,115 +46,134 @@ export function createRoutes({ uploadServices, now, notice }: AppServices): Rout
           path: PATHS.home,
           lazy: async () => {
             const { HomePage } = await import("./HomePage");
-            return { Component: HomePage };
+            return { Component: withLocale(HomePage) };
           },
         },
         ...workbenchRoutes(uploadServices),
         {
           path: PATHS.history,
-          handle: titled(TEXT.history.title),
+          handle: titled(() => TEXT.history.title),
           lazy: async () => {
             const { HistoryPage } = await import("../history/HistoryPage");
-            return { element: <HistoryPage now={now} /> };
+            return {
+              Component: function LocalizedHistory(): ReactElement {
+                useLocale();
+                return <HistoryPage now={now} />;
+              },
+            };
           },
         },
         {
           path: PATHS.signIn,
-          handle: titled(TEXT.account.signIn.navSignIn),
+          handle: titled(() => TEXT.account.signIn.navSignIn),
           lazy: async () => {
             const { SignInPage } = await import("../account/SignInPage");
-            return { Component: SignInPage };
+            return { Component: withLocale(SignInPage) };
           },
         },
         {
           path: PATHS.access,
-          handle: titled(TEXT.account.access.title),
+          handle: titled(() => TEXT.account.access.title),
           lazy: async () => {
             const { AccessPage } = await import("../account/AccessPage");
-            return { element: <AccessPage now={now} /> };
+            return {
+              Component: function LocalizedAccess(): ReactElement {
+                useLocale();
+                return <AccessPage now={now} />;
+              },
+            };
           },
         },
         {
           path: PATHS.apiGuide,
-          handle: titled(TEXT.apiGuide.title),
+          handle: titled(() => TEXT.apiGuide.title),
           lazy: async () => {
             const { ApiGuidePage } = await import("../account/ApiGuidePage");
-            return { Component: ApiGuidePage };
+            return { Component: withLocale(ApiGuidePage) };
           },
         },
         {
           path: PATHS.accountDeleted,
-          handle: titled(TEXT.account.deletion.doneTitle),
+          handle: titled(() => TEXT.account.deletion.doneTitle),
           lazy: async () => {
             const { AccountDeletedPage } = await import("../account/AccountDeletedPage");
-            return { Component: AccountDeletedPage };
+            return { Component: withLocale(AccountDeletedPage) };
           },
         },
         {
           path: PATHS.acceptTerms,
-          handle: titled(TEXT.pageTitles.acceptTerms),
+          handle: titled(() => TEXT.pageTitles.acceptTerms),
           lazy: async () => {
             const { AcceptTermsPage } = await import("../terms/AcceptTermsPage");
-            return { Component: AcceptTermsPage };
+            return { Component: withLocale(AcceptTermsPage) };
           },
         },
         {
           path: PATHS.terms,
-          handle: titled(TEXT.legal.termsTitle),
+          handle: titled(() => TEXT.legal.termsTitle),
           lazy: async () => {
             const { TermsPage } = await import("../legal/TermsPage");
-            return { Component: TermsPage };
+            return { Component: withLocale(TermsPage) };
           },
         },
         {
           path: PATHS.privacy,
-          handle: titled(TEXT.legal.privacyTitle),
+          handle: titled(() => TEXT.legal.privacyTitle),
           lazy: async () => {
             const { PrivacyPage } = await import("../legal/PrivacyPage");
-            return { Component: PrivacyPage };
+            return { Component: withLocale(PrivacyPage) };
           },
         },
         {
           path: PATHS.accessibility,
-          handle: titled(TEXT.legal.accessibilityTitle),
+          handle: titled(() => TEXT.legal.accessibilityTitle),
           lazy: async () => {
             const { AccessibilityPage } = await import("../legal/AccessibilityPage");
-            return { Component: AccessibilityPage };
+            return { Component: withLocale(AccessibilityPage) };
           },
         },
         {
           path: PATHS.credits,
-          handle: titled(TEXT.credits.title),
+          handle: titled(() => TEXT.credits.title),
           lazy: async () => {
             const { CreditsPage } = await import("../legal/CreditsPage");
-            return { Component: CreditsPage };
+            return { Component: withLocale(CreditsPage) };
           },
         },
         {
           path: PATHS.status,
-          handle: titled(TEXT.status.title),
+          handle: titled(() => TEXT.status.title),
           lazy: async () => {
             const { StatusPage } = await import("../status/StatusPage");
-            return { Component: StatusPage };
+            return { Component: withLocale(StatusPage) };
           },
         },
         {
           path: PATHS.share,
-          handle: titled(TEXT.share.title),
+          handle: titled(() => TEXT.share.title),
           lazy: async () => {
             const { SharePage } = await import("../share/SharePage");
-            return { Component: SharePage };
+            return { Component: withLocale(SharePage) };
           },
         },
         {
           path: PATHS.run,
-          handle: titled(TEXT.run.title),
+          handle: titled(() => TEXT.run.title),
           lazy: async () => {
             const { RunPage } = await import("../runs/RunPage");
-            return { element: <RunPage now={now} /> };
+            return {
+              Component: function LocalizedRun(): ReactElement {
+                useLocale();
+                return <RunPage now={now} />;
+              },
+            };
           },
         },
-        { path: "*", element: <NotFoundPage />, handle: titled(TEXT.notFound.title) },
+        {
+          path: "*",
+          element: <LocalizedNotFound />,
+          handle: titled(() => TEXT.notFound.title),
+        },
       ]),
     },
   ];
@@ -159,7 +184,7 @@ export function createRoutes({ uploadServices, now, notice }: AppServices): Rout
  * uma publicação) cai na tela padrão do React Router, em inglês e sem navegação.
  */
 function withRouteFailure(screens: RouteObject[]): RouteObject[] {
-  return [{ errorElement: <RouteFailure />, children: screens }];
+  return [{ errorElement: <LocalizedRouteFailure />, children: screens }];
 }
 
 /**
@@ -172,18 +197,34 @@ function workbenchRoutes(uploadServices: UploadServices): RouteObject[] {
     ...RECIPE_IDS.map((recipeId) => ({
       path: workbenchPath(recipeId),
       caseSensitive: true,
-      handle: titled(TEXT.workbench.title(RECIPE_TITLES[recipeId])),
+      handle: titled(() => TEXT.workbench.title(RECIPE_TITLES[recipeId])),
       lazy: async () => {
         const { WorkbenchPage } = await import("../workbench/WorkbenchPage");
-        return { element: <WorkbenchPage recipeId={recipeId} uploadServices={uploadServices} /> };
+        return {
+          Component: function LocalizedWorkbench(): ReactElement {
+            useLocale();
+            return <WorkbenchPage recipeId={recipeId} uploadServices={uploadServices} />;
+          },
+        };
       },
     })),
   ];
 }
 
+function withLocale(Screen: ComponentType): ComponentType {
+  return function LocalizedScreen(): ReactElement {
+    useLocale();
+    return <Screen />;
+  };
+}
+
 /** Título da aba da rota (Layout); a Oficina fica só com o nome do site. */
-function titled(title: string): PageTitleHandle {
-  return { title };
+function titled(getTitle: () => string): PageTitleHandle {
+  return {
+    get title(): string {
+      return getTitle();
+    },
+  };
 }
 
 function EmptyFallback(): null {

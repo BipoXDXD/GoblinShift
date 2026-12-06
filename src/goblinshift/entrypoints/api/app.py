@@ -18,6 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from goblinshift.entrypoints.api import (
     api_docs,
     api_keys,
+    artifact_reuse,
     artifacts,
     auth_login,
     auth_session,
@@ -216,6 +217,7 @@ def create_app(
     api.include_router(api_keys.router)
     api.include_router(uploads.router)
     api.include_router(artifacts.router)
+    api.include_router(artifact_reuse.router)
     api.include_router(presets.router)
     api.include_router(runs.router)
     api.include_router(runs_cancel.router)

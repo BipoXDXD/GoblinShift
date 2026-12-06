@@ -74,7 +74,7 @@ upload = Table(
     metadata,
     Column("id", Uuid, primary_key=True, server_default=func.uuidv7()),
     Column("owner_id", Uuid, nullable=False),
-    Column("object_id", Uuid, nullable=False, unique=True),
+    Column("object_id", Uuid, nullable=False),
     # Dado do usuário, nunca caminho (3.6). Anulado 30 dias depois de criado, só depois da
     # exclusão (1.7, "Retenção"; migração 0010).
     Column("original_name", Text),
@@ -96,6 +96,7 @@ upload = Table(
         ["stored_object.owner_id", "stored_object.id"],
         ondelete="RESTRICT",
     ),
+    Index("upload_object_id_idx", "object_id"),
     Index(None, "owner_id", "created_at"),
     Index(None, "owner_id", "request_key", postgresql_where=text("request_key IS NOT NULL")),
     # Uploads vivos da conta (teto de `files.uploads`): só as linhas sem exclusão, pelo vencimento.
@@ -144,7 +145,7 @@ artifact = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("expires_at", DateTime(timezone=True), nullable=False),
     Column("deleted_at", DateTime(timezone=True)),
-    # Só no preview: a saída de conteúdo de que ele deriva (GET /artifacts/{id}/preview).
+    # No preview e no source_preview: a saída de conteúdo de que ele deriva.
     Column("source_artifact_id", Uuid),
     UniqueConstraint("owner_id", "id"),
     ForeignKeyConstraint(
@@ -167,8 +168,14 @@ artifact = Table(
     CheckConstraint("octet_length(file_name) BETWEEN 1 AND 240", name="file_name"),
     CheckConstraint("file_name IS NOT NULL OR deleted_at IS NOT NULL", name="name_until_deleted"),
     Index("artifact_expires_at_idx", "expires_at", postgresql_where=text("deleted_at IS NULL")),
-    CheckConstraint("role IN ('output', 'report', 'manifest', 'package', 'preview')", name="role"),
-    CheckConstraint("(role = 'preview') = (source_artifact_id IS NOT NULL)", name="preview_source"),
+    CheckConstraint(
+        "role IN ('output', 'report', 'manifest', 'package', 'preview', 'source_preview')",
+        name="role",
+    ),
+    CheckConstraint(
+        "(role IN ('preview', 'source_preview')) = (source_artifact_id IS NOT NULL)",
+        name="preview_source",
+    ),
 )
 
 object_use = Table(

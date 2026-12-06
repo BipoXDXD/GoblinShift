@@ -7,11 +7,21 @@ import type { RecipeId } from "./types";
  * formulários de todas as receitas.
  */
 export const RECIPE_TITLES: Readonly<Record<RecipeId, string>> = {
-  "csv-janitor": TEXT.csvJanitor.title,
-  "image-forge": TEXT.imageForge.title,
-  "downloads-detox": TEXT.downloadsDetox.title,
-  "pdf-press": TEXT.pdfPress.title,
-  "media-mill": TEXT.mediaMill.title,
+  get "csv-janitor"(): string {
+    return TEXT.csvJanitor.title;
+  },
+  get "image-forge"(): string {
+    return TEXT.imageForge.title;
+  },
+  get "downloads-detox"(): string {
+    return TEXT.downloadsDetox.title;
+  },
+  get "pdf-press"(): string {
+    return TEXT.pdfPress.title;
+  },
+  get "media-mill"(): string {
+    return TEXT.mediaMill.title;
+  },
 };
 
 /** Os ids do registro; a ordem de exibição é a do `RECIPE_LIST`, não esta. */

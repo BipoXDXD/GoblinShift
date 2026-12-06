@@ -357,7 +357,10 @@ def test_preview_jpeg_cabe_em_512_e_deriva_da_saida(work: Workspace) -> None:
 
     item = only_ok(work.run())
 
-    assert item.previews == (Preview("previews/a.jpg", "images/a.png"),)
+    assert item.previews == (
+        Preview("previews/a.jpg", "images/a.png"),
+        Preview("previews/a-before.jpg", "images/a.png", role="source_preview"),
+    )
     preview = work.open_output("previews/a.jpg")
     assert (preview.format, preview.size) == ("JPEG", (512, 256))
 
@@ -404,6 +407,8 @@ def test_previews_vem_depois_de_todas_as_saidas(work: Workspace) -> None:
         "thumbnails/b.png",
         "previews/a.jpg",
         "previews/b.jpg",
+        "previews/a-before.jpg",
+        "previews/b-before.jpg",
     ]
 
 

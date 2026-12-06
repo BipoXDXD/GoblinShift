@@ -29,6 +29,7 @@ CREATE_PRESET = "POST /api/v1/presets"
 REPLACE_PRESET = "PUT /api/v1/presets/{preset_id}"
 DELETE_PRESET = "DELETE /api/v1/presets/{preset_id}"
 RUN_PRESET = "POST /api/v1/presets/{preset_id}/runs"
+REUSE_ARTIFACT = "POST /api/v1/artifacts/{artifact_id}/reuse"
 
 
 def _problem(code: str, *errors: tuple[str, str]) -> dict[str, Any]:
@@ -97,6 +98,12 @@ def _rejection(
                 ("body.input_upload_ids", "value_error"),
             ),
         ),
+        _rejection(
+            REUSE_ARTIFACT,
+            422,
+            _problem("IDEMPOTENCY_KEY_REUSED"),
+            headers={"Idempotency-Key": "chave-repetida-1234"},
+        ),
     ],
     ids=[
         "chave-ausente",
@@ -113,6 +120,7 @@ def _rejection(
         "nome-com-formato-fora-do-plano-basico",
         "arquivo-comum-acima-de-32-mib",
         "regra-cruzada-dos-parametros",
+        "reuso-idempotency-key-reutilizada",
     ],
 )
 def test_aceita_recusa_por_regra_que_o_json_schema_nao_expressa(rejection: Rejection) -> None:

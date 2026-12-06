@@ -105,9 +105,12 @@ test("Oficina: o Tab segue a leitura, do pular para o conteúdo aos cartões @ke
       "Histórico",
       "Acesso",
       "Tema Sistema",
+      "PT — Português (Brasil)",
+      "EN — English",
       // O primeiro uso vem antes do palco na ordem do DOM (HomePage): a um clique no celular.
       "Testar com um exemplo",
       "ou escolha uma receita",
+      "Usar a API com chave",
       // O seletor do elenco do palco 3D (ADR 038); sem GPU, como no CI, a cena não monta e o palco
       // e os botões Girar e Pose inicial não entram no Tab.
       "Rúbia",

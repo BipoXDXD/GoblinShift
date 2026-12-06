@@ -1,6 +1,14 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { useSearchParams } from "react-router";
+import { z } from "zod";
 
 import { useApiClient } from "../api/ApiClientContext";
 import { SAMPLE_PARAM, SHARED_PARAM } from "../app/paths";
@@ -12,6 +20,7 @@ import {
   type CatalogVersion,
 } from "../catalog/api";
 import { ANNOUNCE_DELAY_MS, LiveRegion } from "../components/a11y/LiveRegion";
+import { DangerAlert } from "../components/feedback/DangerAlert";
 import { FailureNotice } from "../components/feedback/FailureNotice";
 import type { Preset } from "../presets/api";
 import {
@@ -23,6 +32,7 @@ import {
 } from "../recipes/registry";
 import type { RecipeId } from "../recipes/types";
 import { TEXT } from "../text";
+import { getUpload, type UploadDetails } from "../upload/api";
 import type { UploadServices } from "../upload/useUploadBatch";
 import { peekDraft, takeDraft, type WorkbenchDraft } from "./draft";
 import {
@@ -39,11 +49,20 @@ interface WorkbenchPageProps {
   readonly uploadServices: UploadServices;
 }
 
+const UPLOAD_PARAM = "upload";
+const uploadIdSchema = z.uuid();
+
+function uploadIdFromSearch(search: URLSearchParams): string | null {
+  const parsed = uploadIdSchema.safeParse(search.get(UPLOAD_PARAM));
+  return parsed.success ? parsed.data : null;
+}
+
 /** Rota da Bancada de uma receita do registro (routes.tsx tem uma por receita). */
 export function WorkbenchPage({ recipeId, uploadServices }: WorkbenchPageProps): ReactElement {
   const recipe = recipeOf(recipeId);
   const [search, setSearch] = useSearchParams();
   const source = sourceFromSearch(search);
+  const uploadId = uploadIdFromSearch(search);
   const sampleRequested = search.get(SAMPLE_PARAM) === "1";
   // Tira o `?exemplo=1` com replace depois que a Bancada pede a amostra: recarregar ou voltar não
   // a carrega de novo. O parâmetro não entra na key, então a Bancada não remonta.
@@ -57,14 +76,15 @@ export function WorkbenchPage({ recipeId, uploadServices }: WorkbenchPageProps):
       { replace: true },
     );
   }, [setSearch]);
-  // A key recria a Bancada ao trocar de origem (preset, execução) e também de receita: cada
-  // receita tem a sua rota, mas o React Router não dá key às rotas e reaproveitaria esta página.
-  // Assim nada herda arquivos nem parâmetros.
+  // A key recria a Bancada ao trocar de origem (preset, execução, upload) e também de receita:
+  // cada receita tem a sua rota, mas o React Router não dá key às rotas e reaproveitaria esta
+  // página. Assim nada herda arquivos nem parâmetros.
   return (
     <CatalogGate
-      key={`${recipe.id}:${source?.kind ?? ""}:${source?.id ?? ""}`}
+      key={`${recipe.id}:${source?.kind ?? ""}:${source?.id ?? ""}:${uploadId ?? ""}`}
       recipe={recipe}
       source={source}
+      uploadId={uploadId}
       sharedId={search.get(SHARED_PARAM)}
       uploadServices={uploadServices}
       sampleRequested={sampleRequested}
@@ -77,6 +97,8 @@ interface CatalogGateProps {
   readonly recipe: RecipeModule;
   /** Preset (`?preset=`) ou execução (`?execucao=`) que pré-preenche os parâmetros. */
   readonly source: SourceRef | null;
+  /** Upload pré-carregado (`?upload=<uuid>`) vindo do reuso de artefato. */
+  readonly uploadId: string | null;
   /** Compartilhamento (`?compartilhado=`) cujos arquivos a Bancada recebe ao abrir (ADR 064). */
   readonly sharedId: string | null;
   readonly uploadServices: UploadServices;
@@ -100,6 +122,7 @@ function sessionDraftStorage(): Storage {
 function CatalogGate({
   recipe,
   source,
+  uploadId,
   sharedId,
   uploadServices,
   sampleRequested,
@@ -107,6 +130,18 @@ function CatalogGate({
 }: CatalogGateProps): ReactElement {
   const client = useApiClient();
   const loaded = useParameterSource(source);
+  const uploadQuery = useQuery({
+    queryKey: ["uploads", uploadId, "preload"] as const,
+    queryFn: ({ signal }) => {
+      if (uploadId === null) {
+        throw new Error("upload ausente: a consulta só roda com um");
+      }
+      return getUpload(client, uploadId, signal);
+    },
+    enabled: uploadId !== null,
+    retry: false,
+    gcTime: 0,
+  });
   const [restoredDraft] = useState<WorkbenchDraft | null>(() =>
     source === null
       ? peekDraft(sessionDraftStorage, {
@@ -127,21 +162,35 @@ function CatalogGate({
     // Muda só com um deploy; o navegador revalida pelo ETag a cada carga da página.
     staleTime: Infinity,
   });
+  const preload = resolvePreloadedUpload(uploadId, uploadQuery);
+  const effectiveUploadServices = useMemo<UploadServices>(
+    () =>
+      preload.upload === undefined
+        ? uploadServices
+        : { ...uploadServices, preloadedUpload: preload.upload },
+    [uploadServices, preload.upload],
+  );
   const effectiveSource: SourceRef | null =
     source ?? (restoredDraft === null ? null : { kind: "draft", id: recipe.id });
   const { announcement, body } = gateBody({
     recipe,
     source,
+    uploadId,
     sharedId,
-    uploadServices,
+    uploadServices: effectiveUploadServices,
     sampleRequested,
     onSampleRequested,
     catalog,
     loaded,
+    uploadPending: uploadId !== null && uploadQuery.isPending,
+    preload,
     restoredDraft,
   });
   return (
-    <SourceAnnouncer source={effectiveSource} message={announcement}>
+    <SourceAnnouncer
+      hasRegion={effectiveSource !== null || uploadId !== null}
+      message={announcement}
+    >
       <div className="flex flex-col gap-8">
         <WorkbenchHeader title={TEXT.workbench.title(recipe.title)} />
         {body}
@@ -150,9 +199,17 @@ function CatalogGate({
   );
 }
 
+interface PreloadedUploadResolution {
+  readonly upload: UploadDetails | undefined;
+  readonly notice: ReactNode;
+  readonly announcement: string | null;
+}
+
 interface GateBodyInput extends CatalogGateProps {
   readonly catalog: UseQueryResult<Catalog>;
   readonly loaded: UseQueryResult<ParameterSource>;
+  readonly uploadPending: boolean;
+  readonly preload: PreloadedUploadResolution;
   readonly restoredDraft: WorkbenchDraft | null;
 }
 
@@ -166,13 +223,15 @@ function gateBody({
   onSampleRequested,
   catalog,
   loaded,
+  uploadPending,
+  preload,
   restoredDraft,
 }: GateBodyInput): {
   readonly announcement: string | null;
   readonly body: ReactNode;
 } {
   const sourcePending = source !== null && loaded.isPending;
-  if (catalog.data === undefined || sourcePending) {
+  if (catalog.data === undefined || sourcePending || uploadPending) {
     return {
       announcement: null,
       body:
@@ -180,7 +239,11 @@ function gateBody({
           <CatalogPending error={catalog.error} />
         ) : (
           <p className="text-fg-muted">
-            {source?.kind === "run" ? TEXT.history.loadingRun : TEXT.presets.loadingPreset}
+            {sourcePending
+              ? source.kind === "run"
+                ? TEXT.history.loadingRun
+                : TEXT.presets.loadingPreset
+              : TEXT.run.results.reuse.uploadPreload.loading}
           </p>
         ),
     };
@@ -217,8 +280,12 @@ function gateBody({
           source: activeSource,
           error: source === null ? null : loaded.error,
         });
+  const combinedNotice = combineNotices(prefilled.notice, preload.notice);
+  const combinedAnnouncement =
+    [prefilled.announcement, preload.announcement].filter((part) => part !== null).join(" ") ||
+    null;
   return {
-    announcement: prefilled.announcement,
+    announcement: combinedAnnouncement,
     body: (
       <Workbench
         recipe={recipe}
@@ -229,7 +296,7 @@ function gateBody({
             ? null
             : recipe.formFor({ ...version, defaults: { ...version.defaults, ...defaults } })
         }
-        notice={prefilled.notice}
+        notice={combinedNotice}
         sourcePreset={prefilled.preset}
         sharedId={sharedId}
         uploadServices={uploadServices}
@@ -241,7 +308,7 @@ function gateBody({
 }
 
 interface SourceAnnouncerProps {
-  readonly source: SourceRef | null;
+  readonly hasRegion: boolean;
   /** O aviso de origem a anunciar; `null` enquanto ele não existe. */
   readonly message: string | null;
   readonly children: ReactNode;
@@ -253,7 +320,7 @@ interface SourceAnnouncerProps {
  * todas as etapas, montada vazia desde o "Carregando". O texto entra `ANNOUNCE_DELAY_MS` depois de
  * mudar, para que também a Bancada que abre direto do cache tenha a região vazia antes do aviso.
  */
-function SourceAnnouncer({ source, message, children }: SourceAnnouncerProps): ReactElement {
+function SourceAnnouncer({ hasRegion, message, children }: SourceAnnouncerProps): ReactElement {
   const [announced, setAnnounced] = useState<string | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -266,7 +333,7 @@ function SourceAnnouncer({ source, message, children }: SourceAnnouncerProps): R
   return (
     <>
       {children}
-      {source !== null && <LiveRegion message={announced} visuallyHidden />}
+      {hasRegion && <LiveRegion message={announced} visuallyHidden />}
     </>
   );
 }
@@ -357,4 +424,70 @@ function CatalogPending({ error }: { readonly error: Error | null }): ReactEleme
   ) : (
     <FailureNotice error={error} />
   );
+}
+
+function resolvePreloadedUpload(
+  uploadId: string | null,
+  uploadQuery: UseQueryResult<UploadDetails>,
+): PreloadedUploadResolution {
+  if (uploadId === null || uploadQuery.isPending) {
+    return { upload: undefined, notice: null, announcement: null };
+  }
+  if (uploadQuery.error !== null) {
+    return {
+      upload: undefined,
+      notice: (
+        <FailureNotice
+          error={uploadQuery.error}
+          messages={{
+            NOT_FOUND: TEXT.run.results.reuse.uploadPreload.unavailable,
+            GONE: TEXT.run.results.reuse.uploadPreload.unavailable,
+            STATE_CONFLICT: TEXT.run.results.reuse.uploadPreload.unavailable,
+          }}
+        />
+      ),
+      announcement: null,
+    };
+  }
+  const upload = uploadQuery.data;
+  if (upload.availability !== "available" || upload.state === "failed") {
+    return {
+      upload: undefined,
+      notice: (
+        <DangerAlert>
+          <p className="font-semibold">{TEXT.run.results.reuse.uploadPreload.unavailable}</p>
+        </DangerAlert>
+      ),
+      announcement: null,
+    };
+  }
+  if (upload.state !== "ready") {
+    return {
+      upload: undefined,
+      notice: (
+        <DangerAlert>
+          <p className="font-semibold">{TEXT.run.results.reuse.uploadPreload.notReady}</p>
+        </DangerAlert>
+      ),
+      announcement: null,
+    };
+  }
+  const text = TEXT.run.results.reuse.uploadPreload.notice(upload.name ?? upload.id);
+  return {
+    upload,
+    notice: <SourceNotice>{text}</SourceNotice>,
+    announcement: text,
+  };
+}
+
+function combineNotices(first: ReactNode, second: ReactNode): ReactNode {
+  if (first !== null && second !== null) {
+    return (
+      <div className="flex flex-col gap-4">
+        {first}
+        {second}
+      </div>
+    );
+  }
+  return first ?? second;
 }

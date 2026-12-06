@@ -5,7 +5,7 @@ import { ApiError, type ApiFailure } from "../api/response";
 import { useClientTelemetry } from "../telemetry/TelemetryContext";
 import { classifyClientFailure, type ClassifiedOutcome } from "../telemetry/classification";
 import { observeStage, type StageObserver } from "../telemetry/observations";
-import { createUploads, deleteUpload, type CreatedUpload } from "./api";
+import { createUploads, deleteUpload, type CreatedUpload, type UploadDetails } from "./api";
 import {
   createLimiter,
   MAX_CONCURRENT_UPLOADS,
@@ -45,6 +45,8 @@ export interface UploadServices {
   readonly rateLimit: Omit<RateLimitPolicy, "signal">;
   /** Baixa as amostras do "Testar com arquivo de exemplo" (assets do próprio site). */
   readonly fetchSample: typeof fetch;
+  /** Upload já pronto no servidor para semear o lote inicial (`?upload=<id>`). */
+  readonly preloadedUpload?: UploadDetails;
 }
 
 interface UploadBatch {
@@ -95,7 +97,9 @@ export function useUploadBatch(services: UploadServices): UploadBatch {
   const telemetry = useClientTelemetry();
   const observations = useRef(new Map<string, UploadObservationState>());
   const observationLease = useRef<object | null>(null);
-  const [entries, setEntries] = useState<readonly UploadEntry[]>([]);
+  const [entries, setEntries] = useState<readonly UploadEntry[]>(() =>
+    services.preloadedUpload === undefined ? [] : [entryFromPreloaded(services.preloadedUpload)],
+  );
   const [limit] = useState(() => createLimiter(MAX_CONCURRENT_UPLOADS));
   const controllers = useRef(new Map<string, AbortController>());
   /** Intenção criada no servidor para cada arquivo do lote, pelo localId. */
@@ -452,4 +456,22 @@ function progressState(progress: UploadProgress): UploadEntryState {
 function failureState(error: unknown): UploadEntryState {
   const failure: UploadFailure = error instanceof ApiError ? error.failure : { kind: "internal" };
   return { status: "failed", failure };
+}
+
+function preloadedFile(upload: UploadDetails): File {
+  const file = new File([], upload.name ?? upload.id, { type: "application/octet-stream" });
+  Object.defineProperty(file, "size", { value: upload.size });
+  return file;
+}
+
+function entryFromPreloaded(upload: UploadDetails): UploadEntry {
+  return {
+    localId: crypto.randomUUID(),
+    file: preloadedFile(upload),
+    state: {
+      status: "ready",
+      uploadId: upload.id,
+      sha256: upload.sha256 ?? "",
+    },
+  };
 }

@@ -510,8 +510,9 @@ function cssFileName(path: string): string {
 }
 
 describe("folhas de estilo", () => {
-  it("tem os quatro arquivos para conferir", () => {
+  it("tem as cinco folhas de estilo para conferir", () => {
     expect(Object.keys(CSS_SOURCES).map(cssFileName).sort()).toEqual([
+      "BeforeAfterCompare.css",
       "base.css",
       "fonts.css",
       "index.css",

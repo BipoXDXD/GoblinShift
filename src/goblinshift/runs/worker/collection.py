@@ -61,6 +61,8 @@ from goblinshift.processing.recipe import (
     ItemRejectionCode,
     ItemWarningCode,
     OutputGroup,
+    Preview,
+    PreviewRole,
 )
 from goblinshift.processing.regular_file import NotRegularFileError, open_regular
 from goblinshift.runs.comparison import ImageComparison, ItemComparison, comparison_from_report
@@ -154,8 +156,8 @@ class ReportItem:
     # Só na duplicata do Detox: posição da primeira ocorrência, que é um item aceito com saídas.
     duplicate_of: int | None = None
     counts: Mapping[str, int] = field(default_factory=dict)
-    # (caminho em previews/, saída de conteúdo do próprio item de que deriva)
-    previews: tuple[tuple[str, str], ...] = ()
+    # Previews declarados em `previews/` pelo item
+    previews: tuple[Preview, ...] = ()
     notices: tuple[ItemNoticeCode, ...] = ()
     # Contagem por coluna de CSV_FORMULA_CELLS, já com os tetos; `None` sem o aviso ou sem colunas.
     formula_cells: FormulaCells | None = None
@@ -215,6 +217,7 @@ class CollectedPreview:
     file: OutputFile
     # Nome da saída de conteúdo de que o preview deriva.
     of: str
+    role: PreviewRole = "preview"
 
 
 @dataclass(frozen=True)
@@ -263,13 +266,16 @@ def collect_outputs(
     report = parse_report(report_data, input_count, recipe_id=recipe_id)
     cited = [name for item in report.items for name in item.outputs]
     cited_previews = [preview for item in report.items for preview in item.previews]
-    all_cited = cited + [path for path, _of in cited_previews]
+    all_cited = cited + [preview.path for preview in cited_previews]
     if len(set(all_cited)) != len(all_cited) or set(all_cited) != set(files):
         raise CollectionError("os arquivos de out/ não batem com as saídas citadas no relatório")
     outputs = tuple(_digested(files[name], heartbeat) for name in cited)
     report = _with_output_sizes(report, {output.name: output for output in outputs})
     previews = tuple(
-        CollectedPreview(_checked_preview(files[path]), of) for path, of in cited_previews
+        CollectedPreview(
+            _checked_preview(files[preview.path], preview.role), preview.of, preview.role
+        )
+        for preview in cited_previews
     )
     report_file = _from_bytes(report_found, report_data)
     if manifest is None or package is None:
@@ -316,14 +322,16 @@ def _verified_package(
     return package_file
 
 
-def _checked_preview(found: _Found) -> OutputFile:
-    """Só os dois formatos que as receitas geram, com tipo e tamanho conferidos pelo worker.
+def _checked_preview(found: _Found, role: PreviewRole = "preview") -> OutputFile:
+    """Só os formatos que as receitas geram, com tipo e tamanho conferidos pelo worker.
 
-    O preview de imagem é servido com o tipo real (`image/jpeg`): por isso precisa começar como
-    JPEG; a amostra CSV e o mapa de páginas (JSON), servidos como bytes opacos, só precisam ser
-    UTF-8 sem NUL e, o mapa, um objeto JSON estrito.
+    O preview de imagem (e `source_preview`) é servido com o tipo real (`image/jpeg`): por isso
+    precisa começar como JPEG; a amostra CSV e o mapa de páginas (JSON), servidos como bytes
+    opacos, só precisam ser UTF-8 sem NUL e, o mapa, um objeto JSON estrito.
     """
     extension = PurePosixPath(found.name).suffix
+    if role == "source_preview" and extension != _JPEG_EXTENSION:
+        raise CollectionError(f"source_preview deve ser JPEG: {found.name!r}")
     limit = PREVIEW_MAX_BYTES.get(extension)
     if limit is None:
         raise CollectionError(f"preview com extensão fora da lista: {found.name!r}")
@@ -638,16 +646,20 @@ def _comparison(
     return comparison_from_report(recipe_id, counts, details)
 
 
-def _previews(raw: object, outputs: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+def _previews(raw: object, outputs: tuple[str, ...]) -> tuple[Preview, ...]:
     """Cada preview em `previews/` e derivado de uma saída do próprio item."""
     previews = []
     for entry in _list(raw, "item.previews"):
         preview = _mapping(entry, "item.previews[]")
         path = _text(preview.get("path"), "item.previews[].path")
         of = _text(preview.get("of"), "item.previews[].of")
+        raw_role = preview.get("role", "preview")
+        if raw_role not in ("preview", "source_preview"):
+            raise CollectionError(f"papel de preview fora da lista: {raw_role!r}")
+        role: PreviewRole = "source_preview" if raw_role == "source_preview" else "preview"
         if not path.startswith(_PREVIEWS_PREFIX) or of not in outputs:
             raise CollectionError(f"preview fora de previews/ ou de saída alheia: {path!r}")
-        previews.append((path, of))
+        previews.append(Preview(path, of, role))
     return tuple(previews)
 
 

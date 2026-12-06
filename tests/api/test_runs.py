@@ -1371,7 +1371,7 @@ def test_openapi_publica_a_variante_do_catalogo(client: TestClient) -> None:
     assert operation["operationId"] == "createRun"
 
 
-def test_openapi_publica_os_cinco_papeis_de_artefato(client: TestClient) -> None:
+def test_openapi_publica_os_papeis_de_artefato(client: TestClient) -> None:
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
 
     assert schemas["ArtifactRole"]["enum"] == [
@@ -1380,6 +1380,7 @@ def test_openapi_publica_os_cinco_papeis_de_artefato(client: TestClient) -> None
         "manifest",
         "package",
         "preview",
+        "source_preview",
     ]
 
 
