@@ -60,13 +60,14 @@ function SizeDeltaBadge({ delta }: { readonly delta: SizeDelta }): ReactElement 
   const isSmaller = delta.direction === "smaller";
   const Icon = isSmaller ? ArrowDown : ArrowUp;
   const tone = isSmaller ? "bg-success-bg text-success-fg" : "bg-warning-bg text-warning-fg";
-  const suffix = isSmaller ? "% menor" : "% maior";
+  const percent = formatCount(delta.percent);
+  const label = isSmaller ? T.sizeSmaller(percent) : T.sizeLarger(percent);
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full px-2 py-0 text-xs font-semibold tabular-nums ${tone}`}
     >
       <Icon aria-hidden="true" className="size-3 flex-none" />
-      {`${formatCount(delta.percent)}${suffix}`}
+      {label}
     </span>
   );
 }

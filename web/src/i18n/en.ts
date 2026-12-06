@@ -429,6 +429,8 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
           flac: "FLAC",
           mp3: "MP3",
         },
+        sizeSmaller: (percent) => `${percent}% smaller`,
+        sizeLarger: (percent) => `${percent}% larger`,
       },
       counts: {
         records_read: ["record read", "records read"],

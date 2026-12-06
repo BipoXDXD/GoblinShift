@@ -1,10 +1,14 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { setLocale } from "../i18n/locale";
 import { axeViolations } from "../test/axe";
 import { ItemComparison } from "./ItemComparison";
 
 describe("ItemComparison", () => {
+  afterEach(async () => {
+    await setLocale("pt-BR");
+  });
   it("mostra o delta % menor com tokens semânticos de pátina quando o tamanho reduz", async () => {
     const { container } = render(
       <ItemComparison
@@ -102,5 +106,44 @@ describe("ItemComparison", () => {
     );
 
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("traduz os selos % menor/% maior quando o idioma é en", async () => {
+    await setLocale("en");
+    const { rerender } = render(
+      <ItemComparison
+        comparison={{
+          kind: "image",
+          width_before: 2400,
+          height_before: 1200,
+          width_after: 1600,
+          height_after: 800,
+          format_before: "mpo",
+          format_after: "jpeg",
+          bytes_before: 5_242_880,
+          bytes_after: 838_861,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("84% smaller")).toBeVisible();
+
+    rerender(
+      <ItemComparison
+        comparison={{
+          kind: "image",
+          width_before: 800,
+          height_before: 600,
+          width_after: 800,
+          height_after: 600,
+          format_before: "jpeg",
+          format_after: "png",
+          bytes_before: 100_000,
+          bytes_after: 120_000,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("20% larger")).toBeVisible();
   });
 });

@@ -467,6 +467,8 @@ const PT_BR_DATA = {
           flac: "FLAC",
           mp3: "MP3",
         },
+        sizeSmaller: (percent: string) => `${percent}% menor`,
+        sizeLarger: (percent: string) => `${percent}% maior`,
       },
       // Singular e plural, como em `nouns`.
       counts: {
