@@ -68,7 +68,7 @@ afterEach(async () => {
 });
 
 describe("locale detection and safe storage", () => {
-  it("usa o valor válido salvo em gs.locale antes de navigator.language", () => {
+  it("usa o valor válido salvo em gs-locale antes de navigator.language", () => {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
     expect(detectInitialLocale(() => window.localStorage, "pt-BR")).toBe("en");
 
@@ -93,7 +93,7 @@ describe("locale detection and safe storage", () => {
     expect(document.documentElement.lang).toBe("en");
   });
 
-  it("mantém html[lang] e gs.locale sincronizados ao alternar", async () => {
+  it("mantém html[lang] e gs-locale sincronizados ao alternar", async () => {
     await setLocale("en");
     expect(getLocale()).toBe("en");
     expect(getEnCatalog()).toBe(EN_TEXT);

@@ -19,7 +19,7 @@ const I18nContext = createContext<LocaleContextValue | null>(null);
 
 /**
  * Provê o idioma ativo e dispara o carregamento sob demanda de `en.ts` caso o navegador ou
- * `localStorage["gs.locale"]` peça inglês na carga inicial.
+ * `localStorage["gs-locale"]` peça inglês na carga inicial.
  */
 export function I18nProvider({ children }: { readonly children: ReactNode }): ReactElement {
   const locale = useSyncExternalStore(subscribeLocale, getLocale);

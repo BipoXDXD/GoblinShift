@@ -543,6 +543,32 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
           `Pages of ${fileName}: ${pages === 1 ? "1 page" : `${String(pages)} pages`}`,
         page: (pageNumber, inputPosition) =>
           `Page ${String(pageNumber)} of file ${String(inputPosition + 1)}`,
+        compare: {
+          modeLabel: "Comparison mode",
+          modes: {
+            split: "Split",
+            sideBySide: "Side by side",
+          },
+          beforeBadge: "Before",
+          afterBadge: "After",
+          beforeAlt: (fileName) => `Original ${fileName}`,
+          afterAlt: (fileName) => `Processed ${fileName}`,
+          sliderLabel: (fileName) => `Before and after divider for ${fileName}`,
+          sliderValueText: (percent) => `${String(percent)}% before`,
+          comparisonLabel: (fileName) => `Before and after comparison for ${fileName}`,
+        },
+      },
+      reuse: {
+        trigger: "Use in another recipe…",
+        menuLabel: (fileName) => `Choose recipe to reuse ${fileName}`,
+        loading: "Preparing file for reuse…",
+        uploadPreload: {
+          loading: "Loading reused file.",
+          unavailable:
+            "This reused file is no longer available or has expired. Choose another file in the Workbench.",
+          notReady: "This file is not ready yet. Try again in a moment.",
+          notice: (fileName) => `File ready to use: ${fileName}.`,
+        },
       },
       deletedTitle: "Results deleted",
       deletedHint:

@@ -304,6 +304,8 @@ navegador, sem envio a terceiros:
 
 - **`gs-theme` (`localStorage`):** preferência de aparência (claro, escuro ou seguir o sistema),
   mantida até você trocar ou limpar os dados do navegador.
+- **`gs-locale` (`localStorage`):** preferência de idioma da interface (`pt-BR` ou `en`),
+  mantida até você trocar ou limpar os dados do navegador.
 - **`gs-notice-dismissed` (`localStorage`):** identificador do último aviso global do site fechado
   por você, mantido até surgir novo aviso ou você limpar os dados do navegador.
 - **`gs-run-alerts` (`localStorage`):** sua escolha de ligar ou desligar avisos quando uma execução

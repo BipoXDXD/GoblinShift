@@ -280,6 +280,7 @@ STORAGE_KEY_SOURCES: list[tuple[Path, str]] = [
     (WEB / "src" / "runs" / "alerts.ts", r'export const ALERTS_KEY = "([^"]+)"'),
     (WEB / "src" / "share" / "inbox.ts", r'export const SHARE_CACHE = "([^"]+)"'),
     (WEB / "src" / "workbench" / "draft.ts", r'const DRAFT_KEY_PREFIX = "([^"]+)"'),
+    (WEB / "src" / "i18n" / "locale.ts", r'export const LOCALE_STORAGE_KEY = "([^"]+)"'),
 ]
 
 

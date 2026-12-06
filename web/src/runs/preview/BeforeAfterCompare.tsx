@@ -8,7 +8,6 @@ import { useStageObservation } from "../../telemetry/useStageObservation";
 import type { ResultReference } from "../commands";
 import { artifactPreviewPath, artifactSourcePreviewPath } from "./api";
 import "./BeforeAfterCompare.css";
-import { COMPARE_TEXT } from "./compareText";
 
 const PREVIEW_BOX_PX = 512;
 const INITIAL_SPLIT = 50;
@@ -142,12 +141,12 @@ export function BeforeAfterCompare({ source }: BeforeAfterCompareProps): ReactEl
   return (
     <div
       role="region"
-      aria-label={COMPARE_TEXT.comparisonLabel(source.file_name)}
+      aria-label={TEXT.run.results.preview.compare.comparisonLabel(source.file_name)}
       className="flex flex-col gap-3"
     >
       <div
         role="group"
-        aria-label={COMPARE_TEXT.modeLabel}
+        aria-label={TEXT.run.results.preview.compare.modeLabel}
         className="inline-flex self-start rounded-lg border border-line-soft bg-surface-sunken p-1"
       >
         <ModeButton
@@ -156,7 +155,7 @@ export function BeforeAfterCompare({ source }: BeforeAfterCompareProps): ReactEl
             setMode("split");
           }}
         >
-          {COMPARE_TEXT.modes.split}
+          {TEXT.run.results.preview.compare.modes.split}
         </ModeButton>
         <ModeButton
           active={mode === "side-by-side"}
@@ -164,7 +163,7 @@ export function BeforeAfterCompare({ source }: BeforeAfterCompareProps): ReactEl
             setMode("side-by-side");
           }}
         >
-          {COMPARE_TEXT.modes.sideBySide}
+          {TEXT.run.results.preview.compare.modes.sideBySide}
         </ModeButton>
       </div>
 
@@ -180,7 +179,7 @@ export function BeforeAfterCompare({ source }: BeforeAfterCompareProps): ReactEl
         >
           <img
             src={afterSrc}
-            alt={COMPARE_TEXT.afterAlt(source.file_name)}
+            alt={TEXT.run.results.preview.compare.afterAlt(source.file_name)}
             width={PREVIEW_BOX_PX}
             height={PREVIEW_BOX_PX}
             loading="lazy"
@@ -197,7 +196,7 @@ export function BeforeAfterCompare({ source }: BeforeAfterCompareProps): ReactEl
           <div className="gs-compare-before">
             <img
               src={beforeSrc}
-              alt={COMPARE_TEXT.beforeAlt(source.file_name)}
+              alt={TEXT.run.results.preview.compare.beforeAlt(source.file_name)}
               width={PREVIEW_BOX_PX}
               height={PREVIEW_BOX_PX}
               loading="lazy"
@@ -213,20 +212,20 @@ export function BeforeAfterCompare({ source }: BeforeAfterCompareProps): ReactEl
             />
           </div>
           <span className="pointer-events-none absolute top-3 left-3 rounded-full border border-line-soft bg-surface px-3 py-1 text-xs font-semibold text-fg shadow-card">
-            {COMPARE_TEXT.beforeBadge}
+            {TEXT.run.results.preview.compare.beforeBadge}
           </span>
           <span className="pointer-events-none absolute top-3 right-3 rounded-full border border-line-soft bg-surface px-3 py-1 text-xs font-semibold text-fg shadow-card">
-            {COMPARE_TEXT.afterBadge}
+            {TEXT.run.results.preview.compare.afterBadge}
           </span>
           <div aria-hidden="true" className="gs-compare-divider" />
           <div
             role="slider"
             tabIndex={0}
-            aria-label={COMPARE_TEXT.sliderLabel(source.file_name)}
+            aria-label={TEXT.run.results.preview.compare.sliderLabel(source.file_name)}
             aria-valuemin={MIN_SPLIT}
             aria-valuemax={MAX_SPLIT}
             aria-valuenow={split}
-            aria-valuetext={COMPARE_TEXT.sliderValueText(split)}
+            aria-valuetext={TEXT.run.results.preview.compare.sliderValueText(split)}
             onKeyDown={onSliderKeyDown}
             className="gs-compare-handle flex size-11 cursor-ew-resize items-center justify-center rounded-full border-2 border-line bg-surface-raised text-fg shadow-float hover:bg-surface-sunken"
           >
@@ -237,11 +236,11 @@ export function BeforeAfterCompare({ source }: BeforeAfterCompareProps): ReactEl
         <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
           <figure className="flex flex-col gap-2 rounded-lg border border-line-soft bg-surface-sunken p-3 shadow-sunken">
             <figcaption className="self-start rounded-full border border-line-soft bg-surface px-3 py-1 text-xs font-semibold text-fg shadow-card">
-              {COMPARE_TEXT.beforeBadge}
+              {TEXT.run.results.preview.compare.beforeBadge}
             </figcaption>
             <img
               src={beforeSrc}
-              alt={COMPARE_TEXT.beforeAlt(source.file_name)}
+              alt={TEXT.run.results.preview.compare.beforeAlt(source.file_name)}
               width={PREVIEW_BOX_PX}
               height={PREVIEW_BOX_PX}
               loading="lazy"
@@ -257,11 +256,11 @@ export function BeforeAfterCompare({ source }: BeforeAfterCompareProps): ReactEl
           </figure>
           <figure className="flex flex-col gap-2 rounded-lg border border-line-soft bg-surface-sunken p-3 shadow-sunken">
             <figcaption className="self-start rounded-full border border-line-soft bg-surface px-3 py-1 text-xs font-semibold text-fg shadow-card">
-              {COMPARE_TEXT.afterBadge}
+              {TEXT.run.results.preview.compare.afterBadge}
             </figcaption>
             <img
               src={afterSrc}
-              alt={COMPARE_TEXT.afterAlt(source.file_name)}
+              alt={TEXT.run.results.preview.compare.afterAlt(source.file_name)}
               width={PREVIEW_BOX_PX}
               height={PREVIEW_BOX_PX}
               loading="lazy"

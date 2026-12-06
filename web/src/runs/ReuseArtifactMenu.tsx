@@ -11,9 +11,9 @@ import { Button } from "../components/ui/Button";
 import { recipesAccepting } from "../recipes/registry";
 import { RECIPE_TITLES } from "../recipes/titles";
 import type { RecipeId } from "../recipes/types";
+import { TEXT } from "../text";
 import { reuseArtifact } from "../upload/api";
 import type { ResultReference } from "./commands";
-import { REUSE_TEXT } from "./preview/compareText";
 
 interface ReuseArtifactMenuProps {
   readonly artifact: ResultReference;
@@ -163,7 +163,7 @@ export function ReuseArtifactMenu({
           onClick={toggleMenu}
         >
           <Repeat aria-hidden="true" className="size-4" />
-          {mutation.isPending ? REUSE_TEXT.loading : REUSE_TEXT.trigger}
+          {mutation.isPending ? TEXT.run.results.reuse.loading : TEXT.run.results.reuse.trigger}
           <ChevronDown aria-hidden="true" className="size-4" />
         </Button>
         {open && (
@@ -172,7 +172,7 @@ export function ReuseArtifactMenu({
             id={menuId}
             role="menu"
             tabIndex={-1}
-            aria-label={REUSE_TEXT.menuLabel(artifact.file_name)}
+            aria-label={TEXT.run.results.reuse.menuLabel(artifact.file_name)}
             onKeyDown={onMenuKeyDown}
             className="absolute left-0 z-(--z-menu) mt-2 w-64 max-w-72 rounded-lg border border-line-soft bg-surface-raised p-2 shadow-float sm:right-0 sm:left-auto"
           >

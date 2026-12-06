@@ -31,7 +31,6 @@ import {
   type RecipeModule,
 } from "../recipes/registry";
 import type { RecipeId } from "../recipes/types";
-import { REUSE_TEXT } from "../runs/preview/compareText";
 import { TEXT } from "../text";
 import { getUpload, type UploadDetails } from "../upload/api";
 import type { UploadServices } from "../upload/useUploadBatch";
@@ -244,7 +243,7 @@ function gateBody({
               ? source.kind === "run"
                 ? TEXT.history.loadingRun
                 : TEXT.presets.loadingPreset
-              : REUSE_TEXT.uploadPreload.loading}
+              : TEXT.run.results.reuse.uploadPreload.loading}
           </p>
         ),
     };
@@ -441,9 +440,9 @@ function resolvePreloadedUpload(
         <FailureNotice
           error={uploadQuery.error}
           messages={{
-            NOT_FOUND: REUSE_TEXT.uploadPreload.unavailable,
-            GONE: REUSE_TEXT.uploadPreload.unavailable,
-            STATE_CONFLICT: REUSE_TEXT.uploadPreload.unavailable,
+            NOT_FOUND: TEXT.run.results.reuse.uploadPreload.unavailable,
+            GONE: TEXT.run.results.reuse.uploadPreload.unavailable,
+            STATE_CONFLICT: TEXT.run.results.reuse.uploadPreload.unavailable,
           }}
         />
       ),
@@ -456,7 +455,7 @@ function resolvePreloadedUpload(
       upload: undefined,
       notice: (
         <DangerAlert>
-          <p className="font-semibold">{REUSE_TEXT.uploadPreload.unavailable}</p>
+          <p className="font-semibold">{TEXT.run.results.reuse.uploadPreload.unavailable}</p>
         </DangerAlert>
       ),
       announcement: null,
@@ -467,13 +466,13 @@ function resolvePreloadedUpload(
       upload: undefined,
       notice: (
         <DangerAlert>
-          <p className="font-semibold">{REUSE_TEXT.uploadPreload.notReady}</p>
+          <p className="font-semibold">{TEXT.run.results.reuse.uploadPreload.notReady}</p>
         </DangerAlert>
       ),
       announcement: null,
     };
   }
-  const text = REUSE_TEXT.uploadPreload.notice(upload.name ?? upload.id);
+  const text = TEXT.run.results.reuse.uploadPreload.notice(upload.name ?? upload.id);
   return {
     upload,
     notice: <SourceNotice>{text}</SourceNotice>,

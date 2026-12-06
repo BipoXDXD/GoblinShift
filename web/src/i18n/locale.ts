@@ -2,7 +2,7 @@ import type { TextCatalog } from "../text";
 
 export type Locale = "pt-BR" | "en";
 
-export const LOCALE_STORAGE_KEY = "gs.locale";
+export const LOCALE_STORAGE_KEY = "gs-locale";
 
 const SUPPORTED_LOCALES: readonly Locale[] = ["pt-BR", "en"];
 
@@ -36,7 +36,7 @@ function readNavigatorLanguage(): string {
 }
 
 /**
- * Detecta o idioma inicial: primeiro o valor válido salvo em `gs.locale` (com try/catch), senão
+ * Detecta o idioma inicial: primeiro o valor válido salvo em `gs-locale` (com try/catch), senão
  * `navigator.language` iniciando com `"en"` → `"en"`, caso contrário `"pt-BR"`.
  */
 export function detectInitialLocale(
@@ -141,7 +141,7 @@ export function subscribeLocale(listener: LocaleListener): () => void {
 }
 
 /**
- * Troca o idioma ativo sem alterar a URL, persistindo em `gs.locale` e sincronizando `<html lang>`.
+ * Troca o idioma ativo sem alterar a URL, persistindo em `gs-locale` e sincronizando `<html lang>`.
  * Carrega `en.ts` sob demanda na primeira troca para inglês.
  */
 export async function setLocale(

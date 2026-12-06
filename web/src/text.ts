@@ -590,6 +590,33 @@ const PT_BR_DATA = {
           `Páginas de ${fileName}: ${pages === 1 ? "1 página" : `${String(pages)} páginas`}`,
         page: (pageNumber: number, inputPosition: number) =>
           `Página ${String(pageNumber)} do arquivo ${String(inputPosition + 1)}`,
+        compare: {
+          modeLabel: "Modo de comparação",
+          modes: {
+            split: "Divisória",
+            sideBySide: "Lado a lado",
+          },
+          beforeBadge: "Antes",
+          afterBadge: "Depois",
+          beforeAlt: (fileName: string) => `Original de ${fileName}`,
+          afterAlt: (fileName: string) => `Processado de ${fileName}`,
+          sliderLabel: (fileName: string) => `Divisória entre antes e depois de ${fileName}`,
+          sliderValueText: (percent: number) => `${String(percent)}% antes`,
+          comparisonLabel: (fileName: string) => `Comparação antes e depois de ${fileName}`,
+        },
+      },
+      reuse: {
+        trigger: "Usar em outra receita…",
+        menuLabel: (fileName: string) => `Escolher receita para reutilizar ${fileName}`,
+        loading: "Preparando arquivo para reuso…",
+        uploadPreload: {
+          loading: "Carregando arquivo reutilizado.",
+          unavailable:
+            "Este arquivo reutilizado não está mais disponível ou já expirou. Escolha outro arquivo na Bancada.",
+          notReady:
+            "Este arquivo ainda não terminou de ser preparado. Tente novamente em instantes.",
+          notice: (fileName: string) => `Arquivo pronto para uso: ${fileName}.`,
+        },
       },
       deletedTitle: "Resultados excluídos",
       deletedHint:
