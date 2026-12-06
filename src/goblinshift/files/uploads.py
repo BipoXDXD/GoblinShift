@@ -5,6 +5,8 @@ transferência acontece entre duas delas; as demais funções rodam na transaç�
 Prazos usam o relógio do banco (`now()`), o mesmo para API, worker e manutenção.
 """
 
+import hashlib
+import json
 import logging
 import re
 import time
@@ -12,6 +14,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import PurePosixPath
 from typing import Any, NamedTuple, NoReturn
 
 from sqlalchemy import ColumnElement, Row, case, exists, func, insert, select, update
@@ -19,7 +22,9 @@ from sqlalchemy.orm import Session
 
 from goblinshift import capacity
 from goblinshift.files.errors import (
+    ArtifactNotFoundError,
     DailyUploadLimitError,
+    FilesError,
     InputNotAvailableError,
     InvalidUploadRequestError,
     LiveUploadLimitError,
@@ -27,6 +32,8 @@ from goblinshift.files.errors import (
     UploadGoneError,
     UploadNotFoundError,
     UploadObjectNotPendingError,
+    UploadRequestInProgressError,
+    UploadRequestKeyReusedError,
     UploadSignatureMismatchError,
     UploadSizeMismatchError,
     UploadStateConflictError,
@@ -42,16 +49,17 @@ from goblinshift.files.limits import (
     MIN_INTENT_RESERVED_BYTES,
     READY_UPLOAD_TTL,
     UPLOAD_CREATION_WINDOW,
+    UPLOAD_REQUEST_KEY_TTL,
     max_file_bytes_for,
 )
 from goblinshift.files.objects import request_deletion_of_unreferenced
-from goblinshift.files.states import Availability, ObjectState, UploadState
+from goblinshift.files.states import ArtifactRole, Availability, ObjectState, UploadState
 from goblinshift.files.storage import ContentTooLargeError, FileStorage
-from goblinshift.files.tables import object_use, stored_object, upload
+from goblinshift.files.tables import artifact, object_use, stored_object, upload
 from goblinshift.platform.db import retry_on_pool_timeout
 from goblinshift.processing.media_mill.rejection import MediaRejected
 from goblinshift.processing.media_mill.signature import HEADER_BYTES, detect_container
-from goblinshift.processing.names import has_unsafe_char
+from goblinshift.processing.names import extension_of, has_unsafe_char, safe_stem
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +90,9 @@ _LIVE_STATES = (UploadState.CREATED, UploadState.RECEIVING, UploadState.READY)
 # Classe do advisory lock, ao lado das de `runs.acceptance` (0x6773_0001 e 0x6773_0002) e de
 # `upload_requests` (0x6773_0003).
 ADVISORY_CLASS_LIVE_UPLOADS = 0x6773_0004
+ADVISORY_CLASS_ARTIFACT_REUSE = 0x6773_0005
+REUSE_ARTIFACT_OPERATION = "reuse_artifact"
+_CANONICAL_SEPARATORS = (",", ":")
 
 # Só o que `_view` lê: uma coluna nova na tabela não entra na projeção sem que alguém a use.
 _VIEW_COLUMNS = (
@@ -94,6 +105,10 @@ _VIEW_COLUMNS = (
     upload.c.expires_at,
     upload.c.deleted_at,
 )
+
+
+class ArtifactReuseConflictError(FilesError):
+    """O artefato ou seu objeto não pode ser reutilizado como upload (→ 409 `STATE_CONFLICT`)."""
 
 
 class UploadIntent(NamedTuple):
@@ -190,6 +205,64 @@ def create_intents(
         _view(row, size_bytes=None, sha256=None, availability=Availability.AVAILABLE)
         for row in rows
     ]
+
+
+def reuse_artifact_as_upload(
+    session: Session,
+    owner_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    *,
+    filename: str | None = None,
+    idempotency_key: str | None = None,
+) -> tuple[UploadView, bool]:
+    """Cria um upload `ready` apontando para o `StoredObject` de um artefato `output` (ADR 007).
+
+    Zero-copy e sem nova reserva em `capacity` (o objeto já tem reserva própria). Aplica os tetos
+    de uploads vivos (`MAX_LIVE_UPLOADS_PER_ACCOUNT`) e diários (`MAX_UPLOADS_CREATED_PER_DAY`).
+    Quando `idempotency_key` é informada, segue o mesmo modelo de `upload_requests`: trava a chave
+    sem espera e faz replay enquanto vigente, recusando reuso com outro corpo ou artefato.
+
+    Ordem de travas (ADR 071): chave de idempotência (sem espera) → conta (quem chama) →
+    advisory dos uploads vivos (`ADVISORY_CLASS_LIVE_UPLOADS`) → Artifact (`FOR SHARE`) →
+    StoredObject (`FOR SHARE`).
+    """
+    if filename is not None:
+        problem = _name_problem(filename)
+        if problem is not None:
+            raise InvalidUploadRequestError("filename", problem)
+    request: IdempotentRequest | None = None
+    if idempotency_key is not None:
+        request = IdempotentRequest(idempotency_key, _reuse_body_hash(artifact_id, filename))
+        replay = _claim_reuse_idempotency(session, owner_id, request)
+        if replay is not None:
+            return replay, True
+    _ensure_creation_room(session, owner_id, 1)
+    artifact_row = _lock_reusable_artifact(session, owner_id, artifact_id)
+    object_row = _lock_committed_object(session, owner_id, artifact_row.object_id)
+    original_name = _reused_upload_name(artifact_id, artifact_row.file_name, filename)
+    row = session.execute(
+        insert(upload)
+        .values(
+            owner_id=owner_id,
+            object_id=artifact_row.object_id,
+            original_name=original_name,
+            expected_size=object_row.size_bytes,
+            state=UploadState.READY,
+            ready_at=func.now(),
+            expires_at=func.now() + READY_UPLOAD_TTL,
+            **_request_columns(request, 0),
+        )
+        .returning(*_VIEW_COLUMNS)
+    ).one()
+    return (
+        _view(
+            row,
+            size_bytes=object_row.size_bytes,
+            sha256=object_row.sha256,
+            availability=Availability.AVAILABLE,
+        ),
+        False,
+    )
 
 
 def receive_content(
@@ -729,3 +802,113 @@ def _view(
         deleted_at=row.deleted_at,
         availability=availability,
     )
+
+
+class _ReusableArtifact(NamedTuple):
+    object_id: uuid.UUID
+    file_name: str | None
+
+
+class _CommittedObject(NamedTuple):
+    size_bytes: int
+    sha256: bytes
+
+
+def _reuse_body_hash(artifact_id: uuid.UUID, filename: str | None) -> bytes:
+    canonical = json.dumps(
+        [REUSE_ARTIFACT_OPERATION, str(artifact_id), filename],
+        ensure_ascii=False,
+        separators=_CANONICAL_SEPARATORS,
+    )
+    return hashlib.sha256(canonical.encode()).digest()
+
+
+def _claim_reuse_idempotency(
+    session: Session, owner_id: uuid.UUID, request: IdempotentRequest
+) -> UploadView | None:
+    """Trava a chave de reuso sem espera e devolve o replay vigente, se houver."""
+    acquired = session.execute(
+        select(
+            func.pg_try_advisory_xact_lock(
+                ADVISORY_CLASS_ARTIFACT_REUSE,
+                func.hashtext(f"{owner_id}:{REUSE_ARTIFACT_OPERATION}:{request.key}"),
+            )
+        )
+    ).scalar_one()
+    if not acquired:
+        raise UploadRequestInProgressError
+    rows = session.execute(
+        select(upload.c.id, upload.c.request_hash)
+        .where(
+            upload.c.owner_id == owner_id,
+            upload.c.request_key == request.key,
+            upload.c.created_at > func.now() - UPLOAD_REQUEST_KEY_TTL,
+        )
+        .order_by(upload.c.request_index)
+    ).all()
+    if not rows:
+        return None
+    if len(rows) != 1 or bytes(rows[0].request_hash) != request.body_hash:
+        raise UploadRequestKeyReusedError
+    return get_upload(session, owner_id, rows[0].id)
+
+
+def _lock_reusable_artifact(
+    session: Session, owner_id: uuid.UUID, artifact_id: uuid.UUID
+) -> _ReusableArtifact:
+    """Trava (`FOR SHARE`) e valida o artefato `output` do dono para reuso."""
+    row = session.execute(
+        select(
+            artifact.c.object_id,
+            artifact.c.role,
+            artifact.c.file_name,
+            artifact.c.deleted_at,
+            (artifact.c.expires_at <= func.now()).label("expired"),
+        )
+        .where(artifact.c.id == artifact_id, artifact.c.owner_id == owner_id)
+        .with_for_update(read=True)
+    ).one_or_none()
+    if row is None:
+        raise ArtifactNotFoundError
+    if row.role != ArtifactRole.OUTPUT:
+        raise ArtifactReuseConflictError(
+            "Apenas artefatos de saída podem ser reutilizados como entrada."
+        )
+    if row.deleted_at is not None or row.expired:
+        raise ArtifactReuseConflictError(
+            "O artefato expirou ou foi excluído e não pode ser reutilizado."
+        )
+    return _ReusableArtifact(row.object_id, row.file_name)
+
+
+def _lock_committed_object(
+    session: Session, owner_id: uuid.UUID, object_id: uuid.UUID
+) -> _CommittedObject:
+    """Trava (`FOR SHARE`) e garante que o `StoredObject` continua `committed`."""
+    row = session.execute(
+        select(stored_object.c.state, stored_object.c.size_bytes, stored_object.c.sha256)
+        .where(stored_object.c.id == object_id, stored_object.c.owner_id == owner_id)
+        .with_for_update(read=True)
+    ).one()
+    if row.state != ObjectState.COMMITTED:
+        raise ArtifactReuseConflictError(
+            "O conteúdo do artefato não está disponível para reutilização."
+        )
+    if row.size_bytes is None or row.sha256 is None:
+        raise RuntimeError(f"objeto {object_id} committed sem tamanho ou sha256")
+    return _CommittedObject(row.size_bytes, row.sha256)
+
+
+def _reused_upload_name(artifact_id: uuid.UUID, raw_name: str | None, override: str | None) -> str:
+    """Nome seguro para `upload.original_name`, preferindo `override` já validado."""
+    if override is not None:
+        return override
+    fallback = f"output-{artifact_id}"
+    candidate = PurePosixPath((raw_name or fallback).replace("\\", "/")).name
+    if _name_problem(candidate) is None:
+        return candidate
+    stem = safe_stem(candidate, fallback)
+    ext = extension_of(candidate)
+    max_stem = max(1, MAX_NAME_CHARS - len(ext))
+    sanitized = f"{stem[:max_stem]}{ext}"
+    return sanitized if _name_problem(sanitized) is None else fallback
