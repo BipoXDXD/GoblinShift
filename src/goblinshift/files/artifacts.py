@@ -322,3 +322,22 @@ def request_artifacts_deletion(
         .values(deleted_at=func.now())
     )
     request_deletion_of_unreferenced(session, [row.object_id for row in rows])
+
+
+def forget_artifact_names(
+    session: Session, owner_id: uuid.UUID, artifact_ids: Collection[uuid.UUID]
+) -> None:
+    """Anula `file_name` dos artefatos já excluídos do dono (respeitando o CHECK da tabela)."""
+    ids = sorted(set(artifact_ids))
+    if not ids:
+        return
+    session.execute(
+        update(artifact)
+        .where(
+            artifact.c.owner_id == owner_id,
+            artifact.c.id.in_(ids),
+            artifact.c.deleted_at.is_not(None),
+            artifact.c.file_name.is_not(None),
+        )
+        .values(file_name=None)
+    )

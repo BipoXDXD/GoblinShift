@@ -9,13 +9,16 @@ mais de 90 dias, sempre em lotes, e as contagens do atraso e do tamanho da audit
 """
 
 from datetime import datetime, timedelta
+from typing import Final
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, Table, delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from goblinshift import capacity
-from goblinshift.identity.accounts import KEY_RETENTION
+from goblinshift.identity.accounts import KEY_RETENTION, request_account_deletion
+from goblinshift.identity.audit import AuditActor, AuditEventType, AuditOutcome
+from goblinshift.identity.audit import record as record_audit_event
 from goblinshift.identity.tables import api_key, app_user, audit_event, login_state, web_session
 from goblinshift.platform.sql import skip_locked_batch
 
@@ -23,6 +26,7 @@ from goblinshift.platform.sql import skip_locked_batch
 DELETION_OVERDUE_AFTER = timedelta(hours=20)
 WEB_SESSION_RETENTION = timedelta(days=7)
 AUDIT_RETENTION = timedelta(days=90)
+PENDING_RETENTION: Final = timedelta(days=90)
 # Folga da retenção da auditoria antes do alerta: a manutenção roda a cada 30 s, então um dia de
 # atraso só acontece se a entrada passar do que o laço apaga no prazo de cada ciclo.
 AUDIT_OVERDUE_AFTER = AUDIT_RETENTION + timedelta(days=1)
@@ -171,3 +175,33 @@ def _delete_batch(
     chosen = skip_locked_batch(select(key).where(condition), limit)
     deleted = session.execute(delete(table).where(key.in_(select(chosen.c[0]))).returning(key))
     return len(deleted.all())
+
+
+def request_deletion_of_stale_pending(session: Session, now: datetime, limit: int) -> int:
+    """Pede a exclusão automática das contas pendentes sem aprovação há `PENDING_RETENTION`."""
+    owner_ids = list(
+        session.execute(
+            select(app_user.c.id)
+            .where(
+                app_user.c.awaiting_approval.is_(True),
+                app_user.c.status == "blocked",
+                app_user.c.deletion_requested_at.is_(None),
+                app_user.c.created_at <= now - PENDING_RETENTION,
+            )
+            .order_by(app_user.c.created_at, app_user.c.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        ).scalars()
+    )
+    for owner_id in owner_ids:
+        request_account_deletion(session, owner_id, now)
+        record_audit_event(
+            session,
+            event=AuditEventType.ACCOUNT_DELETION_REQUESTED,
+            user_id=owner_id,
+            ip=None,
+            outcome=AuditOutcome.SUCCESS,
+            now=now,
+            actor=AuditActor.SYSTEM,
+        )
+    return len(owner_ids)

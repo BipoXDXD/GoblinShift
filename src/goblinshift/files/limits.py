@@ -1,6 +1,7 @@
 """Limites e prazos de arquivos (docs/GoblinShiftPlan.md, 1.7 e 3.4)."""
 
 from datetime import timedelta
+from typing import Final
 
 KIB = 1024
 MIB = 1024 * KIB
@@ -47,6 +48,7 @@ INCOMPLETE_UPLOAD_TTL = timedelta(hours=1)
 READY_UPLOAD_TTL = timedelta(hours=24)
 ARTIFACT_TTL = timedelta(hours=48)
 USED_INPUT_TTL = timedelta(hours=48)
+UPLOAD_MAX_LIFETIME: Final = timedelta(days=30)
 # Chave, hash do corpo e posição de um lote criado com Idempotency-Key (`upload_requests`): o
 # replay só vale enquanto o lote vive (1 h), mas o Aviso de privacidade promete 24 h para os dados
 # de idempotência, então a manutenção os anula depois disso.

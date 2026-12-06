@@ -25,7 +25,6 @@ from goblinshift.files.objects import release
 from goblinshift.files.states import ArtifactRole, HolderKind, ObjectState
 from goblinshift.files.storage import FileStorage
 from goblinshift.files.tables import artifact, object_use, stored_object, upload
-from goblinshift.files.uploads import request_deletion
 from goblinshift.platform.db import unit_of_work
 from goblinshift.runs import retention as run_retention
 from goblinshift.runs.lifecycle import MIN_RETRY_JITTER
@@ -65,8 +64,15 @@ def finished_long_ago(
         upload_id = session.execute(
             select(run_input.c.upload_id).where(run_input.c.run_id == run_id)
         ).scalar_one()
-        request_deletion(session, owner, upload_id)
-        session.execute(update(upload).where(upload.c.id == upload_id).values(created_at=ago))
+        session.execute(
+            update(upload)
+            .where(upload.c.id == upload_id)
+            .values(
+                created_at=ago,
+                expires_at=ago + timedelta(hours=24),
+                deleted_at=ago + timedelta(hours=25),
+            )
+        )
         session.execute(
             update(stored_object)
             .where(

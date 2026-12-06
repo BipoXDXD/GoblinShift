@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple, NoReturn
 
-from sqlalchemy import ColumnElement, Row, func, insert, select, update
+from sqlalchemy import ColumnElement, Row, case, exists, func, insert, select, update
 from sqlalchemy.orm import Session
 
 from goblinshift import capacity
@@ -47,7 +47,7 @@ from goblinshift.files.limits import (
 from goblinshift.files.objects import request_deletion_of_unreferenced
 from goblinshift.files.states import Availability, ObjectState, UploadState
 from goblinshift.files.storage import ContentTooLargeError, FileStorage
-from goblinshift.files.tables import stored_object, upload
+from goblinshift.files.tables import object_use, stored_object, upload
 from goblinshift.platform.db import retry_on_pool_timeout
 from goblinshift.processing.media_mill.rejection import MediaRejected
 from goblinshift.processing.media_mill.signature import HEADER_BYTES, detect_container
@@ -300,7 +300,18 @@ def request_deletion(session: Session, owner_id: uuid.UUID, upload_id: uuid.UUID
         raise UploadNotFoundError
     if row.deleted_at is not None:
         return
-    session.execute(update(upload).where(upload.c.id == upload_id).values(deleted_at=func.now()))
+    open_use = exists().where(
+        object_use.c.object_id == upload.c.object_id,
+        object_use.c.ended_at.is_(None),
+    )
+    session.execute(
+        update(upload)
+        .where(upload.c.id == upload_id)
+        .values(
+            deleted_at=func.now(),
+            original_name=case((~open_use, None), else_=upload.c.original_name),
+        )
+    )
     request_deletion_of_unreferenced(session, [row.object_id])
 
 

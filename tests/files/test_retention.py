@@ -26,9 +26,14 @@ from goblinshift.files.artifacts import (
 )
 from goblinshift.files.candidates import discard_candidates
 from goblinshift.files.errors import UploadGoneError, UploadNotFoundError
-from goblinshift.files.limits import INCOMPLETE_UPLOAD_TTL, MIN_INTENT_RESERVED_BYTES
+from goblinshift.files.limits import (
+    INCOMPLETE_UPLOAD_TTL,
+    MIN_INTENT_RESERVED_BYTES,
+    UPLOAD_MAX_LIFETIME,
+)
 from goblinshift.files.objects import hold, release
 from goblinshift.files.retention import (
+    anonymize_deleted_uploads,
     expire_artifacts,
     expire_incomplete_uploads,
     expire_unused_uploads,
@@ -49,7 +54,7 @@ from goblinshift.files.uploads import (
     receive_content,
     request_deletion,
 )
-from goblinshift.platform.db import unit_of_work
+from goblinshift.platform.db import transaction_now, unit_of_work
 from goblinshift.runs.tables import run
 from tests.capacity.support import account_reserved, live_amount
 from tests.files.support import (
@@ -435,6 +440,68 @@ def test_upload_excluido_pelo_usuario_antes_do_prazo_continua_excluido_depois_de
 
     with factory() as session:
         assert get_upload(session, owner, view.id).availability == Availability.DELETED
+
+
+def test_upload_vencido_pela_manutencao_guarda_o_nome_ate_30_dias(
+    factory: sessionmaker[Session], storage: FileStorage
+) -> None:
+    owner = create_user(factory, "a")
+    view = ready_upload(factory, storage, owner)
+    expire_row(factory, upload, view.id)
+    with factory() as session:
+        assert expire_unused_uploads(session) == 1
+    with unit_of_work(factory) as session:
+        now = transaction_now(session)
+        session.execute(
+            update(upload)
+            .where(upload.c.id == view.id)
+            .values(
+                created_at=now - timedelta(days=29),
+                expires_at=now - timedelta(days=28),
+                deleted_at=now - timedelta(days=28) + timedelta(seconds=1),
+            )
+        )
+        assert anonymize_deleted_uploads(session, now, 10) == 0
+
+    with factory() as session:
+        assert get_upload(session, owner, view.id).original_name == "a.txt"
+
+    with unit_of_work(factory) as session:
+        assert anonymize_deleted_uploads(session, now + timedelta(days=1), 10) == 1
+
+    with factory() as session:
+        assert get_upload(session, owner, view.id).original_name is None
+
+
+def test_upload_reutilizado_vence_aos_30_dias_da_criacao(
+    factory: sessionmaker[Session], storage: FileStorage
+) -> None:
+    owner = create_user(factory, "a")
+    view = ready_upload(factory, storage, owner)
+    run_id = uuid.uuid4()
+    with unit_of_work(factory) as session:
+        now = transaction_now(session)
+        created_29d_ago = now - timedelta(days=29)
+        session.execute(
+            update(upload)
+            .where(upload.c.id == view.id)
+            .values(created_at=created_29d_ago, expires_at=created_29d_ago + timedelta(hours=24))
+        )
+        object_id = session.execute(
+            select(upload.c.object_id).where(upload.c.id == view.id)
+        ).scalar_one()
+        hold(session, [object_id], HolderKind.RUN, run_id)
+
+    with unit_of_work(factory) as session:
+        release(session, HolderKind.RUN, run_id)
+
+    with factory() as session:
+        created_at, expires_at = session.execute(
+            select(upload.c.created_at, upload.c.expires_at).where(upload.c.id == view.id)
+        ).one()
+
+    assert expires_at == created_at + UPLOAD_MAX_LIFETIME
+    assert expires_at == created_at + timedelta(days=30)
 
 
 # --- Artefatos --------------------------------------------------------------------------------

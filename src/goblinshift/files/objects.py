@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from goblinshift.files.errors import ObjectNotAvailableError
-from goblinshift.files.limits import TRANSFER_SLOT_LEASE, USED_INPUT_TTL
+from goblinshift.files.limits import TRANSFER_SLOT_LEASE, UPLOAD_MAX_LIFETIME, USED_INPUT_TTL
 from goblinshift.files.states import HolderKind, ObjectState
 from goblinshift.files.tables import artifact, object_use, stored_object, upload
 
@@ -90,7 +90,12 @@ def release_many(
         session.execute(
             update(upload)
             .where(upload.c.object_id.in_(ended), upload.c.deleted_at.is_(None))
-            .values(expires_at=func.greatest(upload.c.expires_at, func.now() + USED_INPUT_TTL))
+            .values(
+                expires_at=func.least(
+                    func.greatest(upload.c.expires_at, func.now() + USED_INPUT_TTL),
+                    upload.c.created_at + UPLOAD_MAX_LIFETIME,
+                )
+            )
         )
 
 

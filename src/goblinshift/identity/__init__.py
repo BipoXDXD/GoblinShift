@@ -71,7 +71,11 @@ from goblinshift.identity.keys import (
     secret_matches,
 )
 from goblinshift.identity.principal import InvalidScopesError, Principal, Scope, parse_scopes
-from goblinshift.identity.purge import purge_owner
+from goblinshift.identity.purge import (
+    PENDING_RETENTION,
+    purge_owner,
+    request_deletion_of_stale_pending,
+)
 from goblinshift.identity.rate_limit import (
     REQUESTS_PER_MINUTE,
     RequestClass,
@@ -110,6 +114,7 @@ __all__ = [
     "MAX_ANONYMOUS_LOGIN_FAILURES_PER_MINUTE",
     "MAX_KEY_DAYS",
     "MAX_STORED_KEYS",
+    "PENDING_RETENTION",
     "RECENT_AUTH_WINDOW",
     "REQUESTS_PER_MINUTE",
     "AcceptedTerms",
@@ -175,6 +180,7 @@ __all__ = [
     "record_csrf_failure",
     "record_session_use",
     "request_account_deletion",
+    "request_deletion_of_stale_pending",
     "resolve_login",
     "resolve_session",
     "revoke_all_credentials",

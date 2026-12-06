@@ -13,6 +13,7 @@ from goblinshift.identity import AuditActor, AuditEventType, AuditOutcome, recor
 from goblinshift.identity.accounts import KEY_RETENTION, request_account_deletion
 from goblinshift.identity.purge import (
     AUDIT_RETENTION,
+    PENDING_RETENTION,
     WEB_SESSION_RETENTION,
     AccountNotMarkedForDeletionError,
     claim_accounts_for_purge,
@@ -24,6 +25,7 @@ from goblinshift.identity.purge import (
     delete_old_audit_events,
     estimate_audit_events,
     purge_owner,
+    request_deletion_of_stale_pending,
 )
 from goblinshift.identity.tables import api_key, app_user, audit_event, login_state, web_session
 from goblinshift.platform.db import unit_of_work
@@ -452,3 +454,86 @@ def test_lote_pula_linhas_travadas_e_nao_passa_do_teto(factory: sessionmaker[Ses
         left = set(session.execute(select(login_state.c.key)).scalars())
     assert len(left) == 4
     assert {"k0", "k1"} <= left
+
+
+# --- Contas pendentes antigas -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("dias", "esperado"), [(89, 0), (90, 1)])
+def test_pendente_recebe_pedido_de_exclusao_aos_90_dias(
+    factory: sessionmaker[Session], dias: int, esperado: int
+) -> None:
+    assert PENDING_RETENTION.days == 90
+    user_id = new_user(factory, blocked=True)
+    with unit_of_work(factory) as session:
+        session.execute(
+            update(app_user)
+            .where(app_user.c.id == user_id)
+            .values(created_at=NOW - timedelta(days=dias))
+        )
+
+    with unit_of_work(factory) as session:
+        marked = request_deletion_of_stale_pending(session, NOW, LIMIT)
+
+    assert marked == esperado
+    with factory() as session:
+        deletion_requested_at = session.execute(
+            select(app_user.c.deletion_requested_at).where(app_user.c.id == user_id)
+        ).scalar_one()
+    if esperado:
+        assert deletion_requested_at == NOW
+    else:
+        assert deletion_requested_at is None
+
+
+def test_conta_aprovada_ou_bloqueada_por_abuso_nunca_entra(
+    factory: sessionmaker[Session],
+) -> None:
+    active_user = new_user(factory)
+    abuse_blocked = new_user(factory)
+    already_requested = new_user(factory, blocked=True)
+    old = NOW - timedelta(days=200)
+    with unit_of_work(factory) as session:
+        session.execute(update(app_user).where(app_user.c.id == active_user).values(created_at=old))
+        session.execute(
+            update(app_user)
+            .where(app_user.c.id == abuse_blocked)
+            .values(status="blocked", awaiting_approval=False, created_at=old)
+        )
+        session.execute(
+            update(app_user)
+            .where(app_user.c.id == already_requested)
+            .values(created_at=old, deletion_requested_at=NOW - timedelta(days=1))
+        )
+
+    with unit_of_work(factory) as session:
+        marked = request_deletion_of_stale_pending(session, NOW, LIMIT)
+
+    assert marked == 0
+    with factory() as session:
+        dates = dict(session.execute(select(app_user.c.id, app_user.c.deletion_requested_at)).all())
+    assert dates[active_user] is None
+    assert dates[abuse_blocked] is None
+
+
+def test_pedido_automatico_grava_auditoria_sem_ip(factory: sessionmaker[Session]) -> None:
+    user_id = new_user(factory, blocked=True)
+    with unit_of_work(factory) as session:
+        session.execute(
+            update(app_user)
+            .where(app_user.c.id == user_id)
+            .values(created_at=NOW - PENDING_RETENTION)
+        )
+
+    with unit_of_work(factory) as session:
+        marked = request_deletion_of_stale_pending(session, NOW, LIMIT)
+
+    assert marked == 1
+    with factory() as session:
+        [event] = session.execute(select(audit_event)).all()
+    assert event.event_type == AuditEventType.ACCOUNT_DELETION_REQUESTED
+    assert event.user_id == user_id
+    assert event.ip_prefix is None
+    assert event.outcome == AuditOutcome.SUCCESS
+    assert event.occurred_at == NOW
+    assert event.actor == AuditActor.SYSTEM
