@@ -1,5 +1,7 @@
 """O Collector de produção enxerga os filesystems do alerta de disco, e só eles, só leitura."""
 
+import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -68,3 +70,56 @@ def test_limiter_cabe_no_orcamento_e_vem_primeiro_sem_amostragem() -> None:
     for pipeline in config["service"]["pipelines"].values():
         assert pipeline["processors"][0] == "memory_limiter"
         assert all("sampl" not in processor for processor in pipeline["processors"])
+
+
+def test_pipeline_logs_edge_agrega_recusas_e_exporta_para_stream_proprio() -> None:
+    config = _yaml(ROOT / "docker" / "otel-collector" / "config.yaml")
+    pipeline = config["service"]["pipelines"]["logs/edge"]
+
+    assert pipeline["receivers"] == ["udplog/edge"]
+    assert pipeline["processors"] == ["memory_limiter", "logdedup/edge", "batch"]
+    assert pipeline["exporters"] == ["otlphttp/openobserve_edge"]
+
+    receiver = config["receivers"]["udplog/edge"]
+    assert receiver["listen_address"] == "0.0.0.0:5514"
+
+    dedup = config["processors"]["logdedup/edge"]
+    assert dedup["interval"] == "10s"
+    assert dedup["log_count_attribute"] == "count"
+    excluded = set(dedup.get("exclude_fields", []))
+    preserved = {"attributes.client", "attributes.path", "attributes.status", "attributes.method"}
+    assert preserved.isdisjoint(excluded)
+
+    exporter = config["exporters"]["otlphttp/openobserve_edge"]
+    assert exporter["endpoint"] == "http://openobserve:5080/api/default"
+    assert exporter["headers"]["stream-name"] == "edge_refusals"
+
+
+def test_syslog_do_nginx_usa_ip_fixo_do_collector_e_so_recusas_da_borda() -> None:
+    infra = json.loads((ROOT / "deploy" / "coolify" / "infra.json").read_text(encoding="utf-8"))
+    collector_ip = infra["services"]["otel-collector"]["networks"]["internal"]["ipv4_address"]
+    default_conf = (ROOT / "docker" / "nginx" / "templates" / "default.conf.template").read_text(
+        encoding="utf-8"
+    )
+    access_conf = (ROOT / "docker" / "nginx" / "templates" / "access-log.conf.template").read_text(
+        encoding="utf-8"
+    )
+
+    assert (
+        f"access_log syslog:server={collector_ip}:5514,tag=gs_edge privacy if=$edge_refused;"
+        in default_conf
+    )
+    assert 'map "$status:$upstream_status" $edge_refused' in access_conf
+    assert '"~^429:$" 1;' in access_conf
+
+
+def test_limiter_fica_abaixo_do_limite_do_container_em_producao() -> None:
+    infra = json.loads((ROOT / "deploy" / "coolify" / "infra.json").read_text(encoding="utf-8"))
+    limit_str = infra["services"]["otel-collector"]["deploy"]["resources"]["limits"]["memory"]
+    match = re.fullmatch(r"(\d+)M", limit_str)
+    assert match is not None, limit_str
+    container_mib = int(match.group(1))
+    config = _yaml(ROOT / "docker" / "otel-collector" / "config.yaml")
+    limit_mib = config["processors"]["memory_limiter"]["limit_mib"]
+
+    assert limit_mib < container_mib

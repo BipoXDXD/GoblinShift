@@ -11,6 +11,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -88,6 +89,16 @@ class OpenObserve:
             headers={"stream-name": stream},
         )
 
+    def ingest_logs(self, stream: str, records: Sequence[Mapping[str, object]]) -> None:
+        """Registra entradas JSON no stream de logs via `/api/{org}/{stream}/_json`."""
+        if not records:
+            return
+        self._request(
+            "POST",
+            f"/api/{self._org}/{_segment(stream)}/_json",
+            body=[dict(record) for record in records],
+        )
+
     # --- Templates e destinos (identificados pelo nome) ---------------------------------------
 
     def template(self, name: str) -> dict[str, Any] | None:
@@ -160,7 +171,7 @@ class OpenObserve:
         method: str,
         path: str,
         query: dict[str, str] | None = None,
-        body: dict[str, Any] | None = None,
+        body: dict[str, Any] | list[dict[str, object]] | None = None,
         headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         where = f"{method} {self._base_url}{path}"

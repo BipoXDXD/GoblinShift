@@ -1,7 +1,9 @@
 """Catálogo de SLOs e alertas (docs/GoblinShiftPlan.md, 3.7), sem OpenObserve."""
 
 import re
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -9,14 +11,19 @@ from goblinshift.entrypoints.api.saturation import REJECTED_ATTRIBUTE, SATURATIO
 from openobserve.catalog import (
     BURN_LEVELS,
     CAUSE_COLUMNS,
+    CLOUDFLARE_IPS_FILE,
+    EDGE_STREAM,
     SLOS,
     Alert,
     DestinationKey,
     Slo,
     alerts,
+    cidr_sql_conditions,
+    cloudflare_ranges,
     slo_named,
 )
-from openobserve.provision import TRACE_COLUMNS
+from openobserve.provision import LOG_COLUMNS, LOG_SEED_RECORD, TRACE_COLUMNS, provision
+from scripts.cloudflare_ips import read_ranges as read_gateway_cloudflare_ranges
 
 PREFIX = "gs-"
 SRC = Path(__file__).resolve().parents[2] / "src" / "goblinshift"
@@ -131,8 +138,11 @@ def test_catalogo_tem_queima_por_slo_e_nivel_causas_e_heartbeat() -> None:
         "gs-causa-manutencao-sem-ciclo",
         "gs-causa-sem-traces",
         "gs-causa-api-saturada",
+        "gs-causa-borda-sem-ip-real",
+        "gs-causa-borda-limitando",
         "gs-heartbeat",
     }
+    assert len(names) == 37
 
 
 def test_queima_urgente_vai_ao_destino_urgente_e_aviso_ao_de_aviso() -> None:
@@ -434,3 +444,133 @@ def test_api_saturada_le_o_atributo_e_o_span_que_a_api_exporta() -> None:
 
     assert f"operation_name = '{SATURATION_SPAN}'" in alert.sql
     assert REJECTED_ATTRIBUTE.replace(".", "_") in alert.sql
+
+
+def test_borda_sem_ip_real_le_o_stream_de_logs_e_avisa_no_urgente() -> None:
+    alert = next(
+        a
+        for a in alerts(stream="s", prefix=PREFIX, edge_stream="borda_teste")
+        if a.name == "gs-causa-borda-sem-ip-real"
+    )
+
+    assert alert.destination is DestinationKey.URGENT
+    assert (alert.stream_type, alert.stream_name) == ("logs", "borda_teste")
+    assert 'FROM "borda_teste"' in alert.sql
+    assert (alert.period_minutes, alert.frequency_minutes, alert.silence_minutes) == (10, 5, 60)
+    assert "client LIKE '10.%'" in alert.sql
+    assert "BETWEEN 16 AND 31" in alert.sql
+    assert "client LIKE '192.168.%'" in alert.sql
+    assert "lower(client) LIKE 'fc__:%'" in alert.sql
+    assert "lower(client) LIKE 'fd__:%'" in alert.sql
+
+
+def test_borda_limitando_le_o_stream_de_logs_e_avisa_com_cinco_clientes_em_tres_minutos() -> None:
+    alert = next(
+        a for a in alerts(stream="s", prefix=PREFIX) if a.name == "gs-causa-borda-limitando"
+    )
+
+    assert alert.destination is DestinationKey.WARNING
+    assert (alert.stream_type, alert.stream_name) == ("logs", EDGE_STREAM)
+    assert f'FROM "{EDGE_STREAM}"' in alert.sql
+    assert (alert.period_minutes, alert.frequency_minutes, alert.silence_minutes) == (10, 5, 180)
+    assert "HAVING count(DISTINCT client) >= 5" in alert.sql
+    assert "HAVING count(*) >= 3" in alert.sql
+
+
+def test_faixas_da_cloudflare_do_alerta_batem_com_o_gateway_e_cabem_no_truncamento() -> None:
+    gateway_ranges = read_gateway_cloudflare_ranges(CLOUDFLARE_IPS_FILE)
+    catalog_ranges = cloudflare_ranges()
+    alert = next(
+        a for a in alerts(stream="s", prefix=PREFIX) if a.name == "gs-causa-borda-sem-ip-real"
+    )
+
+    assert catalog_ranges == tuple(gateway_ranges)
+    for network in catalog_ranges:
+        if isinstance(network, IPv4Network):
+            assert network.prefixlen <= 24
+        else:
+            assert isinstance(network, IPv6Network)
+            assert network.prefixlen <= 48
+        for condition in cidr_sql_conditions(network):
+            assert condition in alert.sql
+
+
+@pytest.mark.parametrize(
+    "cidr",
+    ["203.0.113.0/25", "2001:db8:1:8000::/49"],
+)
+def test_recusa_faixa_cloudflare_mais_estreita_que_o_truncamento(tmp_path: Path, cidr: str) -> None:
+    conf = tmp_path / "cloudflare-ips.conf"
+    conf.write_text(f"remote_ip {cidr}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="mais estreita"):
+        cloudflare_ranges(conf)
+    with pytest.raises(ValueError, match="mais estreita"):
+        cidr_sql_conditions(ip_network(cidr))
+
+
+def test_cidr_sql_conditions_cobre_prefixos_v4_e_v6() -> None:
+    assert cidr_sql_conditions(ip_network("10.0.0.0/8")) == ["client LIKE '10.%'"]
+    assert cidr_sql_conditions(ip_network("172.64.0.0/13")) == [
+        "(client LIKE '172.%' AND TRY_CAST(split_part(client, '.', 2) AS BIGINT) BETWEEN 64 AND 71)"
+    ]
+    assert cidr_sql_conditions(ip_network("198.41.128.0/17")) == [
+        "(client LIKE '198.41.%' AND TRY_CAST(split_part(client, '.', 3) AS BIGINT) "
+        "BETWEEN 128 AND 255)"
+    ]
+    assert cidr_sql_conditions(ip_network("203.0.113.0/24")) == ["client LIKE '203.0.113.%'"]
+    assert cidr_sql_conditions(ip_network("2400:cb00::/32")) == ["lower(client) LIKE '2400:cb00:%'"]
+    assert len(cidr_sql_conditions(ip_network("2a06:98c0::/29"))) == 8
+    assert cidr_sql_conditions(ip_network("2001:db8:1::/48")) == [
+        "lower(client) LIKE '2001:db8:1:%'"
+    ]
+
+
+def test_provision_semeia_stream_de_logs_antes_de_validar_consultas() -> None:
+    events: list[tuple[str, object]] = []
+
+    class FakeApi:
+        def __init__(self) -> None:
+            self._log_fields: set[str] = set()
+
+        def stream_fields(self, _stream: str, stream_type: str) -> set[str]:
+            if stream_type == "logs":
+                return set(self._log_fields)
+            return set(TRACE_COLUMNS)
+
+        def ingest_logs(self, stream: str, records: list[dict[str, Any]]) -> None:
+            events.append(("ingest_logs", (stream, records)))
+            for record in records:
+                self._log_fields.update(record.keys())
+
+        def search(self, _sql: str, stream_type: str, *_args: object) -> list[dict[str, Any]]:
+            events.append(("search", stream_type))
+            assert stream_type != "logs" or set(LOG_COLUMNS) <= self._log_fields
+            return []
+
+        def save_template(self, *_args: object) -> bool:
+            return True
+
+        def save_destination(self, *_args: object) -> bool:
+            return True
+
+        def alerts_named(self, _prefix: str) -> dict[str, str]:
+            return {}
+
+        def create_alert(self, _payload: dict[str, Any]) -> None:
+            return None
+
+    edge_alerts = [
+        a for a in alerts(stream="s", prefix=PREFIX) if a.name == "gs-causa-borda-sem-ip-real"
+    ]
+    provision(
+        FakeApi(),  # type: ignore[arg-type]
+        alerts=edge_alerts,
+        destinations={DestinationKey.URGENT: "https://example.invalid/u"},
+        prefix=PREFIX,
+    )
+
+    assert events[0] == ("ingest_logs", (EDGE_STREAM, [dict(LOG_SEED_RECORD)]))
+    assert events[1] == ("search", "logs")
+    assert LOG_SEED_RECORD["status"] == 200
+    assert LOG_SEED_RECORD["count"] == 0

@@ -157,18 +157,26 @@ def test_pipeline_de_logs_com_nome_tambem_e_conferido() -> None:
 
 
 def test_logs_dos_containers_nao_chegam_ao_openobserve() -> None:
-    # Premissa do roteiro manual do 429: se um receptor de arquivo (filelog) ou outro entrar em
-    # algum pipeline de logs do Collector, o 429 também passa a ter uma causa no catálogo, e a
-    # seção do README muda.
+    # Só as recusas 429 da própria borda seguem por UDP ao pipeline `logs/edge` (`edge_refusals`);
+    # nenhum receptor de arquivo (`filelog`) nem outro log de container entra no OpenObserve.
     collector = yaml.safe_load(COLLECTOR_CONFIG.read_text(encoding="utf-8"))
 
     receivers = _log_receivers(collector)
-    assert receivers
-    assert all(names == ["otlp"] for names in receivers.values()), receivers
+    assert receivers == {"logs": ["otlp"], "logs/edge": ["udplog/edge"]}, receivers
+    edge_exporter = collector["service"]["pipelines"]["logs/edge"]["exporters"]
+    assert edge_exporter == ["otlphttp/openobserve_edge"]
+    assert collector["exporters"]["otlphttp/openobserve_edge"]["headers"]["stream-name"] == (
+        "edge_refusals"
+    )
+    assert "if=$edge_refused;" in NGINX_SITE.read_text(encoding="utf-8")
+    assert '"~^429:$" 1;' in ACCESS_LOG_FORMAT.read_text(encoding="utf-8")
     exporting = [
         path
         for path in APPLICATION_SOURCE.rglob("*.py")
         if OTLP_LOG_EXPORT.search(path.read_text(encoding="utf-8"))
     ]
     assert exporting == []
-    assert "logs" not in {alert.stream_type for alert in alerts("default", "gs-")}
+    log_streams = {
+        alert.stream_name for alert in alerts("default", "gs-") if alert.stream_type == "logs"
+    }
+    assert log_streams <= {"edge_refusals"}

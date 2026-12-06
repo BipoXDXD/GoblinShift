@@ -1,12 +1,12 @@
 # ADR 050. Sondas de saúde sob o teto de concorrência do uvicorn
 
-- **Estado:** proposto (2026-11-10, revisto em três rodadas no PR #248). Decisão do dono: as alternativas que mudam algo atingem `deploy/coolify/app.json`, `docker/app.Dockerfile`, o template do Nginx, `deploy/coolify/release/receiver.py` ou a configuração administrativa do receptor de release, que são produção. Este ADR não altera código nem configuração.
+- **Estado:** aceito (A) (2026-12-06; antes: proposto em 2026-11-10 e revisto em três rodadas no PR #248). A Alternativa G (retry de readiness em `deploy/coolify/release/receiver.py`) exige bump coordenado de versão/hash (`receiver-release.json`) e PRs simultâneos em `Duora`, `StillOn` e `GoblinShift` conforme [`ISOLATION.md`](../../deploy/coolify/release/ISOLATION.md), pois o executável `2.1.2` é compartilhado no host; por isso, a aceitação vigente consolida a Alternativa A e trava suas premissas em código e documentação.
 - **Plano:** [3.7](../GoblinShiftPlan.md#s3-7) (sinais e alertas) e [3.8](../GoblinShiftPlan.md#s3-8) (deploy e VPS)
 - **Relacionado:** ADR 048 (teto de 30 no uvicorn; o link entra quando o PR #243 for mesclado), [ADR 041](041-ip-do-cliente-atras-da-cloudflare.md) (caminho Traefik → Caddy → Nginx), [ADR 045](045-publicacao-em-producao-pelo-coolify.md) (publicação pelo Coolify), PR #240 (alerta `gs-causa-api-saturada`), `deploy/coolify/release/ISOLATION.md` (reconciliação de releases)
 
 ## Contexto
 
-O lote de 10/11 pôs `--limit-concurrency 30` no uvicorn (`docker/app.Dockerfile:52`, ADR 048). O uvicorn 0.54.0 confere o teto a cada pedido, antes de chamar a aplicação. Se `len(connections) >= 30` ou `len(tasks) >= 30`, ele responde com `service_unavailable` (`uvicorn/protocols/http/httptools_impl.py:267-273` e `flow_control.py:42-54`, na tag 0.54.0). A rota não importa: `/livez` e `/readyz` são recusados como qualquer outro pedido.
+O lote de 10/11 pôs `--limit-concurrency 30` no uvicorn (`docker/app.Dockerfile:52`, ADR 048). **Estado vigente (2026-12-06):** `docker/app.Dockerfile` usa `--limit-concurrency 72` (28 do `ConcurrencyLimitMiddleware` + 40 de rajada `/api/` no Nginx + 3 sondas isentas + 1, conferido em `tests/test_api_server_limits.py`) e as sondas de contêiner de `api` e `nginx` em `deploy/coolify/app.json` consultam `/livez` (a prontidão do banco ficou na regra 23 do `pos_release` e nas sondas `readiness` do receptor). O mecanismo do teto não mudou: o uvicorn 0.54.0 confere o teto a cada pedido, antes de chamar a aplicação. Se `len(connections) >= limit` ou `len(tasks) >= limit`, ele responde com `service_unavailable` (`uvicorn/protocols/http/httptools_impl.py:267-273` e `flow_control.py:42-54`, na tag 0.54.0). A rota não importa: `/livez` e `/readyz` são recusados como qualquer outro pedido.
 
 A resposta do teto tem forma fixa e diferente da do `/readyz`:
 
@@ -17,12 +17,12 @@ A resposta do teto tem forma fixa e diferente da do `/readyz`:
 
 O Nginx repassa o 503 do upstream sem trocar o corpo: não há `error_page` para 503, por decisão do ADR 048.
 
-As duas sondas do Compose passam pelo teto:
+As duas sondas do Compose passam pelo teto (hoje apontando para `/livez`, após a separação liveness vs readiness):
 
-- **`api`** (`deploy/coolify/app.json:36-46`): `python -c "urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"`, a cada 10 s, 5 tentativas, sem `start_period`.
-- **`nginx`** (`deploy/coolify/app.json:270-284`): `curl --fail http://127.0.0.1/readyz`, que o Nginx repassa para `api:8000`. Também a cada 10 s, com 5 tentativas e `start_period` de 10 s.
+- **`api`** (`deploy/coolify/app.json`): `python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/livez',timeout=2)"`, a cada 10 s, 5 tentativas, sem `start_period`.
+- **`nginx`** (`deploy/coolify/app.json`): `curl --fail --silent --show-error --max-time 2 http://127.0.0.1/livez`, que o Nginx repassa para `api:8000`. Também a cada 10 s, com 5 tentativas e `start_period` de 10 s.
 
-**A sonda disputa o mesmo teto dos usuários.** O Docker executa o comando da sonda como um processo novo dentro do container. Esse processo não serve nada: ele abre uma conexão HTTP para a porta 8000, onde só existe um processo uvicorn (o CMD não tem `--workers`). A conexão entra no mesmo `server_state` dos pedidos dos usuários. A sonda do `nginx` chega ao mesmo processo pelo proxy. A frente 5f confirmou isso com o uvicorn 0.54.0 real: com o teto cheio, `/livez` respondeu 503 e voltou a 200 depois.
+**A sonda disputa o mesmo teto dos usuários.** O Docker executa o comando da sonda como um processo novo dentro do container. Esse processo não serve nada: ele abre uma conexão HTTP para a porta 8000, onde só existe um processo uvicorn (o CMD não tem `--workers`). A conexão entra no mesmo `server_state` dos pedidos dos usuários. A sonda do `nginx` chega ao mesmo processo pelo proxy. A frente 5f confirmou isso com o uvicorn 0.54.0 real, e `tests/test_api_probe_under_limit.py` comprova continuamente com `--limit-concurrency 72` e `/livez`: com `N - 1` vagas ocupadas, a sonda responde 503 e volta a 200 depois.
 
 **Resultado:** com a API saturada por cerca de 50 s (5 falhas × 10 s), `api` e `nginx` ficam `unhealthy`. O `nginx` recém-criado leva uns 60 s (10 s de `start_period` + 5 × 10 s). A primeira sonda bem-sucedida devolve os dois a `healthy`.
 
@@ -62,9 +62,9 @@ A verificação usou quatro fontes: o código do Coolify 4.6.0 (tag `v4.6.0`, co
 | **G. O receptor repete o GET da readiness até receber 200, dentro de um prazo** (por exemplo 120 s com intervalo de 2 s, como já faz com os containers `starting`) | Bem mais barata que B: algumas linhas em `receiver.py`, sem mudar a app. **Não enfraquece o portão:** só aprova com 200, ou seja, com banco e schema provados. Resolve a saturação intermitente, em que algum GET passa dentro do prazo | Muda `receiver.py`, infraestrutura revisada e compartilhada entre os projetos do host (`ISOLATION.md`), com reinstalação coordenada. Não resolve saturação contínua por mais que o prazo: nesse caso a release ainda é reprovada. Alonga a espera de uma release que vai falhar por outro motivo |
 | **G'. O receptor aceita o 503 do teto como aprovação** | Release passa sob qualquer saturação | **Enfraquece o portão:** aprova sem provar banco nem schema. Não recomendada |
 
-## Decisão (proposta)
+## Decisão (aceita: Alternativa A)
 
-**Recomendação: A agora, com o risco na release aceito por escrito.** Quando publicar sob carga virar requisito, o próximo passo é G (repetir o GET até 200 no receptor), que é barata e cobre a saturação intermitente. Se for preciso cobrir saturação contínua, o passo é B na forma corrigida, com a readiness interna fora do pool.
+**Decisão vigente: Alternativa A, com o risco na release aceito por escrito.** Quando publicar sob carga virar requisito, o próximo passo é G (repetir o GET até 200 no receptor), que é barata e cobre a saturação intermitente — porém exige PRs coordenados entre `Duora`, `StillOn` e `GoblinShift` e bump conjunto de `receiver.py` / `receiver-release.json` conforme [`ISOLATION.md`](../../deploy/coolify/release/ISOLATION.md) antes da instalação administrativa no host. Se for preciso cobrir saturação contínua, o passo é B na forma corrigida, com a readiness interna fora do pool.
 
 - **Risco aceito:** uma release feita com a API saturada é reprovada pela readiness do receptor com probabilidade de cerca de p (a fração do tempo com o teto cheio). O `pending.json` do projeto e o intent do host ficam, e nenhuma release de nenhum projeto do host entra até um administrador reconciliar pelo `ISOLATION.md`, "Reconciliação de falhas e estados pendentes":
   1. congelar ingressos sob `host.lock`;
@@ -87,22 +87,22 @@ A verificação usou quatro fontes: o código do Coolify 4.6.0 (tag `v4.6.0`, co
 - **Tráfego:** sob saturação, o site não cai. O painel do Coolify mostra a `api` e o `nginx` como `unhealthy`, o que é verdadeiro. Para distinguir de banco fora, o lugar de olhar é o alerta `gs-causa-api-saturada` (#240) e o log da API. Isso deve constar em `deploy/coolify/README.md`.
 - **Release:** sob saturação, o receptor reprova a release, principalmente pela readiness. O `pending.json` fica e bloqueia releases de todos os projetos do host até a reconciliação manual (`ISOLATION.md`). A versão nova já está rodando; falta o registro.
 - **Deploy com o banco fora** (risco anterior a este ADR, fora da saturação): se a `api` nova nunca ficar `healthy`, o `up -d` falha, os containers antigos já foram removidos e o `nginx` não é criado. Isso é queda total. A não muda esse caso, e C' o pioraria, ao atrasar a detecção.
-- **Dependência da versão do Coolify:** a premissa de que o Coolify não age nem notifica por saúde vale na 4.6.0. A `v4.7.3` já tem `NotifyResourceStoppedJob`, por enquanto só para `exited`. A versão do Coolify não está no repositório, então a checagem fica no roteiro de atualização.
+- **Dependência da versão do Coolify:** a premissa de que o Coolify não age nem notifica por saúde foi verificada na `4.6.0` e permanece válida até a referência atual `4.7.10` (`v4.7.3` introduziu `NotifyResourceStoppedJob`, ainda restrito a eventos `exited%`, não `unhealthy`). A versão do Coolify não está no repositório, então a checagem obrigatória pré-atualização fica em `deploy/coolify/README.md`.
 - A lacuna L2 da frente 5f se divide: a hipótese de que sobrecarga parcial vira queda total não vale na topologia atual, e o efeito real é a release reprovada com o host travado.
 
 ## Compliance
 
-Testes e verificações que provam a escolha A (a escrever num PR seguinte):
+Testes e verificações que provam e travam a escolha A:
 
-1. **Processo, sem Docker** (`tests/test_api_probe_under_limit.py`): sobe o uvicorn real com as flags lidas do CMD de `docker/app.Dockerfile` e um app com uma rota lenta, e ocupa `N - 1` vagas. Afirma que o comando de sonda da `api`, lido de `app.json`, sai com código diferente de zero enquanto o teto está cheio e com zero depois que os pedidos terminam. Isso escreve como teste o comportamento aceito: quem mudar a sonda ou o teto precisa revisitar este ADR.
+1. **Processo, sem Docker** (`tests/test_api_probe_under_limit.py`): sobe o uvicorn real com as flags lidas do CMD de `docker/app.Dockerfile` (`--limit-concurrency 72`) e um app com uma rota lenta, e ocupa `N - 1` vagas. Afirma que o comando de sonda da `api` (`/livez`), lido de `deploy/coolify/app.json`, sai com código diferente de zero enquanto o teto está cheio e com zero depois que os pedidos terminam. Quem mudar a sonda ou o teto precisa revisitar este ADR.
 2. **Premissas do tráfego** (`tests/test_probe_consumers.py`): falha se acontecer qualquer uma destas mudanças:
    - `api` ou `nginx` em `app.json` deixam de ter `traefik.enable=false`;
    - algum serviço usa imagem ou rótulo de `autoheal`;
    - os trechos de `docker/gateway/sites/*.caddy` ganham `health_uri`, `health_port` ou `fail_duration`;
-   - `restart` da `api` e do `nginx` deixa de ser uma política baseada em saída.
+   - `restart` da `api` e do `nginx` deixa de ser uma política baseada em saída (`unless-stopped`).
 
    Sabotagem esperada: tirar `traefik.enable=false` do `nginx` reprova o teste.
-3. **Premissa da release** (no mesmo arquivo): `receiver.py` exige `healthy` em `validate_runtime` e `200` num GET único de readiness. Se alguém adotar G ou G', o teste falha e obriga a atualizar este ADR.
-4. **Atualização do Coolify:** item no roteiro de atualização (`deploy/coolify/README.md`), porque a versão não está no repositório. Antes de atualizar, conferir se `NotifyResourceStoppedJob` ou outro job passou a agir ou notificar sobre `unhealthy`, e revisitar este ADR se sim.
+3. **Premissa da release** (em `tests/test_probe_consumers.py`): `deploy/coolify/release/receiver.py` exige `healthy` em `validate_runtime` e `200` num GET único de readiness (sem aceitar `503`). Se alguém adotar G ou G' em conjunto com os outros repositórios do host, o teste falha e obriga a atualizar este ADR.
+4. **Atualização do Coolify:** item registrado em `deploy/coolify/README.md`, porque a versão não está no repositório. Antes de atualizar o Coolify além da `4.7.10`, conferir se `NotifyResourceStoppedJob` ou outro job passou a agir ou notificar sobre `unhealthy`, e revisitar este ADR se sim.
 
 Se o dono escolher G, o teste da release é unitário em `deploy/coolify/release/test_receiver.py`: readiness com 503, 503 e 200 dentro do prazo aprova; só 503 até o prazo reprova; 503 `text/plain` nunca aprova sozinho. Se escolher B, o teste 1 passa a exigir 200 na porta interna com o teto principal e o pool da app cheios.

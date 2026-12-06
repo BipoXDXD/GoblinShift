@@ -23,10 +23,12 @@ import pytest
 from openobserve.catalog import SPAN_CAUSES, Alert, DestinationKey, alerts
 from openobserve.provision import provision
 from tests.openobserve.conftest import (
+    US_PER_S,
     Notification,
     Telemetry,
     WebhookReceiver,
     notification_text,
+    now_us,
     unique_stream,
     wait_until,
 )
@@ -43,7 +45,10 @@ RECENT_S = 3 * 60
 BURNING = "queima-"
 NORMAL = "normal-"
 SILENT = "silencio-"
+CLOUDFLARE = "cf-"
+LIMITING = "limite-"
 ABSENCE_CAUSES = ("causa-sem-traces", "causa-manutencao-sem-ciclo")
+EDGE_CAUSES = ("causa-borda-sem-ip-real", "causa-borda-limitando")
 
 
 def fast(catalog: list[Alert]) -> list[Alert]:
@@ -68,10 +73,22 @@ class Scenario:
 @pytest.fixture(scope="module")
 def scenario(telemetry: Telemetry, receiver: WebhookReceiver) -> Scenario:
     burning, normal, silent = (unique_stream(s) for s in ("queima", "normal", "silencio"))
+    burning_edge, normal_edge, cloudflare_edge, limiting_edge = (
+        unique_stream(s) for s in ("borda_privada", "borda_normal", "borda_cf", "borda_limite")
+    )
     _write_burning_traffic(telemetry, burning)
     _write_normal_traffic(telemetry, normal)
+    _write_edge_traffic(telemetry, burning_edge, normal_edge, cloudflare_edge, limiting_edge)
     started = time.monotonic()
-    catalogs = scenario_catalogs(burning, normal, silent)
+    catalogs = scenario_catalogs(
+        burning,
+        normal,
+        silent,
+        burning_edge=burning_edge,
+        normal_edge=normal_edge,
+        cloudflare_edge=cloudflare_edge,
+        limiting_edge=limiting_edge,
+    )
     alert_count = sum(len(catalog) for _, catalog in catalogs)
     for prefix, catalog in catalogs:
         provision(
@@ -85,31 +102,49 @@ def scenario(telemetry: Telemetry, receiver: WebhookReceiver) -> Scenario:
     def burning_notified() -> bool | None:
         burning_urgent = result.texts(BURNING, DestinationKey.URGENT)
         silent_urgent = result.texts(SILENT, DestinationKey.URGENT)
+        cloudflare_urgent = result.texts(CLOUDFLARE, DestinationKey.URGENT)
+        limiting_warning = result.texts(LIMITING, DestinationKey.WARNING)
         expected = (
             "queima-slo-aceitacao-urgente" in burning_urgent,
             "queima-causa-disco" in burning_urgent,
             "queima-causa-manutencao-sem-ciclo" in burning_urgent,
+            "queima-causa-borda-sem-ip-real" in burning_urgent,
+            "cf-causa-borda-sem-ip-real" in cloudflare_urgent,
+            "limite-causa-borda-limitando" in limiting_warning,
             "silencio-causa-sem-traces" in silent_urgent,
             "silencio-causa-manutencao-sem-ciclo" in silent_urgent,
         )
         return True if all(expected) else None
 
-    wait_until(burning_notified, "notificações da queima, do disco e da ausência", FIRING_TIMEOUT_S)
+    wait_until(
+        burning_notified,
+        "notificações da queima, do disco, da borda e da ausência",
+        FIRING_TIMEOUT_S,
+    )
     after = time.monotonic()
     _wait_two_heartbeats(receiver, started, after, alert_count)
-    for prefix in (BURNING, NORMAL, SILENT):
+    for prefix in (BURNING, NORMAL, SILENT, CLOUDFLARE, LIMITING):
         provision(telemetry.api, alerts=[], destinations={}, prefix=prefix)
     return result
 
 
 def scenario_catalogs(
-    burning: str, normal: str, silent: str
+    burning: str,
+    normal: str,
+    silent: str,
+    *,
+    burning_edge: str = "edge_queima",
+    normal_edge: str = "edge_normal",
+    cloudflare_edge: str = "edge_cf",
+    limiting_edge: str = "edge_limite",
 ) -> tuple[tuple[str, list[Alert]], ...]:
     """Os alertas que cada cenário provisiona, por prefixo, lendo os streams dados."""
     # O alerta de disco lê as métricas do Collector, que são as mesmas para os dois cenários:
     # fica só no da queima.
     normal_catalog = [
-        a for a in alerts(stream=normal, prefix=NORMAL) if a.name != f"{NORMAL}causa-disco"
+        a
+        for a in alerts(stream=normal, prefix=NORMAL, edge_stream=normal_edge)
+        if a.name != f"{NORMAL}causa-disco"
     ]
     # O agendador avalia uma quantidade limitada de alertas por vez, e a volta cresce com o número
     # de alertas (scheduler_round.py). O cenário "queima" não tem span da manutenção, e só o
@@ -118,11 +153,35 @@ def scenario_catalogs(
         f"{BURNING}{cause.name}" for cause in SPAN_CAUSES if cause.name not in ABSENCE_CAUSES
     }
     burning_catalog = [
-        a for a in alerts(stream=burning, prefix=BURNING) if a.name not in idle_causes
+        a
+        for a in alerts(stream=burning, prefix=BURNING, edge_stream=burning_edge)
+        if a.name not in idle_causes
     ]
     silent_names = {f"{SILENT}{name}" for name in ABSENCE_CAUSES}
-    silent_catalog = [a for a in alerts(stream=silent, prefix=SILENT) if a.name in silent_names]
-    return ((BURNING, burning_catalog), (NORMAL, normal_catalog), (SILENT, silent_catalog))
+    silent_catalog = [
+        a
+        for a in alerts(stream=silent, prefix=SILENT, edge_stream=f"{silent}_edge")
+        if a.name in silent_names
+    ]
+    cloudflare_names = {f"{CLOUDFLARE}{name}" for name in EDGE_CAUSES}
+    cloudflare_catalog = [
+        a
+        for a in alerts(stream=burning, prefix=CLOUDFLARE, edge_stream=cloudflare_edge)
+        if a.name in cloudflare_names
+    ]
+    limiting_names = {f"{LIMITING}{name}" for name in EDGE_CAUSES}
+    limiting_catalog = [
+        a
+        for a in alerts(stream=burning, prefix=LIMITING, edge_stream=limiting_edge)
+        if a.name in limiting_names
+    ]
+    return (
+        (BURNING, burning_catalog),
+        (NORMAL, normal_catalog),
+        (SILENT, silent_catalog),
+        (CLOUDFLARE, cloudflare_catalog),
+        (LIMITING, limiting_catalog),
+    )
 
 
 def _wait_two_heartbeats(
@@ -168,6 +227,68 @@ def _write_normal_traffic(telemetry: Telemetry, stream: str) -> None:
         traces.run_finished(age_s=RECENT_S)
     traces.maintenance_cycle(age_s=RECENT_S)
     traces.flush()
+
+
+def _edge_record(client: str, timestamp_us: int) -> dict[str, object]:
+    return {
+        "_timestamp": timestamp_us,
+        "status": 429,
+        "client": client,
+        "path": "/api/v1/runs",
+        "method": "POST",
+        "upstream_status": "",
+        "count": 1,
+    }
+
+
+def _log_count(telemetry: Telemetry, stream: str) -> int:
+    rows = telemetry.api.search(
+        f'SELECT count(*) AS n FROM "{stream}"',
+        "logs",
+        now_us() - 3600 * US_PER_S,
+        now_us() + 60 * US_PER_S,
+    )
+    return int(rows[0]["n"]) if rows else 0
+
+
+def _write_logs_and_wait(
+    telemetry: Telemetry, stream: str, records: list[dict[str, object]]
+) -> None:
+    telemetry.api.ingest_logs(stream, records)
+    expected = len(records)
+    wait_until(
+        lambda: True if _log_count(telemetry, stream) >= expected else None,
+        f"{expected} logs no stream {stream}",
+    )
+
+
+def _write_edge_traffic(
+    telemetry: Telemetry,
+    burning_edge: str,
+    normal_edge: str,
+    cloudflare_edge: str,
+    limiting_edge: str,
+) -> None:
+    base_us = now_us()
+    minute_us = 60 * US_PER_S
+    _write_logs_and_wait(telemetry, burning_edge, [_edge_record("172.31.0.0", base_us - minute_us)])
+    _write_logs_and_wait(
+        telemetry, cloudflare_edge, [_edge_record("172.69.39.0", base_us - minute_us)]
+    )
+    _write_logs_and_wait(
+        telemetry,
+        limiting_edge,
+        [
+            _edge_record(f"198.51.100.{client_idx}", base_us - minute_idx * minute_us)
+            for minute_idx in (1, 2, 3)
+            for client_idx in range(1, 6)
+        ],
+    )
+    _write_logs_and_wait(
+        telemetry,
+        normal_edge,
+        [_edge_record("198.51.100.10", base_us - (1 + idx % 3) * minute_us) for idx in range(200)],
+    )
 
 
 def test_queima_de_aceitacao_dispara_o_urgente_e_o_aviso(scenario: Scenario) -> None:
@@ -219,3 +340,25 @@ def test_notificacao_e_json_com_texto_para_os_canais_de_chat(scenario: Scenario)
     assert body["text"] == body["content"]
     assert body["text"].startswith(f"[GoblinShift] {body['alert']}: ")
     assert "runbook" in body["text"]
+
+
+def test_borda_com_ip_privado_dispara_sem_ip_real(scenario: Scenario) -> None:
+    assert "queima-causa-borda-sem-ip-real" in scenario.texts(BURNING, DestinationKey.URGENT)
+    assert "queima-causa-borda-limitando" not in scenario.texts(BURNING, DestinationKey.WARNING)
+
+
+def test_borda_com_ip_da_cloudflare_dispara_sem_ip_real(scenario: Scenario) -> None:
+    assert "cf-causa-borda-sem-ip-real" in scenario.texts(CLOUDFLARE, DestinationKey.URGENT)
+    assert scenario.at(CLOUDFLARE, DestinationKey.WARNING) == []
+
+
+def test_borda_com_cinco_clientes_publicos_em_tres_minutos_dispara_limitando(
+    scenario: Scenario,
+) -> None:
+    assert "limite-causa-borda-limitando" in scenario.texts(LIMITING, DestinationKey.WARNING)
+    assert scenario.at(LIMITING, DestinationKey.URGENT) == []
+
+
+def test_borda_com_um_cliente_publico_em_duzentas_recusas_nao_dispara(scenario: Scenario) -> None:
+    assert "normal-causa-borda-sem-ip-real" not in scenario.texts(NORMAL, DestinationKey.URGENT)
+    assert "normal-causa-borda-limitando" not in scenario.texts(NORMAL, DestinationKey.WARNING)

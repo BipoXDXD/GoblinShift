@@ -28,9 +28,34 @@ receivers:
         metrics:
           system.filesystem.utilization:
             enabled: true
+  # Recusas 429 da própria borda enviadas pelo Nginx via syslog UDP (ADR 051, C1).
+  udplog/edge:
+    listen_address: 0.0.0.0:5514
+    operators:
+      - type: regex_parser
+        regex: '^<\d+>[^:]+:\d{2}:\d{2}\s+\S+\s+gs_edge:\s+(?P<payload>\{.*\})\s*$'
+        on_error: drop
+      - type: json_parser
+        parse_from: attributes.payload
+        parse_to: attributes
+        on_error: drop
+      - type: remove
+        field: attributes.payload
+      - type: remove
+        field: body
 
 processors:
   batch: {}
+  logdedup/edge:
+    interval: 10s
+    log_count_attribute: count
+    exclude_fields:
+      - attributes.time
+      - attributes.bytes_sent
+      - attributes.request_time
+      - attributes.upstream_status
+      - attributes.upstream_response_time
+      - attributes.upstream_connect_time
   memory_limiter:
     check_interval: 1s
     # Heap: suave 140 MiB, rígido 180 MiB. RSS também inclui memória fora do heap;
@@ -47,6 +72,11 @@ exporters:
       # gravado com `printf '%s'` (scripts/dev-secrets.sh).
       Authorization: "Basic ${file:/run/secrets/openobserve_basic_auth}"
       stream-name: default
+  otlphttp/openobserve_edge:
+    endpoint: http://openobserve:5080/api/default
+    headers:
+      Authorization: "Basic ${file:/run/secrets/openobserve_basic_auth}"
+      stream-name: edge_refusals
 
 extensions:
   health_check:
@@ -66,6 +96,10 @@ service:
       receivers: [otlp]
       processors: [memory_limiter, batch]
       exporters: [otlphttp/openobserve]
+    logs/edge:
+      receivers: [udplog/edge]
+      processors: [memory_limiter, logdedup/edge, batch]
+      exporters: [otlphttp/openobserve_edge]
     metrics:
       receivers: [hostmetrics]
       processors: [memory_limiter, batch]
