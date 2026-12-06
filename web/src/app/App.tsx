@@ -7,6 +7,7 @@ import { ApiClientProvider } from "../api/ApiClientContext";
 import { createApiClient } from "../api/client";
 import { readCsrfCookie } from "../api/csrf";
 import { createServerClock } from "../api/serverClock";
+import { I18nProvider } from "../i18n/context";
 import { SITE_NOTICE } from "../notice/siteNotice";
 import { ClientTelemetryProvider } from "../telemetry/TelemetryContext";
 import { createContentUploader } from "../upload/xhr";
@@ -59,14 +60,16 @@ export function App(): ReactElement {
     ),
   );
   return (
-    <ApiClientProvider client={apiClient}>
-      <QueryClientProvider client={queryClient}>
-        <SessionChannelProvider channel={sessionChannel}>
-          <ClientTelemetryProvider queryClient={queryClient}>
-            <RouterProvider router={router} />
-          </ClientTelemetryProvider>
-        </SessionChannelProvider>
-      </QueryClientProvider>
-    </ApiClientProvider>
+    <I18nProvider>
+      <ApiClientProvider client={apiClient}>
+        <QueryClientProvider client={queryClient}>
+          <SessionChannelProvider channel={sessionChannel}>
+            <ClientTelemetryProvider queryClient={queryClient}>
+              <RouterProvider router={router} />
+            </ClientTelemetryProvider>
+          </SessionChannelProvider>
+        </QueryClientProvider>
+      </ApiClientProvider>
+    </I18nProvider>
   );
 }

@@ -4,13 +4,33 @@ import { TEXT } from "./text";
 // sistema mostre com até "50 MB" (base 1000 no Finder) passa dele.
 const UNITS = ["KB", "MB", "GB", "TB", "PB"] as const;
 const STEP = 1_024;
-const exactBytes = new Intl.NumberFormat(TEXT.locale, { style: "unit", unit: "byte" });
-const roundedSize = new Intl.NumberFormat(TEXT.locale, { maximumFractionDigits: 1 });
+const exactBytesFormatters = new Map<string, Intl.NumberFormat>();
+const roundedSizeFormatters = new Map<string, Intl.NumberFormat>();
+
+function exactBytesFormatter(): Intl.NumberFormat {
+  const locale = TEXT.locale;
+  let formatter = exactBytesFormatters.get(locale);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, { style: "unit", unit: "byte" });
+    exactBytesFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+function roundedSizeFormatter(): Intl.NumberFormat {
+  const locale = TEXT.locale;
+  let formatter = roundedSizeFormatters.get(locale);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+    roundedSizeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
 
 /** Tamanho em base 1024, rotulado KB, MB e GB em toda a interface. */
 export function formatBytes(bytes: number): string {
   if (bytes < STEP) {
-    return exactBytes.format(bytes);
+    return exactBytesFormatter().format(bytes);
   }
   let value = bytes / STEP;
   let unit: (typeof UNITS)[number] = UNITS[0];
@@ -21,7 +41,7 @@ export function formatBytes(bytes: number): string {
     value /= STEP;
     unit = next;
   }
-  return `${roundedSize.format(value)} ${unit}`;
+  return `${roundedSizeFormatter().format(value)} ${unit}`;
 }
 
 /**
@@ -31,9 +51,8 @@ export function formatBytes(bytes: number): string {
 export function formatByteComparison(bytes: number, limit: number): readonly [string, string] {
   const size = formatBytes(bytes);
   const max = formatBytes(limit);
-  return size === max
-    ? [exactBytes.format(bytes), `${max} (${exactBytes.format(limit)})`]
-    : [size, max];
+  const exact = exactBytesFormatter();
+  return size === max ? [exact.format(bytes), `${max} (${exact.format(limit)})`] : [size, max];
 }
 
 /** Instante (ISO 8601 com fuso) no fuso e no formato da pessoa. */

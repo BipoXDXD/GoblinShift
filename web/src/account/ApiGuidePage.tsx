@@ -83,6 +83,18 @@ const STEPS: readonly Step[] = [
   },
 ];
 
+function cliQuickstartSnippet(origin: string): string {
+  return [
+    `export GS_API_URL="${origin}"`,
+    "read -rs GS_API_KEY && export GS_API_KEY",
+    "uv run gs recipes",
+    "uv run gs run image-forge foto.jpg --param fit=contain --param max_width=1600 --wait --out saida/",
+    "uv run gs status <run_id>",
+    "uv run gs download <run_id> --out saida/ --all",
+    "uv run gs reuse <artifact_id> --filename entrada-nova.jpg",
+  ].join("\n");
+}
+
 /**
  * Guia da API com chave: página de consulta, sem chamada à API, aberta também sem sessão. Os
  * comandos usam a origem desta página, então servem igual na VPS e no Compose local.
@@ -123,6 +135,28 @@ export function ApiGuidePage(): ReactElement {
       <GuideSection title={T.scopesHeading}>
         <ScopesTable />
         <p className="max-w-prose text-sm text-fg-muted">{withCode(T.scopesNote)}</p>
+      </GuideSection>
+      <GuideSection title={T.cliHeading}>
+        <p className="max-w-prose">{withCode(T.cliIntro)}</p>
+        <div
+          role="region"
+          aria-label={T.cliCommandLabel}
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- caixa rolável precisa de foco para o teclado
+          tabIndex={0}
+          className="overflow-x-auto rounded-lg bg-surface-sunken p-4"
+        >
+          <pre className="font-mono text-sm">
+            <code>{cliQuickstartSnippet(origin)}</code>
+          </pre>
+        </div>
+        <ul className="flex max-w-prose list-disc flex-col gap-2 pl-6">
+          {T.cliCommands.map((entry) => (
+            <li key={entry.command}>
+              <code className="font-mono text-sm">{entry.command}</code>
+              {` — ${entry.summary}`}
+            </li>
+          ))}
+        </ul>
       </GuideSection>
       <GuideSection title={T.stepsHeading}>
         <ol aria-label={T.stepsHeading} className="flex flex-col gap-8">

@@ -1,4 +1,6 @@
-// Textos fixos da interface, num lugar só (D12: só pt-BR; traduzir fica restrito a este arquivo).
+import { getEnCatalog, getLocale } from "./i18n/locale";
+
+// Textos fixos da interface, num lugar só (D12: pt-BR em PT_BR_TEXT; EN em src/i18n/en.ts sob demanda).
 // Voz (D11): literal em erros, rótulos e botões; uma frase leve sobre as goblins só no vazio, na
 // espera e no sucesso, sempre depois da informação.
 
@@ -9,7 +11,7 @@ interface ListedRuns {
   readonly more: boolean;
 }
 
-export const TEXT = {
+const PT_BR_DATA = {
   field: {
     errorPrefix: "Erro: ",
   },
@@ -88,6 +90,11 @@ export const TEXT = {
       minutes === 1 ? "Tente de novo em 1 minuto." : `Tente de novo em ${String(minutes)} minutos.`,
   },
   locale: "pt-BR",
+  i18n: {
+    label: "Idioma",
+    pt: { short: "PT", name: "Português (Brasil)" },
+    en: { short: "EN", name: "English" },
+  },
   theme: {
     summary: "Tema",
     legend: "Tema da interface",
@@ -1219,6 +1226,26 @@ export const TEXT = {
     errorsHeading: "Erros",
     errors:
       "Toda resposta de erro é `application/problem+json`, com um `code` estável e o `request_id`. Decida pelo `code`, nunca pelo texto, e cite o `request_id` ao pedir ajuda.",
+    cliHeading: "Início rápido com a CLI gs",
+    cliIntro:
+      "Para automatizar sem montar chamadas `curl`, use a CLI pública `gs`. Ela conversa com `/api/v1` usando `GS_API_KEY` (obrigatória em `run`, `status`, `download` e `reuse`) e `GS_API_URL` (padrão `https://goblinshift.dev`). Use `--json` para saída estruturada.",
+    cliCommandLabel: "Comandos da CLI gs",
+    cliCommands: [
+      { command: "gs recipes", summary: "Lista as receitas disponíveis e seus parâmetros." },
+      {
+        command: "gs run --wait --out",
+        summary: "Envia arquivos, cria a execução, aguarda o término e baixa os resultados.",
+      },
+      { command: "gs status", summary: "Consulta o estado e o progresso de uma execução." },
+      {
+        command: "gs download",
+        summary: "Baixa os artefatos ou o pacote completo de uma execução.",
+      },
+      {
+        command: "gs reuse",
+        summary: "Reutiliza um artefato de saída como novo upload sem reenviar o arquivo.",
+      },
+    ],
   },
   terms: {
     acceptTitle: "Termos de Uso",
@@ -1293,5 +1320,119 @@ export const TEXT = {
     },
     /** Segunda tabela (ou mais) com o mesmo nome: o número a distingue no leitor de tela. */
     repeatedTable: (caption: string, position: number) => `${caption} (tabela ${String(position)})`,
+    portugueseBindingNotice:
+      "A versão juridicamente vinculante dos Termos de Uso e do Aviso de Privacidade (v6) é em português.",
   },
 } as const;
+
+type WidenText<T> = T extends (...args: infer A) => infer R
+  ? (...args: A) => R
+  : T extends readonly [string, string]
+    ? readonly [string, string]
+    : T extends readonly (infer U)[]
+      ? readonly WidenText<U>[]
+      : T extends object
+        ? { readonly [K in keyof T]: WidenText<T[K]> }
+        : T extends string
+          ? string
+          : T;
+
+export type TextCatalog = WidenText<typeof PT_BR_DATA>;
+
+export const PT_BR_TEXT: TextCatalog = PT_BR_DATA;
+
+function isRecord(value: unknown): value is Readonly<Record<PropertyKey, unknown>> {
+  return typeof value === "object" && value !== null;
+}
+
+function resolvePath(root: object, path: readonly PropertyKey[]): unknown {
+  let current: unknown = root;
+  for (const segment of path) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    current = current[segment];
+  }
+  return current;
+}
+
+const proxyCache = new WeakMap<object, Map<PropertyKey, object>>();
+
+function cachedChildProxy(
+  parentTarget: object,
+  childTarget: object,
+  childPath: readonly PropertyKey[],
+): object {
+  const prop = childPath.at(-1);
+  if (prop === undefined) {
+    return childTarget;
+  }
+  let children = proxyCache.get(parentTarget);
+  if (children === undefined) {
+    children = new Map<PropertyKey, object>();
+    proxyCache.set(parentTarget, children);
+  }
+  const existing = children.get(prop);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created = createNodeProxy(childTarget, childPath);
+  children.set(prop, created);
+  return created;
+}
+
+function activeCatalog(): TextCatalog {
+  if (getLocale() === "en") {
+    return getEnCatalog() ?? PT_BR_TEXT;
+  }
+  return PT_BR_TEXT;
+}
+
+function readProxyValue(target: object, path: readonly PropertyKey[], prop: PropertyKey): unknown {
+  const activeNode = resolvePath(activeCatalog(), path);
+  const resolved = isRecord(activeNode)
+    ? activeNode[prop]
+    : isRecord(target)
+      ? target[prop]
+      : undefined;
+  const targetChild = isRecord(target) ? target[prop] : undefined;
+  if (isRecord(resolved) && isRecord(targetChild)) {
+    return cachedChildProxy(target, targetChild, [...path, prop]);
+  }
+  return resolved;
+}
+
+function createNodeProxy<T extends object>(target: T, path: readonly PropertyKey[]): T {
+  return new Proxy<T>(target, {
+    get(node: T, prop: string | symbol): unknown {
+      return readProxyValue(node, path, prop);
+    },
+    has(node: T, prop: string | symbol): boolean {
+      const activeNode = resolvePath(activeCatalog(), path);
+      return isRecord(activeNode) ? prop in activeNode : prop in node;
+    },
+    ownKeys(node: T): (string | symbol)[] {
+      const activeNode = resolvePath(activeCatalog(), path);
+      return Reflect.ownKeys(isRecord(activeNode) ? activeNode : node);
+    },
+    getOwnPropertyDescriptor(node: T, prop: string | symbol): PropertyDescriptor | undefined {
+      const desc = Object.getOwnPropertyDescriptor(node, prop);
+      if (desc === undefined) {
+        return undefined;
+      }
+      if (!desc.configurable) {
+        return desc;
+      }
+      return {
+        ...desc,
+        value: readProxyValue(node, path, prop),
+      };
+    },
+  });
+}
+
+/**
+ * Proxy reativo que lê o catálogo do idioma ativo (`PT_BR_TEXT` ou `EN_TEXT`), mantendo
+ * compatibilidade com capturas de sub-objetos no nível de módulo (`const T = TEXT.home`).
+ */
+export const TEXT: typeof PT_BR_TEXT = createNodeProxy(PT_BR_TEXT, []);

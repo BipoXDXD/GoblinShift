@@ -10,6 +10,8 @@ import {
   safeReturnTo,
 } from "../account/signIn";
 import { isSignedOut, useMe } from "../account/useMe";
+import { useLocale } from "../i18n/context";
+import { LocaleSwitcher } from "../i18n/LocaleSwitcher";
 import type { SiteNotice } from "../notice/notice";
 import { SiteNoticeBanner } from "../notice/SiteNoticeBanner";
 import { TEXT } from "../text";
@@ -42,13 +44,15 @@ const TERMS_EXEMPT_PATHS: ReadonlySet<string> = new Set([
 ]);
 
 /** Textos legais, acessibilidade, créditos e o estado do serviço, disponíveis em toda tela. */
-const FOOTER_LINKS = [
-  { to: PATHS.terms, label: TEXT.legal.termsTitle },
-  { to: PATHS.privacy, label: TEXT.legal.privacyTitle },
-  { to: PATHS.accessibility, label: TEXT.legal.accessibilityTitle },
-  { to: PATHS.credits, label: T.creditsLink },
-  { to: PATHS.status, label: TEXT.status.footerLink },
-] as const;
+function footerLinks(): readonly { readonly to: string; readonly label: string }[] {
+  return [
+    { to: PATHS.terms, label: TEXT.legal.termsTitle },
+    { to: PATHS.privacy, label: TEXT.legal.privacyTitle },
+    { to: PATHS.accessibility, label: TEXT.legal.accessibilityTitle },
+    { to: PATHS.credits, label: T.creditsLink },
+    { to: PATHS.status, label: TEXT.status.footerLink },
+  ];
+}
 
 /** O id do aviso fechado fica no armazenamento do navegador (ADR 031). */
 const browserStorage = (): Storage => window.localStorage;
@@ -66,7 +70,9 @@ interface LayoutProps {
  * tela.
  */
 export function Layout({ now, notice }: LayoutProps): ReactElement {
+  useLocale();
   useDocumentTitle();
+  const links = footerLinks();
   return (
     <div className="flex min-h-svh flex-col">
       <a
@@ -90,6 +96,7 @@ export function Layout({ now, notice }: LayoutProps): ReactElement {
               <AccountLink />
             </nav>
             <ThemeSwitcher />
+            <LocaleSwitcher />
           </div>
         </div>
       </header>
@@ -115,7 +122,7 @@ export function Layout({ now, notice }: LayoutProps): ReactElement {
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-4 text-sm text-fg-muted md:px-8">
           <nav aria-label={T.footerNavLabel} className="flex flex-wrap gap-x-6">
             {/* end: no aceite (/termos/aceitar) o link dos Termos não é a página atual. */}
-            {FOOTER_LINKS.map(({ to, label }) => (
+            {links.map(({ to, label }) => (
               <NavLink key={to} to={to} end className={NAV_LINK}>
                 {label}
               </NavLink>
