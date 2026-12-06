@@ -296,8 +296,8 @@ function ModeButton({ active, onClick, children }: ModeButtonProps): ReactElemen
       onClick={onClick}
       className={
         active
-          ? "min-h-11 cursor-pointer rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-on-primary shadow-card transition"
-          : "min-h-11 cursor-pointer rounded-lg px-3 py-1 text-sm font-semibold text-fg-muted transition hover:text-fg"
+          ? "min-h-11 cursor-pointer rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-on-primary shadow-card"
+          : "min-h-11 cursor-pointer rounded-lg px-3 py-1 text-sm font-semibold text-fg-muted hover:text-fg"
       }
     >
       {children}

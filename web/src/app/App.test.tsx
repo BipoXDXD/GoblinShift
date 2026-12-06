@@ -100,9 +100,10 @@ describe("App", () => {
         .getAllByRole("link")
         .map((link) => [link.textContent, link.getAttribute("href")]),
     ).toEqual([
-      // A ação primária da abertura (D4) e o atalho para os cartões vêm antes deles.
+      // A ação primária da abertura (D4), o atalho para os cartões e o guia de API vêm antes deles.
       ["Testar com um exemplo", "/bancada/image-forge?exemplo=1"],
       ["ou escolha uma receita", "#receitas"],
+      ["Usar a API com chave", "/acesso/guia-da-api"],
       ["Abrir a Bancada da CSV Janitor", "/bancada/csv-janitor"],
       ["Abrir a Bancada da Image Forge", "/bancada/image-forge"],
       ["Abrir a Bancada da Downloads Detox", "/bancada/downloads-detox"],
