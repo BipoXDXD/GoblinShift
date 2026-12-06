@@ -1,7 +1,7 @@
 # Termos de Uso do GoblinShift
 
-- **Versão:** v5
-- **Vigência:** 2026-11-05
+- **Versão:** v6
+- **Vigência:** 2026-12-05
 - **Endereço do serviço:** https://goblinshift.dev
 
 ## 1. Quem oferece o serviço
@@ -46,7 +46,8 @@ durante o processamento.
 
 - **Login só por Google ou GitHub.** O GoblinShift não tem senha própria. Você entra com uma
   conta Google ou GitHub, e a primeira entrada registra sua conta. Enquanto o cadastro estiver
-  fechado, a conta nova fica à espera de liberação e não acessa o serviço.
+  fechado, a conta nova fica à espera de liberação, não acessa o serviço e é excluída
+  automaticamente se não for aprovada em 90 dias.
 - **Uma conta por provedor.** Entrar por Google e por GitHub cria **duas contas separadas**,
   cada uma com seus arquivos, histórico e cotas. Não juntamos contas, nem por e-mail.
 - **Sessão.** A sessão no navegador expira depois de 30 minutos sem uso ou 8 horas depois do
@@ -61,7 +62,8 @@ durante o processamento.
 ## 5. Limites, cotas e disponibilidade
 
 O serviço roda num único servidor, com capacidade finita, e nenhuma conta pode monopolizá-lo.
-Por isso há limites, publicados no catálogo e sujeitos a ajuste, entre eles:
+Por isso há limites padrão, publicados no catálogo e sujeitos a ajuste geral ou individual pelo
+administrador (os limites válidos da sua conta ficam visíveis em `GET /me`), entre eles:
 
 - uma execução em andamento por conta;
 - por conta, 30 execuções e 2 GiB de entrada processada a cada 24 horas corridas;
@@ -74,7 +76,8 @@ Quando um limite é atingido, o pedido é recusado na hora, com o motivo. Uma ex
 não começar em até 2 horas termina sem ser processada.
 
 **Seus arquivos são temporários.** Arquivos enviados e resultados ficam disponíveis por, no
-máximo, **48 horas** depois do término da execução; upload não usado expira em 24 horas. Depois
+máximo, **48 horas** depois do término da execução; upload não usado expira em 24 horas, e mesmo
+um arquivo reutilizado entre execuções expira no máximo em **30 dias** contados da criação. Depois
 disso são apagados, e **não há backup de arquivos**. Guarde os originais e baixe os resultados
 de que precisar dentro do prazo.
 
@@ -213,3 +216,4 @@ eleição não limita esse direito.
 | `v3-rascunho` | 2026-10-15 | Sem mudança de cláusula: o aceite é um só para os dois textos, e a versão sobe junto com o Aviso de Privacidade |
 | `v4-rascunho` | 2026-10-21 | Redação editorial e referência ao registro de licenças atualizadas; novo aceite conjunto, sem alterar aceites anteriores |
 | `v5` | 2026-11-05 | Primeira versão vigente, sem marcações pendentes: serviço só para maiores de 18 anos; comunicação às autoridades e preservação em caso de abuso sexual infantil; foro; responsabilidade na forma da lei; identificação do controlador |
+| `v6` | 2026-12-05 | Alinhamento ao código em vigor: exclusão automática em 90 dias de contas pendentes no cadastro fechado (item 4); limites padrão sujeitos a ajuste individual pelo administrador e teto absoluto de 30 dias para arquivos reutilizados (item 5); demais detalhes no Aviso de Privacidade `v6` |

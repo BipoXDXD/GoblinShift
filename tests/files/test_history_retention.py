@@ -27,7 +27,6 @@ from goblinshift.files.states import ArtifactRole, HolderKind, ObjectState
 from goblinshift.files.storage import FileStorage
 from goblinshift.files.tables import artifact, object_use, stored_object, upload
 from goblinshift.files.upload_requests import create_intents_once
-from goblinshift.files.uploads import request_deletion
 from goblinshift.platform.db import transaction_now, unit_of_work
 from goblinshift.runs.retention import HISTORY_REFERENCES
 from tests.files.support import create_intent, create_user, ready_upload
@@ -50,11 +49,19 @@ def deleted_upload(
     *,
     object_state: ObjectState = ObjectState.DELETED,
 ) -> uuid.UUID:
+    """Simula um upload expirado pela manutenção (`deleted_at >= expires_at`); nome fica 30 d."""
     owner = create_user(factory, f"conta-{uuid.uuid4()}")
     view = ready_upload(factory, storage, owner)
     with unit_of_work(factory) as session:
-        request_deletion(session, owner, view.id)
-        session.execute(update(upload).where(upload.c.id == view.id).values(created_at=created_at))
+        session.execute(
+            update(upload)
+            .where(upload.c.id == view.id)
+            .values(
+                created_at=created_at,
+                expires_at=created_at + timedelta(hours=24),
+                deleted_at=created_at + timedelta(hours=25),
+            )
+        )
         object_id = session.execute(
             select(upload.c.object_id).where(upload.c.id == view.id)
         ).scalar_one()

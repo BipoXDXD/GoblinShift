@@ -173,11 +173,13 @@ def test_upload_vencido_pela_manutencao_aparece_expirado_e_nao_excluido(
 def test_upload_anonimizado_pela_retencao_aparece_sem_nome(
     client: TestClient, factory: sessionmaker[Session]
 ) -> None:
-    """1.7: o nome sai 30 dias depois, só de upload excluído; o resto do registro fica."""
+    """1.7: o nome de upload expirado sai 30 dias depois; o resto do registro fica."""
     _, auth = new_account(factory)
     item = create_upload(client, auth)
     send_content(client, auth, item, b"abc")
-    client.delete(upload_url(item), headers=auth)
+    expire_upload(factory, item["id"])
+    with factory() as session:
+        assert expire_unused_uploads(session) == 1
     with unit_of_work(factory) as session:
         session.execute(
             update(upload)
@@ -192,7 +194,7 @@ def test_upload_anonimizado_pela_retencao_aparece_sem_nome(
     assert response.status_code == 200
     body = response.json()
     assert body.keys() == DETAIL_KEYS
-    assert (body["name"], body["availability"], body["size"]) == (None, "deleted", 3)
+    assert (body["name"], body["availability"], body["size"]) == (None, "expired", 3)
 
 
 def test_upload_sem_conteudo_aparece_sem_hash(

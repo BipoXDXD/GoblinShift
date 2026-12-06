@@ -512,7 +512,7 @@ Dump diário cifrado com `age`, enviado ao Backblaze B2 com uma chave só de esc
 4. Na VPS, a partir do [checkout temporário](#checkout-temporário-na-vps): `sudo bash "$gs_tmp/repo/deploy/backup/install.sh"` copia o `pg-backup.sh`, o `lib.sh` e o `age-recipients.txt` para `/usr/local/lib/goblinshift/backup` (do root; a unit executa dali, sem depender de checkout) e cria `/srv/goblinshift/secrets/backup.env` vazio; preencha e rode de novo para ligar o timer. Teste já com `sudo systemctl start goblinshift-pg-backup.service`. O dump sai por `docker exec` no `goblinshift-postgres-1`, sem Compose.
 5. No GitHub (passo pendente, fora do repositório): environment `backup-restore` com **política de branches "só `main`"** (Deployment branches and tags → Selected branches → `main`), para que nenhum outro ref rode com a chave privada, e com os secrets `BACKUP_S3_READ_KEY_ID`, `BACKUP_S3_READ_KEY`, `BACKUP_AGE_IDENTITY` e `RESTORE_HEALTHCHECK_URL`, e as variáveis do repositório `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION` e `BACKUP_S3_BUCKET`. Rode o workflow "Restauração testada do backup" à mão uma vez e registre o resultado aqui.
 
-Os testes (`uv run pytest tests/backup`) rodam os scripts reais contra PostgreSQL e S3 locais (SeaweedFS, com o mesmo Object Lock do bucket real) e precisam de `age` e `curl` no PATH.
+Os testes (`uv run pytest tests/backup`) rodam os scripts reais contra PostgreSQL e S3 locais (SeaweedFS, com o mesmo Object Lock do bucket real) e precisam de `age` e `curl` no PATH. Para restaurar o banco em produção a partir do backup, siga o [roteiro de restauração](docs/runbooks/restauracao.md).
 
 ## SLOs e alertas (OpenObserve)
 

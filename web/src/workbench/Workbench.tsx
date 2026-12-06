@@ -32,14 +32,18 @@ import { FocusHeading } from "../components/a11y/FocusHeading";
 import { ANNOUNCE_DELAY_MS, LiveRegion } from "../components/a11y/LiveRegion";
 import { moveItem, ReorderableList } from "../components/a11y/ReorderableList";
 import { EmptyState } from "../components/feedback/EmptyState";
-import { FailureNotice } from "../components/feedback/FailureNotice";
+import { asGuidanceCode, FailureNotice } from "../components/feedback/FailureNotice";
 import type { DisplayableFailure } from "../components/feedback/ProblemAlert";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { formatBytes } from "../format";
 import type { Preset } from "../presets/api";
-import type { RecipeForm, RecipeModule } from "../recipes/registry";
+import {
+  withoutUploadBoundParameters,
+  type RecipeForm,
+  type RecipeModule,
+} from "../recipes/registry";
 import type { RecipeDraft, RecipeId, RecipeInput } from "../recipes/types";
 import { createRun } from "../runs/commands";
 import { SharedFilesPrompt } from "../share/SharedFilesPrompt";
@@ -55,6 +59,7 @@ import {
 import { useUploadBatch, type UploadEntry, type UploadServices } from "../upload/useUploadBatch";
 import { orderEntries, runInputs, uploadAnnouncement, type RunInputs } from "./inputs";
 import { DeletionFailures } from "./DeletionFailures";
+import { saveDraft } from "./draft";
 import { loadSample } from "./samples";
 import { SavePreset } from "./SavePreset";
 import { SystemPresets } from "./SystemPresets";
@@ -344,6 +349,19 @@ export function Workbench({
           batch.consume();
           void navigate(runPath(run.id), { state: { clientObservation: marker } });
         },
+        onError: (error) => {
+          if (isAuthGuidance(error)) {
+            saveDraft(sessionDraftStorage, {
+              recipeId: recipe.id,
+              recipeVersion: String(recipe.version),
+              stored: {
+                kind: "kept",
+                parameters: withoutUploadBoundParameters(recipe, command.parameters).parameters,
+              },
+              savedAtMs: Date.now(),
+            });
+          }
+        },
       },
     );
   };
@@ -484,7 +502,7 @@ export function Workbench({
           </div>
         </div>
         <LiveRegion
-          message={mutation.isPending ? TEXT.workbench.creatingRun : presetNotice}
+          message={runLiveMessage(mutation.isPending, mutation.isPaused, presetNotice)}
           visuallyHidden
         />
         <ConfirmDialog
@@ -566,6 +584,29 @@ function clientIssues(inputs: RunInputs, draft: RecipeDraft<RecipeId>): FormIssu
 
 function failureOf(error: Error): DisplayableFailure {
   return error instanceof ApiError ? error.failure : { kind: "internal" };
+}
+
+function sessionDraftStorage(): Storage {
+  return window.sessionStorage;
+}
+
+function isAuthGuidance(error: Error): boolean {
+  if (!(error instanceof ApiError) || error.failure.kind !== "problem") {
+    return false;
+  }
+  const code = asGuidanceCode(error.failure.problem.code);
+  return code === "AUTHENTICATION_REQUIRED" || code === "REAUTH_REQUIRED";
+}
+
+function runLiveMessage(
+  isPending: boolean,
+  isPaused: boolean,
+  presetNotice: string | null,
+): string | null {
+  if (!isPending) {
+    return presetNotice;
+  }
+  return isPaused ? TEXT.workbench.waitingConnection : TEXT.workbench.creatingRun;
 }
 
 /**

@@ -422,6 +422,10 @@ class AccountJobs:
                 "api_keys_removed",
                 lambda s: identity_purge.delete_inactive_api_keys(s, now, batch),
             ),
+            counted(
+                "pending_accounts_expired",
+                lambda s: identity_purge.request_deletion_of_stale_pending(s, now, batch),
+            ),
             # Laço de lotes, cada um na sua transação: não cabe em `_counted_step`.
             (
                 "audit_events_removed",

@@ -226,7 +226,9 @@ def test_replay_depois_do_envio_devolve_o_estado_atual_sem_reservar(
     assert replay.status_code == 201, replay.text
     assert replay.headers["Idempotency-Replayed"] == "true"
     assert ids_of(replay) == ids_of(first)
+    assert [i["name"] for i in replay.json()["items"]] == [item["name"] for item in ITEMS]
     assert [i["state"] for i in replay.json()["items"]] == ["ready", "created"]
+    assert client.get(f"{UPLOADS}/{deleted['id']}", headers=auth).json()["name"] is None
     assert account_reserved(factory, owner) == reserved
     assert count_uploads(factory, owner) == 2
 

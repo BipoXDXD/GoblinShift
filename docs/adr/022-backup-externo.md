@@ -49,6 +49,7 @@ Três decisões: **onde agenda**, **como cifra e envia** e **onde restaura**.
 - **Passo pendente, fora do repositório:** criar o bucket no B2 com Object Lock e retenção padrão em compliance de 30 dias, e as duas chaves com exatamente as capacidades acima. A restauração mensal reprova enquanto isso não estiver feito.
 - Na VPS, depois de `sudo bash deploy/backup/install.sh` com a configuração preenchida: `sudo systemctl start goblinshift-pg-backup.service` e o objeto aparece no bucket; o check "backup diário" fica verde.
 - A primeira execução manual do workflow `restore-check.yml` termina verde, e o resultado vai para o README.
+- Para restaurar o PostgreSQL em produção a partir de um dump do B2, siga o [roteiro de restauração](../runbooks/restauracao.md).
 
 ## Atualização de 2026-11-05: script fora do checkout
 

@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
@@ -27,6 +28,7 @@ import { fakeSampleFetch } from "../test/fakeSample";
 import { fakeUploader } from "../test/fakeUploader";
 import { expectHeadingFocused } from "../test/focus";
 import { currentUrl, renderRoutes } from "../test/renderRoutes";
+import { TEXT } from "../text";
 
 await preloadRoutes("/bancada/csv-janitor");
 
@@ -382,6 +384,71 @@ describe("Bancada", () => {
       "/auth/login/github?return_to=%2Fbancada%2Fcsv-janitor",
     );
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  describe("espera a conexão (offline)", () => {
+    afterEach(() => {
+      onlineManager.setOnline(true);
+    });
+
+    it("offline, Processar diz que espera a conexão e não pede nada", async () => {
+      const { user, api } = await setup();
+      await chooseFiles(user, ["a.csv"]);
+      await waitUntilSent(1);
+
+      act(() => {
+        onlineManager.setOnline(false);
+      });
+      await user.click(screen.getByRole("button", { name: "Executar" }));
+
+      expect(screen.getByRole("button", { name: "Executar" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      expect(
+        screen
+          .getAllByRole("status")
+          .some((region) => region.textContent === TEXT.workbench.waitingConnection),
+      ).toBe(true);
+      expect(runRequests(api.requests)).toHaveLength(0);
+    });
+
+    it("ao voltar, o mesmo pedido sai com a mesma Idempotency-Key", async () => {
+      let calls = 0;
+      const { user, api } = await setup({
+        runs: () => {
+          calls += 1;
+          return calls === 1 ? problemResponse(503, "SERVICE_UNAVAILABLE") : acceptedRun();
+        },
+      });
+      await chooseFiles(user, ["a.csv"]);
+      await waitUntilSent(1);
+
+      await user.click(screen.getByRole("button", { name: "Executar" }));
+      await screen.findByText(/O serviço está indisponível/);
+      const firstKey = runRequests(api.requests)[0]?.headers.get("Idempotency-Key");
+      expect(firstKey).toMatch(/^[0-9a-f-]{36}$/);
+
+      act(() => {
+        onlineManager.setOnline(false);
+      });
+      await user.click(screen.getByRole("button", { name: "Executar" }));
+      expect(
+        screen
+          .getAllByRole("status")
+          .some((region) => region.textContent === TEXT.workbench.waitingConnection),
+      ).toBe(true);
+      expect(runRequests(api.requests)).toHaveLength(1);
+
+      act(() => {
+        onlineManager.setOnline(true);
+      });
+
+      await expectHeadingFocused("Execução");
+      const requests = runRequests(api.requests);
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.headers.get("Idempotency-Key")).toBe(firstKey);
+    });
   });
 
   it("erros por campo do servidor aparecem no campo, com o texto do servidor", async () => {

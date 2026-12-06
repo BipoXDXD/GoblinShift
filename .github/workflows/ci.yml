@@ -204,6 +204,16 @@ jobs:
         run: |
           git show HEAD^1:web/openapi/openapi.json > "$RUNNER_TEMP/openapi-base.json"
           ./scripts/openapi-breaking.sh "$RUNNER_TEMP/openapi-base.json" web/openapi/openapi.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: tools/spectral/package-lock.json
+      - name: Instalar Spectral
+        run: npm --prefix tools/spectral ci --ignore-scripts
+      - name: Lint OWASP da spec (Spectral)
+        timeout-minutes: 2
+        run: ./scripts/openapi-owasp.sh web/openapi/openapi.json
       # Instala exatamente a versão de .python-version, sem depender do catálogo embutido no uv.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

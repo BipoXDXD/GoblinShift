@@ -18,7 +18,7 @@ from goblinshift.identity.tables import app_user
 
 # A versão declarada no cabeçalho e na última linha do histórico dos dois textos de docs/legal
 # (tests/test_legal_texts.py).
-CURRENT_TERMS_VERSION = "v5"
+CURRENT_TERMS_VERSION = "v6"
 
 
 @dataclass(frozen=True)

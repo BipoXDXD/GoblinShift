@@ -42,6 +42,7 @@ from goblinshift.files.limits import (
     EXPIRY_BATCH_SIZE,
     PURGE_MAX_BYTES,
     PURGE_MAX_OBJECTS,
+    UPLOAD_MAX_LIFETIME,
     UPLOAD_REQUEST_KEY_TTL,
 )
 from goblinshift.files.objects import (
@@ -57,9 +58,9 @@ from goblinshift.platform.telemetry import exception_fields
 
 logger = logging.getLogger(__name__)
 
-# Retenção longa (1.7): o nome do upload sai 30 dias depois da criação (só depois da exclusão) e
-# as linhas de arquivos já removidos do disco, aos 90, junto com o histórico das execuções.
-NAME_AFTER = timedelta(days=30)
+# Retenção longa (1.7): o nome do upload sai até 30 dias depois da criação (ou logo após o fim
+# do uso se excluído pelo dono); linhas de arquivos já removidos do disco, aos 90.
+NAME_AFTER = UPLOAD_MAX_LIFETIME
 FILE_ROWS_AFTER = timedelta(days=90)
 _GONE_FROM_DISK = (ObjectState.DELETED, ObjectState.MISSING)
 # Os filtros de `state` que casam com um índice parcial (migração 0024) saem como literal no SQL,
@@ -309,7 +310,7 @@ def purge_deleted_objects(session: Session, storage: FileStorage) -> PurgeReport
 
 
 def anonymize_deleted_uploads(session: Session, now: datetime, limit: int) -> int:
-    """Anula o nome dos uploads excluídos criados há 30 dias ou mais, sem uso aberto.
+    """Anula o nome dos uploads excluídos quando o prazo ou a exclusão pelo dono permitem.
 
     Upload vivo, reaproveitado por execuções seguidas, ainda é lido; e um uso aberto é uma
     execução que ainda vai copiar o nome para o `job.json`. Os dois esperam.
@@ -320,8 +321,8 @@ def anonymize_deleted_uploads(session: Session, now: datetime, limit: int) -> in
             .where(
                 upload.c.original_name.is_not(None),
                 upload.c.deleted_at.is_not(None),
-                upload.c.created_at <= now - NAME_AFTER,
                 ~_open_use_of(upload.c.object_id),
+                _upload_name_due(now),
             )
             .order_by(upload.c.created_at, upload.c.id)
             .limit(limit)
@@ -440,7 +441,7 @@ def file_backlog(session: Session, now: datetime) -> dict[str, int]:
         select(func.count()).where(
             *deleted_before,
             upload.c.original_name.is_not(None),
-            upload.c.created_at <= now - NAME_AFTER,
+            _upload_name_due(now),
         )
     ).scalar_one()
     to_delete: int = session.execute(
@@ -538,6 +539,14 @@ def reconcile_capacity(session: Session, *, limit: int) -> capacity.ReconcileRep
 
 def _open_use_of(object_id: ColumnElement[uuid.UUID]) -> ColumnElement[bool]:
     return exists().where(object_use.c.object_id == object_id, object_use.c.ended_at.is_(None))
+
+
+def _upload_name_due(now: datetime) -> ColumnElement[bool]:
+    """Prazo vencido (30 d) ou exclusão pelo dono antes do vencimento."""
+    return or_(
+        upload.c.created_at <= now - NAME_AFTER,
+        upload.c.deleted_at < upload.c.expires_at,
+    )
 
 
 def _delete_old_ended_uses(session: Session, cutoff: datetime, limit: int) -> None:

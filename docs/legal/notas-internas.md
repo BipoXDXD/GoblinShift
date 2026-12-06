@@ -6,9 +6,39 @@ Material de revisão dos [Termos de Uso](termos-de-uso.md) e do
 `PrivacyPage.tsx`), e `web/src/legal/LegalPage.test.tsx` e `web/e2e/specs/legal.spec.ts` falham se
 algo deste arquivo voltar para eles.
 
-Os textos públicos estão na versão `v5`, vigente desde 2026-11-05, sem marcações pendentes. O
+Os textos públicos estão na versão `v6`, vigente desde 2026-12-05, sem marcações pendentes. O
 id de cada decisão do levantamento da fatia 8 (J-n) e as fontes de cada afirmação técnica ficam
 aqui.
+
+## Revisão de 2026-12-05 (v6)
+
+Atualização dos dois textos públicos para a versão `v6` (`CURRENT_TERMS_VERSION = "v6"` em
+`src/goblinshift/identity/terms.py`), publicada diretamente sem a janela de 15 dias por
+`GS_SIGNUP_MODE=closed` (apenas contas do dono), mantendo o controlador como
+`Return to Monkey Corporation (CNPJ em registro), de Curitiba (PR)`:
+
+- **Limites ajustáveis por conta (Aviso 3.1 e 4; Termos 5):** reflete `gs-admin set-limits`
+  (`src/goblinshift/runs/limits.py`, `src/goblinshift/runs/quotas.py`,
+  `src/goblinshift/capacity/ledger.py`, `src/goblinshift/entrypoints/api/me.py`).
+- **Auditoria completa (Aviso 3.2):** cobre todos os 17 membros de `AuditEventType`, `actor`,
+  `request_id` e `details` (`old`/`new` em `ACCOUNT_LIMITS_CHANGED`) de
+  `src/goblinshift/identity/audit.py`.
+- **Retenções e remoção imediata de nomes (Aviso 5; Termos 4 e 5):** alinha a tabela do item 5 às
+  constantes do código (`RELEASED_RETENTION = 90d`, `KEY_RETENTION = 30d`,
+  `UPLOAD_MAX_LIFETIME = 30d`, `PENDING_RETENTION = 90d` em `request_deletion_of_stale_pending`),
+  registra a anulação imediata de nomes/parâmetros em `delete_run_outputs` e `request_deletion`, e
+  separa contas à espera de liberação (exclusão automática em 90 dias) de contas bloqueadas por
+  abuso (revisão anual).
+- **Portabilidade, recurso vs eliminação e restauração pós-backup (Aviso 8):** inclui
+  `GET /me/export` em JSON (`src/goblinshift/entrypoints/api/me_export.py`), distingue recurso contra
+  bloqueio (`contato@goblinshift.dev`) de eliminação de dados (`privacidade@goblinshift.dev`), e
+  documenta a reexecução de exclusões posteriores ao dump pela telemetria de 30 dias
+  (`docs/runbooks/restauracao.md`, etapa 6).
+- **Armazenamento e notificações no navegador (Aviso 9):** declara `gs-theme`,
+  `gs-notice-dismissed`, `gs-run-alerts`, `gs-share` (Cache Storage, 1 hora), `gs-rascunho:*`
+  (`sessionStorage`, 30 minutos, apenas parâmetros da Bancada após 401) e notificações locais.
+- **Amarração automática:** `tests/test_legal_texts.py` passa a verificar os 17 `AuditEventType`, os
+  campos extras da auditoria, as constantes de retenção do Python e as chaves reais em `web/src/`.
 
 ## Revisão de 2026-11-05
 

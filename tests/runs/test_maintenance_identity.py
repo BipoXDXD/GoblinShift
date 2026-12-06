@@ -16,7 +16,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg import errors as psycopg_errors
-from sqlalchemy import Engine, func, insert, select
+from sqlalchemy import Engine, func, insert, select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -34,6 +34,7 @@ from goblinshift.identity import purge as identity_purge
 from goblinshift.identity.rate_limit import RequestClass, count_request
 from goblinshift.identity.tables import (
     api_key,
+    app_user,
     audit_event,
     legacy_request_window,
     login_state,
@@ -887,3 +888,30 @@ def test_contas_com_falha_permanente_na_frente_nao_impedem_a_purga_das_seguintes
         jobs.run_cycle()
 
     assert count_owned(factory, healthy)["app_user"] == 0
+
+
+def test_ciclo_de_contas_conta_pending_accounts_expired(factory: sessionmaker[Session]) -> None:
+    pending = create_user(factory, "pendente")
+    with unit_of_work(factory) as session:
+        session.execute(
+            update(app_user)
+            .where(app_user.c.id == pending)
+            .values(
+                status="blocked",
+                awaiting_approval=True,
+                created_at=NOW - timedelta(days=90),
+            )
+        )
+
+    counts = AccountJobs(factory, cancel_active_run=keep_run, clock=lambda: NOW).run_cycle()
+
+    assert counts["pending_accounts_expired"] == 1
+    with factory() as session:
+        deletion_requested_at = session.execute(
+            select(app_user.c.deletion_requested_at).where(app_user.c.id == pending)
+        ).scalar_one()
+        [event] = session.execute(select(audit_event)).all()
+    assert deletion_requested_at == NOW
+    assert event.event_type == "ACCOUNT_DELETION_REQUESTED"
+    assert event.actor == "system"
+    assert event.ip_prefix is None

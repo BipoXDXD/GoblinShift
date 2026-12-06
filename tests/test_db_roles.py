@@ -16,13 +16,15 @@ from uuid import UUID
 import psycopg
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, delete, text
+from sqlalchemy import table as sql_table
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 from testcontainers.community.postgres import PostgresContainer
 
 from goblinshift.entrypoints.maintenance import AccountJobs
 from goblinshift.files.storage import FileStorage
+from goblinshift.files.uploads import create_intents, receive_content
 from goblinshift.identity import (
     AuditActor,
     AuditEventType,
@@ -30,8 +32,11 @@ from goblinshift.identity import (
     record_audit_event,
     request_account_deletion,
 )
+from goblinshift.identity.login_state import save_state, take_state
 from goblinshift.platform.db import make_engine, make_session_factory, unit_of_work
 from goblinshift.platform.settings import Settings
+from goblinshift.presets.drafts import parse_draft
+from goblinshift.presets.store import create_preset, delete_preset
 from goblinshift.runs.maintenance import Maintenance
 from tests.conftest import POSTGRES_IMAGE, run_migrations
 from tests.runs.maintenance_support import (
@@ -41,6 +46,7 @@ from tests.runs.maintenance_support import (
     real_canceller,
 )
 from tests.runs.worker_support import (
+    VALID,
     claim,
     coordinator,
     create_user,
@@ -215,6 +221,10 @@ def _tables(owner: Engine) -> list[str]:
 
 
 DML = {"SELECT", "INSERT", "UPDATE", "DELETE"}
+DML_WITHOUT_DELETE = {"SELECT", "INSERT", "UPDATE"}
+APP_DELETE_TABLES = frozenset(
+    {"login_state", "transfer_slot", "preset", "stored_object", "file_removal"}
+)
 
 
 @pytest.mark.integration
@@ -250,14 +260,58 @@ def test_papel_conectado_sem_options_tem_os_timeouts(
 
 
 @pytest.mark.integration
+def test_public_nao_tem_connect_nem_temp_no_banco(owner: Engine) -> None:
+    query = text("SELECT has_database_privilege(:role, current_database(), :priv)")
+    with owner.connect() as connection:
+        for privilege in ("CONNECT", "TEMP"):
+            assert not connection.execute(
+                query, {"role": "public", "priv": privilege}
+            ).scalar_one(), privilege
+            for role in RUNTIME_ROLES:
+                assert connection.execute(query, {"role": role, "priv": privilege}).scalar_one(), (
+                    role,
+                    privilege,
+                )
+
+
+@pytest.mark.integration
 def test_gs_app_tem_dml_nas_tabelas_da_aplicacao_e_nao_mexe_no_audit_e_na_versao(
     owner: Engine,
 ) -> None:
-    expected = {"alembic_version": {"SELECT"}, "audit_event": {"SELECT", "INSERT"}}
+    expected = {
+        "alembic_version": {"SELECT"},
+        "audit_event": {"SELECT", "INSERT"},
+        **{table: DML for table in APP_DELETE_TABLES},
+    }
 
     privileges = {table: _privileges(owner, "gs_app", table) for table in _tables(owner)}
 
-    assert privileges == {table: expected.get(table, DML) for table in privileges}
+    assert privileges == {table: expected.get(table, DML_WITHOUT_DELETE) for table in privileges}
+
+
+@pytest.mark.integration
+def test_matriz_de_delete_por_papel(
+    owner: Engine, runtime_factory: Callable[[str], sessionmaker[Session]]
+) -> None:
+    tables = set(_tables(owner))
+    assert tables >= APP_DELETE_TABLES
+
+    for role in ("gs_runtime", "gs_app"):
+        deletable = {t for t in tables if "DELETE" in _privileges(owner, role, t)}
+        assert deletable == set(APP_DELETE_TABLES), role
+
+    maint_deletable = {t for t in tables if "DELETE" in _privileges(owner, "gs_maintenance", t)}
+    assert maint_deletable == tables - {"alembic_version"}
+    assert _privileges(owner, "gs_maintenance", "alembic_version") == {"SELECT"}
+    assert "UPDATE" not in _privileges(owner, "gs_maintenance", "audit_event")
+
+    app_factory = runtime_factory("gs_app")
+    for table_name in sorted(tables - APP_DELETE_TABLES):
+        with (
+            pytest.raises(ProgrammingError, match="permission denied"),
+            unit_of_work(app_factory) as session,
+        ):
+            session.execute(delete(sql_table(table_name)))
 
 
 @pytest.mark.integration
@@ -353,6 +407,50 @@ def test_worker_e_manutencao_rodam_o_ciclo_de_uma_run_com_os_papeis_novos(
     # Manutenção: reconciliação e retenção das Runs, contas e janelas, sem erro de permissão.
     Maintenance(maintenance, storage, runner).run_cycle()
     AccountJobs(maintenance, cancel_active_run=real_canceller(maintenance, storage)).run_cycle()
+
+
+@pytest.mark.integration
+def test_ciclo_real_sob_gs_app_e_gs_maintenance(
+    runtime_factory: Callable[[str], sessionmaker[Session]], tmp_path: Path
+) -> None:
+    app = runtime_factory("gs_app")
+    maintenance = runtime_factory("gs_maintenance")
+    storage = FileStorage(tmp_path / "storage")
+    runner = local_runner(tmp_path / "work")
+    now = datetime.now(UTC)
+
+    # Caminhos de DELETE permitidos a gs_app: login_state, preset, transfer_slot,
+    # stored_object e file_removal (via upload duplicado).
+    with unit_of_work(app) as session:
+        save_state(session, "state-ciclo-real", '{"ok":true}', now + timedelta(minutes=5))
+        assert take_state(session, "state-ciclo-real", now) == '{"ok":true}'
+
+    user_id = create_user(app, "ciclo-real-runtime")
+    with unit_of_work(app) as session:
+        created = create_preset(session, user_id, parse_draft("padrao", "csv-janitor", 1, {}))
+        delete_preset(session, user_id, created.id, created.revision)
+
+    with unit_of_work(app) as session:
+        [first, second] = create_intents(
+            session, user_id, [("a.csv", len(VALID)), ("b.csv", len(VALID))]
+        )
+    with app() as session:
+        receive_content(session, storage, user_id, first.id, [VALID])
+    with app() as session:
+        receive_content(session, storage, user_id, second.id, [VALID])
+
+    run_id = queue_run(app, storage, user_id)
+    claimed = claim(app, storage)
+    coordinator(app, storage, runner).run(claimed)
+    assert run_row(app, run_id)["status"] == "succeeded"
+
+    with unit_of_work(app) as session:
+        request_account_deletion(session, user_id, now)
+
+    Maintenance(maintenance, storage, runner).run_cycle()
+    jobs = AccountJobs(maintenance, cancel_active_run=real_canceller(maintenance, storage))
+    counts = jobs.run_cycle()
+    assert counts["accounts_cancel_failed"] == 0
 
 
 @pytest.mark.integration

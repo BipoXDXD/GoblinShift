@@ -264,4 +264,4 @@ Os termos de uso (item 2) prometem bloquear e excluir em até 15 dias, contados 
 
 ## Revisão anual dos bloqueios
 
-Uma vez por ano, liste as contas (`gs_admin list-users`), inclusive as pendentes do cadastro fechado (`--pending`), e confira, na ficha de cada caso, se o motivo continua valendo. Sem motivo vigente, libere a conta (passo 6) ou peça a exclusão com `gs_admin request-deletion --user "$owner_id" --yes`, depois de conferir com `--dry-run` (aviso de privacidade, item 5). Conta com caso de abuso sexual infantil em aberto segue o prazo da seção acima.
+Uma vez por ano, liste as contas (`gs_admin list-users`), inclusive as pendentes do cadastro fechado (`--pending`), e confira, na ficha de cada caso, se o motivo continua valendo. Sem motivo vigente, libere a conta (passo 6) ou peça a exclusão com `gs_admin request-deletion --user "$owner_id" --yes`, depois de conferir com `--dry-run` (aviso de privacidade, item 5). Contas pendentes de liberação (`awaiting_approval`) sem aprovação recebem pedido automático de exclusão pela manutenção após 90 dias da criação. Conta com caso de abuso sexual infantil em aberto segue o prazo da seção acima.

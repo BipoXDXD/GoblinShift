@@ -22,17 +22,20 @@ from goblinshift.files.errors import (
     UploadStateConflictError,
 )
 from goblinshift.files.limits import MAX_FILE_BYTES
-from goblinshift.files.states import Availability, UploadState
+from goblinshift.files.objects import hold, release
+from goblinshift.files.retention import anonymize_deleted_uploads
+from goblinshift.files.states import Availability, HolderKind, UploadState
 from goblinshift.files.storage import FileStorage
 from goblinshift.files.tables import stored_object, upload
 from goblinshift.files.uploads import (
     UploadIntent,
     create_intents,
     get_upload,
+    lock_ready_uploads,
     receive_content,
     request_deletion,
 )
-from goblinshift.platform.db import unit_of_work
+from goblinshift.platform.db import transaction_now, unit_of_work
 from tests.capacity.support import account_reserved, live_amount
 from tests.files.support import (
     create_intent,
@@ -683,6 +686,52 @@ def test_exclusao_repetida_e_sucesso(factory: sessionmaker[Session], storage: Fi
 
     with factory() as session:
         assert get_upload(session, owner, view.id).deleted_at == first
+
+
+def test_excluir_upload_sem_uso_anula_o_nome_na_mesma_transacao(
+    factory: sessionmaker[Session], storage: FileStorage
+) -> None:
+    owner = create_user(factory, "a")
+    view = ready_upload(factory, storage, owner)
+
+    with unit_of_work(factory) as session:
+        request_deletion(session, owner, view.id)
+        name_in_tx = session.execute(
+            select(upload.c.original_name).where(upload.c.id == view.id)
+        ).scalar_one()
+
+    assert name_in_tx is None
+    with factory() as session:
+        assert get_upload(session, owner, view.id).original_name is None
+
+
+def test_excluir_upload_em_uso_mantem_o_nome_ate_o_fim_do_uso(
+    factory: sessionmaker[Session], storage: FileStorage
+) -> None:
+    owner = create_user(factory, "a")
+    view = ready_upload(factory, storage, owner)
+    run_id = uuid.uuid4()
+    with unit_of_work(factory) as session:
+        [ready] = lock_ready_uploads(session, owner, [view.id])
+        hold(session, [ready.object_id], HolderKind.RUN, run_id)
+
+    with unit_of_work(factory) as session:
+        request_deletion(session, owner, view.id)
+        name_during_use = session.execute(
+            select(upload.c.original_name).where(upload.c.id == view.id)
+        ).scalar_one()
+        assert anonymize_deleted_uploads(session, transaction_now(session), 10) == 0
+
+    assert name_during_use == view.original_name
+
+    with unit_of_work(factory) as session:
+        release(session, HolderKind.RUN, run_id)
+        assert anonymize_deleted_uploads(session, transaction_now(session), 10) == 1
+        name_after_release = session.execute(
+            select(upload.c.original_name).where(upload.c.id == view.id)
+        ).scalar_one()
+
+    assert name_after_release is None
 
 
 def _storage_key(factory: sessionmaker[Session], upload_id: uuid.UUID) -> str:

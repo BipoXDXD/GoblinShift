@@ -90,6 +90,27 @@ def test_soma_dos_pools_cabe_no_max_connections() -> None:
     assert sum(PEAK_CONNECTIONS.values()) <= budget, PEAK_CONNECTIONS
 
 
+def test_max_connections_explicito_em_compose_e_infra() -> None:
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["postgres"]
+    infra = json.loads(COOLIFY_INFRA.read_text(encoding="utf-8"))["services"]["postgres"]
+
+    for name, service in (("compose.yaml", compose), ("deploy/coolify/infra.json", infra)):
+        command = _postgres_command(service)
+        assert "-c max_connections=100" in command, f"{name}: command={command!r}"
+        match = _MAX_CONNECTIONS.search(command)
+        assert match is not None and int(match[1]) == POSTGRES_DEFAULT_MAX_CONNECTIONS, name
+
+
+def test_infra_entrypoint_repassa_argumentos_do_comando() -> None:
+    infra = json.loads(COOLIFY_INFRA.read_text(encoding="utf-8"))["services"]["postgres"]
+    entrypoint = infra["entrypoint"]
+
+    assert isinstance(entrypoint, list)
+    assert entrypoint[:2] == ["/bin/sh", "-ec"]
+    assert '"$@"' in entrypoint[2]
+    assert entrypoint[3:] == ["--"]
+
+
 def test_api_fica_com_o_pool_das_settings() -> None:
     # O teto do middleware deriva deste pool (ADR 050): mudar aqui reabre aquele ADR.
     assert _api_pool() == PoolSize(10, 5)
