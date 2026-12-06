@@ -28,6 +28,13 @@ DB_PASSWORD_PATH = f"{MOUNT_ROOT}/db_password"
 # `storage-init` fica de fora: só roda `install` e não recebe segredo
 # (test_storage_init_nao_monta_segredo).
 APP_SERVICES = ("api", "maintenance", "migrate", "worker")
+# ADR 055 (#366): dono só no migrate; runtime usa papéis e senhas próprios no Coolify.
+COOLIFY_DB_ROLES = {
+    "api": ("gs_app", "db_password_app"),
+    "worker": ("gs_app", "db_password_app"),
+    "maintenance": ("gs_maintenance", "db_password_maintenance"),
+    "migrate": ("goblinshift", "db_password"),
+}
 WEB_SECRETS = {
     "google_client_secret": "GS_GOOGLE_CLIENT_SECRET_FILE",
     "github_client_secret": "GS_GITHUB_CLIENT_SECRET_FILE",
@@ -113,11 +120,30 @@ def test_todo_servico_da_aplicacao_no_coolify_recebe_o_arquivo_de_senha_do_banco
     }
 
     assert set(app_services) == {*APP_SERVICES, "storage-init", "ci-telemetry"}
-    for name in APP_SERVICES:
+    assert set(COOLIFY_DB_ROLES) == set(APP_SERVICES)
+    all_db_secrets = {secret for _, secret in COOLIFY_DB_ROLES.values()}
+    for name, (expected_user, expected_secret) in COOLIFY_DB_ROLES.items():
         service = app_services[name]
-        assert service["environment"]["GS_ENVIRONMENT"] == "production", name
-        assert service["environment"]["GS_DB_PASSWORD_FILE"] == DB_PASSWORD_PATH, name
-        assert secret_targets(service)["db_password"] == DB_PASSWORD_PATH, name
+        environment = service["environment"]
+        expected_path = f"{MOUNT_ROOT}/{expected_secret}"
+        assert environment["GS_ENVIRONMENT"] == "production", name
+        if name == "migrate":
+            assert (
+                environment.get("GS_DB_USER", Settings.model_fields["db_user"].default)
+                == expected_user
+            ), name
+        else:
+            assert environment["GS_DB_USER"] == expected_user, name
+        assert environment["GS_DB_PASSWORD_FILE"] == expected_path, name
+        targets = secret_targets(service)
+        assert targets[expected_secret] == expected_path, name
+        assert not (set(targets) & (all_db_secrets - {expected_secret})), name
+
+    for secret_name in sorted(all_db_secrets):
+        assert published["secrets"][secret_name] == {
+            "file": f"/srv/goblinshift/secrets/{secret_name}",
+            "name": f"goblinshift_{secret_name}",
+        }, secret_name
 
 
 def test_folha_ci_no_coolify_recebe_so_github_e_otlp_sem_configuracao_do_banco() -> None:

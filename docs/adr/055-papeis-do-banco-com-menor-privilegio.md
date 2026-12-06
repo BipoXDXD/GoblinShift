@@ -1,6 +1,6 @@
 # ADR 055. Papéis do banco com menor privilégio: dono só no `migrate`, runtime só com DML
 
-- **Estado:** proposto (issue #366; depende de segredo, senha e ordem de deploy, que são do dono)
+- **Estado:** aceito (2026-12-05; implantado em produção na issue #366 — `deploy/coolify/app.json` com `gs_app` em `api`/`worker`, `gs_maintenance` em `maintenance` e `goblinshift` apenas no `migrate`)
 - **Plano:** [3.6](../GoblinShiftPlan.md#s3-6) (arquivos e isolamento) e retenção do `audit_event` em [1.7](../GoblinShiftPlan.md#s1-7)
 - **Relacionado:** issue #366, `deploy/db-roles.sql`, `tests/test_db_roles.py`
 
@@ -32,7 +32,7 @@ Opção C, em duas fases. Esta decisão cobre a primeira.
 - **Auditoria.** `gs_runtime` lê e insere no `audit_event`, sem UPDATE, DELETE ou TRUNCATE. `gs_maintenance` recebe só DELETE, e nenhum papel de runtime tem UPDATE em coluna alguma da tabela. Para isso, `delete_old_audit_events` escolhe o lote numa CTE materializada com `LIMIT`, sem `FOR UPDATE`: ninguém altera um evento, então não há trava a pular, e duas manutenções simultâneas só disputam o mesmo `DELETE`, que a segunda encontra já feito. Essa mudança de código vale também com o papel único e entra antes da troca de papéis. Uma função `SECURITY DEFINER` (alternativa D) foi descartada por exigir migration e mais código para o mesmo efeito.
 - **Migrations futuras.** `ALTER DEFAULT PRIVILEGES` do dono faz tabelas e sequências novas já nascerem com DML para `gs_runtime`. Uma migration que recriar o `audit_event` ou o `alembic_version` volta a dar DML neles: o script precisa rodar de novo depois dela, e a migration deve dizer isso.
 - **Execução.** O script é idempotente, roda numa transação e só como o dono do esquema (recusa outro papel). Não tem senha: o dono define com `\password`, que manda só o hash. **Nada no repositório o executa** (workflow, Compose, JSON do Coolify, entrypoint, script de deploy ou migration), e `tests/test_db_roles.py` falha se algum passar a chamá-lo.
-- **Troca no deploy.** Num PR seguinte, depois que o dono criar os segredos e rodar o script: `api` e `worker` com `GS_DB_USER=gs_app` e o segredo `db_password_app`, `maintenance` com `GS_DB_USER=gs_maintenance` e `db_password_maintenance`, e o `migrate` como está. Os passos manuais estão na issue #366.
+- **Troca no deploy.** Com os segredos provisionados e `deploy/db-roles.sql` aplicado em produção (2026-12-05): `api` e `worker` usam `GS_DB_USER=gs_app` e o segredo `db_password_app`, `maintenance` usa `GS_DB_USER=gs_maintenance` e `db_password_maintenance`, e o `migrate` permanece como está (`goblinshift` e `db_password`). Os passos manuais estão na issue #366.
 
 ## Consequências
 
@@ -45,4 +45,4 @@ Opção C, em duas fases. Esta decisão cobre a primeira.
 ## Compliance
 
 - `tests/test_db_roles.py`: nenhum arquivo de automação cita o script; o script não traz senha e é uma transação só; atributos, matriz de privilégios por tabela, nenhum UPDATE por coluna no `audit_event` (inclusive `SET id = DEFAULT` e `FOR UPDATE` recusados), fluxo real da aplicação e recusas, contra PostgreSQL real.
-- Quando o PR da troca entrar, o teste de destinos do Compose deve exigir `GS_DB_USER` de runtime nos três serviços e o papel dono só no `migrate`.
+- `tests/test_compose_secrets.py`: exige em `deploy/coolify/app.json` os papéis e segredos de runtime (`gs_app`/`db_password_app` em `api` e `worker`, `gs_maintenance`/`db_password_maintenance` em `maintenance`) e o papel dono (`goblinshift`/`db_password`) apenas no `migrate`.
