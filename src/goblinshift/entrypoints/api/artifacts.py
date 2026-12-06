@@ -35,6 +35,7 @@ from goblinshift.files.artifacts import (
     get_artifact,
     open_for_download,
     open_preview,
+    open_source_preview,
 )
 from goblinshift.files.errors import (
     ArtifactGoneError,
@@ -202,6 +203,49 @@ def get_artifact_preview(
             ticket = open_preview(session, principal.owner_id, artifact_id)
     except FilesError as error:
         raise _artifact_problem(error) from None
+    return _respond_with_preview(ticket, storage, request)
+
+
+@router.get(
+    "/artifacts/{artifact_id}/source-preview",
+    operation_id="getArtifactSourcePreview",
+    status_code=200,
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Pré-visualização sanitizada da imagem de entrada (`image/jpeg`).",
+            "content": {
+                JPEG_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}},
+            },
+        },
+        **problem_responses(404, 410),
+    },
+)
+def get_artifact_source_preview(
+    artifact_id: UUID,
+    principal: ReadFiles,
+    session: DbSession,
+    storage: Storage,
+    request: Request,
+) -> Response:
+    """Preview sanitizado da imagem de entrada associada à saída (antes/depois)."""
+    try:
+        with session.begin():
+            ticket = open_source_preview(
+                session, owner_id=principal.owner_id, artifact_id=artifact_id
+            )
+    except FilesError as error:
+        raise _artifact_problem(error) from None
+    return _respond_with_preview(ticket, storage, request, force_jpeg=True)
+
+
+def _respond_with_preview(
+    ticket: DownloadTicket,
+    storage: Storage,
+    request: Request,
+    *,
+    force_jpeg: bool = False,
+) -> Response:
     factory: sessionmaker[Session] = request.app.state.session_factory
     try:
         with storage.open(ticket.storage_key) as file:
@@ -222,9 +266,10 @@ def get_artifact_preview(
         )
         raise _artifact_problem(ArtifactGoneError())
     name = PurePosixPath(ticket.file_name).name
+    media_type = JPEG_MEDIA_TYPE if (force_jpeg or name.endswith(_JPEG_SUFFIX)) else OCTET_STREAM
     return Response(
         content=content,
-        media_type=JPEG_MEDIA_TYPE if name.endswith(_JPEG_SUFFIX) else OCTET_STREAM,
+        media_type=media_type,
         headers={"Content-Disposition": content_disposition(name), **DOWNLOAD_PROTECTION_HEADERS},
     )
 

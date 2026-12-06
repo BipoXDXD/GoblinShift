@@ -130,8 +130,8 @@ def publish_artifact(
 ) -> ArtifactView:
     """Cria o artefato sobre um objeto `committed` do dono, com retenção de 48 h (1.7).
 
-    `source_artifact_id` é obrigatório no papel `preview` (a saída de que ele deriva) e proibido
-    nos demais; o banco confere os dois e que a origem é do mesmo dono.
+    `source_artifact_id` é obrigatório nos papéis `preview` e `source_preview` (a saída de que
+    derivam) e proibido nos demais; o banco confere os dois e que a origem é do mesmo dono.
 
     Aceita também o objeto de uma entrada (reaproveitamento do Detox). O `FOR SHARE` impede que
     o expurgo remova o objeto enquanto a referência nova nasce.
@@ -265,6 +265,19 @@ def open_preview(session: Session, owner_id: uuid.UUID, artifact_id: uuid.UUID) 
     O próprio preview não tem preview. Saída ou preview excluídos ou vencidos: `ArtifactGoneError`
     (o preview não sobrevive à saída de que deriva).
     """
+    return _open_derived_preview(session, owner_id, artifact_id, ArtifactRole.PREVIEW)
+
+
+def open_source_preview(
+    session: Session, *, owner_id: uuid.UUID, artifact_id: uuid.UUID
+) -> DownloadTicket:
+    """O preview sanitizado da imagem de entrada (`source_preview`) da saída `artifact_id`."""
+    return _open_derived_preview(session, owner_id, artifact_id, ArtifactRole.SOURCE_PREVIEW)
+
+
+def _open_derived_preview(
+    session: Session, owner_id: uuid.UUID, artifact_id: uuid.UUID, role: ArtifactRole
+) -> DownloadTicket:
     source = session.execute(
         select(artifact.c.deleted_at, artifact.c.expires_at <= func.now())
         .where(artifact.c.owner_id == owner_id, artifact.c.id == artifact_id)
@@ -278,7 +291,7 @@ def open_preview(session: Session, owner_id: uuid.UUID, artifact_id: uuid.UUID) 
         .where(
             artifact.c.owner_id == owner_id,
             artifact.c.source_artifact_id == artifact_id,
-            artifact.c.role == ArtifactRole.PREVIEW,
+            artifact.c.role == role,
         )
         .order_by(artifact.c.id)
         .limit(1)

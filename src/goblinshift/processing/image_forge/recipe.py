@@ -144,6 +144,15 @@ def _forge_one(
             source.position, outputs[0], writer.stem + PREVIEW_EXTENSION, _preview(resized)
         )
     )
+    pending.append(
+        PendingPreview(
+            source.position,
+            outputs[0],
+            writer.stem + "-before" + PREVIEW_EXTENSION,
+            _preview(prepared.image),
+            role="source_preview",
+        )
+    )
     if plan.make_thumbnails:
         box = limits.thumbnail_box
         outputs.append(writer.write(_fit(resized, box, box), OutputGroup.THUMBNAILS))

@@ -596,7 +596,7 @@ def _inserir_artefato(
 ) -> UUID:
     dono = owner or criar_conta(conn, "alice")
     objeto = criar_objeto_unico(conn, dono, f"outputs/{uuid4()}")
-    if role == "preview" and source is None:
+    if role in ("preview", "source_preview") and source is None:
         source = _inserir_artefato(conn, "output", owner=dono)
     return _insert_returning_id(
         conn,
@@ -629,6 +629,7 @@ def test_papeis_de_artefato_estao_no_enum() -> None:
         "manifest",
         "package",
         "preview",
+        "source_preview",
     ]
 
 

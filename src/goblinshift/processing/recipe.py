@@ -30,7 +30,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import BinaryIO, Protocol
+from typing import BinaryIO, Literal, Protocol
 
 
 @dataclass(frozen=True)
@@ -107,16 +107,22 @@ class OutputGroup(StrEnum):
     PREVIEWS = "previews"
 
 
+type PreviewRole = Literal["preview", "source_preview"]
+
+
 @dataclass(frozen=True)
 class Preview:
     """Arquivo de pré-visualização em `previews/` e a saída de conteúdo de que ele deriva."""
 
     path: str
     of: str
+    role: PreviewRole = "preview"
 
     def __post_init__(self) -> None:
         if not self.path.startswith(f"{OutputGroup.PREVIEWS.value}/"):
             raise ValueError(f"preview fora de {OutputGroup.PREVIEWS.value}/: {self.path!r}")
+        if self.role not in ("preview", "source_preview"):
+            raise ValueError(f"papel de preview inválido: {self.role!r}")
 
 
 # Contagens por item vão para o banco e para a API: nome de contador em snake_case, nunca dado do
