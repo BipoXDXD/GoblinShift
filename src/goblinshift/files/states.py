@@ -32,6 +32,8 @@ class ArtifactRole(StrEnum):
     PACKAGE = "package"
     # Derivado para pré-visualização (amostra CSV, imagem reduzida), fora do pacote.
     PREVIEW = "preview"
+    # Pré-visualização sanitizada da imagem de entrada para comparação antes/depois.
+    SOURCE_PREVIEW = "source_preview"
 
 
 class Availability(StrEnum):
