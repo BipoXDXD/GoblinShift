@@ -222,7 +222,12 @@ def create_uploads(
         raise environment_storage_problem() from None
     if replayed:
         response.headers[REPLAYED_HEADER] = "true"
-    return CreatedUploads(items=[_created(view, request) for view in views])
+    return CreatedUploads(
+        items=[
+            _created(view, request, fallback_name=item.name if replayed else None)
+            for view, item in zip(views, command.items, strict=True)
+        ]
+    )
 
 
 @router.put(
@@ -324,13 +329,17 @@ def _create_batch(
     return create_intents_once(session, owner_id, items, key)
 
 
-def _created(view: UploadView, request: Request) -> CreatedUpload:
-    if view.original_name is None:
-        # A intenção acabou de nascer com o nome; só a retenção o anula, 30 dias depois.
+def _created(
+    view: UploadView, request: Request, *, fallback_name: str | None = None
+) -> CreatedUpload:
+    name = view.original_name if view.original_name is not None else fallback_name
+    if name is None:
+        # Intenção recém-criada sempre tem nome; no replay, um item já excluído pelo titular teve
+        # `original_name` anulado no banco e ecoa apenas o nome enviado no próprio pedido.
         raise RuntimeError(f"upload {view.id} recém-criado sem nome")
     return CreatedUpload(
         id=view.id,
-        name=view.original_name,
+        name=name,
         size=view.expected_size,
         state=view.state,
         expires_at=view.expires_at,
