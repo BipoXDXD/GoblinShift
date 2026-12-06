@@ -69,7 +69,12 @@
       "entrypoint": [
         "/bin/sh",
         "-ec",
-        "test -f /var/lib/postgresql/.coolify-pg-mount && exec docker-entrypoint.sh postgres"
+        "test -f /var/lib/postgresql/.coolify-pg-mount && exec docker-entrypoint.sh postgres \"$@\"",
+        "--"
+      ],
+      "command": [
+        "-c",
+        "max_connections=100"
       ],
       "deploy": {
         "resources": {

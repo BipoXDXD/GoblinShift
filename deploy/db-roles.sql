@@ -12,7 +12,7 @@
 --
 -- gs_runtime  grupo sem login: lê e escreve as tabelas da aplicação, sem DDL nem atributo especial
 -- gs_app      login da api e do worker (herda gs_runtime)
--- gs_maintenance  login da manutenção (herda gs_runtime e apaga do audit_event a retenção vencida)
+-- gs_maintenance  login da manutenção (herda gs_runtime e apaga retenções, expurgos e audit_event)
 --
 -- O conteúdo do audit_event não muda por nenhum papel de runtime, e só a manutenção apaga dele;
 -- o alembic_version é só leitura.
@@ -63,23 +63,49 @@ REVOKE CREATE ON SCHEMA public FROM gs_runtime, gs_app, gs_maintenance;
 
 DO $$
 BEGIN
+  EXECUTE format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
   EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO gs_runtime', current_database());
 END
 $$;
 GRANT USAGE ON SCHEMA public TO gs_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO gs_runtime;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO gs_runtime;
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON alembic_version FROM gs_runtime;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON alembic_version
+  FROM gs_runtime, gs_app, gs_maintenance;
+-- Apenas as 5 tabelas onde a API ou o worker apagam linhas mantêm DELETE no gs_runtime/gs_app;
+-- as demais 17 só têm linhas removidas pela manutenção (expurgo/retenção).
+REVOKE DELETE ON
+  app_user,
+  api_key,
+  web_session,
+  audit_event,
+  channel_request_window,
+  request_window,
+  capacity_pool,
+  resource_reservation,
+  upload,
+  artifact,
+  object_use,
+  run,
+  run_input,
+  attempt,
+  run_output,
+  idempotency_record,
+  account_quota
+FROM gs_runtime, gs_app;
 -- Também dos logins, direto: um UPDATE de coluna dado por uma versão anterior do script, ou à
 -- mão, sobreviveria ao REVOKE só no grupo. O REVOKE na tabela leva junto os de coluna.
 REVOKE UPDATE, DELETE, TRUNCATE ON audit_event FROM gs_runtime, gs_app, gs_maintenance;
--- Retenção de 90 dias (1.7): só a manutenção apaga, e nenhum papel de runtime tem UPDATE em
--- coluna alguma do audit_event. Por isso o lote da retenção escolhe as linhas sem
--- `FOR UPDATE` (identity/purge.py), que exigiria UPDATE.
-GRANT DELETE ON audit_event TO gs_maintenance;
+-- Retenção e expurgos (1.7): só a manutenção apaga das tabelas operacionais e do audit_event
+-- (sem alembic_version), e nenhum papel de runtime tem UPDATE em coluna alguma do audit_event.
+-- Por isso o lote da retenção escolhe as linhas sem `FOR UPDATE` (identity/purge.py), que
+-- exigiria UPDATE.
+GRANT DELETE ON ALL TABLES IN SCHEMA public TO gs_maintenance;
+REVOKE DELETE ON alembic_version FROM gs_maintenance;
 
 -- Tabelas e sequências que as próximas migrations criarem com este papel já nascem acessíveis.
--- Uma migration que recriar o audit_event volta a dar UPDATE e DELETE: rode este script de novo.
+-- Uma migration que recriar o audit_event ou criar tabela sem DELETE da API volta a dar DELETE:
+-- rode este script de novo.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO gs_runtime;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO gs_runtime;

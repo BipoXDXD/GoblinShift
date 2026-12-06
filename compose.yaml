@@ -61,6 +61,7 @@ x-storage: &storage
 services:
   postgres:
     image: postgres:18.6-trixie@sha256:1267c7e692de235fda2a50dbcdbcbca4672ea6a0298576a6bd9d07cafc319b32
+    command: ["postgres", "-c", "max_connections=100"]
     environment:
       POSTGRES_DB: goblinshift
       POSTGRES_USER: goblinshift
