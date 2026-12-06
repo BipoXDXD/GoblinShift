@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` + `superpowers:dispatching-parallel-agents` + `/swarm` (`Neon High` orquestra, `Hydrogen High` implementa e revisa). Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Fechar ADR 050 (A+G) e ADR 051 (C1 + alertas) no **PR 1**, entregar `source_preview` + comparador visual, reuso zero-copy de saída como entrada, CLI pública `gs`, i18n PT-BR/EN e elevação visual guiada pelo Mobbin no **PR 2**, e abrir cadastros públicos em produção (`GS_SIGNUP_MODE=open`) após validação completa.
+**Goal:** Fechar ADR 050 (Alternativa A, mantendo `receiver.py` `2.1.2` intacto por `ISOLATION.md`) e ADR 051 (C1 + alertas) no **PR 1**, entregar `source_preview` + comparador visual, reuso zero-copy de saída como entrada, CLI pública `gs`, i18n PT-BR/EN e elevação visual guiada pelo Mobbin no **PR 2**, e abrir cadastros públicos em produção (`GS_SIGNUP_MODE=open`) após validação completa.
 
 **Architecture:** Dois PRs coordenados a partir da `main` (`37292eff`). PR 1 paralela 3 subtasks de infra/observabilidade em `workspace: "share"` e sincroniza VPS + receptor + OpenObserve após merge. PR 2 parte da `main` pós-PR 1 (`M_1`), executa migrations `0047`/`0048` em 2 passos (ADR 057), paraleliza 3 frentes backend/CLI, sincroniza OpenAPI/Zod, paraleliza 3 frentes frontend respeitando `classScale.test.ts`/`contrast.test.ts`/`check-budget.ts`, passa revisão independente + CI zero-skip e abre cadastros públicos em produção.
 
@@ -36,14 +36,13 @@
 
 ## PR 1 — Infraestrutura, Borda e Observabilidade (`feat/pr1-borda-observabilidade-adr050-051`)
 
-### Task 1A (`task1a-adr050`): ADR 050 (A + G)
+### Task 1A (`task1a-adr050`): ADR 050 (Alternativa A — sem alterar `receiver.py` 2.1.2 compartilhado)
 
-**Files:** `deploy/coolify/release/receiver.py`, `deploy/coolify/release/test_receiver.py`, `tests/test_api_probe_under_limit.py`, `tests/test_probe_consumers.py`, `docs/adr/050-sondas-de-saude-sob-o-teto-de-concorrencia.md`, `deploy/coolify/README.md`
+**Files:** `tests/test_api_probe_under_limit.py`, `tests/test_probe_consumers.py`, `docs/adr/050-sondas-de-saude-sob-o-teto-de-concorrencia.md`, `deploy/coolify/README.md`
 
-- [ ] Escrever testes falhando em `test_receiver.py` (retry `[503, 503, 200]`, timeout com `503` contínuo, `503 text/plain` rejeitado, `ConnectionRefusedError` recuperado), `test_api_probe_under_limit.py` (uvicorn real com `--limit-concurrency 72` e sonda `/livez` de `app.json`) e `test_probe_consumers.py` (premissas de `app.json`, Caddy e `receiver.py`).
-- [ ] Implementar constantes e laço de retry de readiness (120 s / 2 s / somente `200`) em `deploy/coolify/release/receiver.py`.
-- [ ] Atualizar `docs/adr/050-sondas-de-saude-sob-o-teto-de-concorrencia.md` (`aceito`) e `deploy/coolify/README.md`.
-- [ ] Validar com `.venv/bin/python -m pytest -q -p no:cacheprovider deploy/coolify/release/test_receiver.py tests/test_api_probe_under_limit.py tests/test_probe_consumers.py tests/test_api_server_limits.py tests/test_coolify_healthchecks.py`.
+- [ ] Escrever `tests/test_api_probe_under_limit.py` (uvicorn real com `--limit-concurrency 72` e sonda `/livez` de `app.json`) e `tests/test_probe_consumers.py` (premissas de `app.json`, Caddy e `receiver.py` `2.1.2`).
+- [ ] Atualizar `docs/adr/050-sondas-de-saude-sob-o-teto-de-concorrencia.md` (`aceito (A)`, alinhado para `--limit-concurrency 72`, `/livez`, Coolify `4.7.10` e registrando G para PR coordenado em `Duora`/`StillOn`/`GoblinShift`) e `deploy/coolify/README.md`.
+- [ ] Validar com `.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_api_probe_under_limit.py tests/test_probe_consumers.py tests/test_api_server_limits.py tests/test_coolify_healthchecks.py` + `python3 -m unittest discover -s deploy/coolify/release`.
 
 ### Task 1B (`task1b-adr051-nginx-collector`): ADR 051 C1 (Nginx + Collector `logs/edge`)
 
@@ -64,7 +63,7 @@
 
 ### Gate, Merge e Deploy PR 1
 
-- [ ] Integrar `1A`, `1B`, `1C`, rodar suítes completas locais sem skip, revisar com `revisor-pr1` (`Hydrogen High`), abrir PR 1, aguardar CI 100%, mesclar em `main` (`M_1`), sincronizar Coolify `app` + `infra` para `M_1`, atualizar `receiver.py` no host conforme `ISOLATION.md`, provisionar catálogo completo de alertas no OpenObserve de produção e confirmar `8/8` saudáveis + jornadas ao vivo.
+- [ ] Integrar `1A`, `1B`, `1C`, rodar suítes completas locais sem skip, revisar com `revisor-pr1` (`Hydrogen High`), abrir PR 1, aguardar CI 100%, mesclar em `main` (`M_1`), sincronizar Coolify `app` + `infra` para `M_1` (sem tocar em `/opt/coolify-release/receiver.py`), provisionar catálogo completo de alertas no OpenObserve de produção e confirmar `8/8` saudáveis + jornadas ao vivo.
 
 ---
 
