@@ -1,0 +1,86 @@
+extends:
+  - "@stoplight/spectral-owasp-ruleset"
+
+rules:
+  # Autenticação e proteção contra CSRF são feitas por cookie `__Host-gs_session` + header
+  # `X-CSRF-Token` (double-submit assinado) ou API key via `Authorization: Bearer` nas
+  # dependências FastAPI (ADR 025). `openapi_export.py` não publica `securitySchemes` nem
+  # `security` por operação na spec OpenAPI para manter o contrato v1 estável.
+  owasp:api2:2023-write-restricted: "off"
+
+  # A API e a SPA são servidas na mesma origem atrás do Nginx; não há política CORS cross-origin
+  # nem cabeçalhos `Access-Control-Allow-Origin` nas respostas da API.
+  owasp:api8:2023-define-cors-origin: "off"
+
+  # O rate limiting é imposto no Nginx (ADR 048) e no PostgreSQL (ADR 028), devolvendo `429`
+  # com `Retry-After` obrigatório (`owasp:api4:2023-rate-limit-retry-after` permanece ativo);
+  # respostas 2XX/4XX comuns não expõem cabeçalhos `RateLimit-*` / `X-RateLimit-*`.
+  owasp:api4:2023-rate-limit: "off"
+
+  # FastAPI / Pydantic v2 emitem `type: integer` (OAS 3.1 / JSON Schema) sem `format: int32`/`int64`,
+  # pois `int` em Python tem precisão arbitrária; os limites reais ficam em `minimum`/`maximum`.
+  owasp:api4:2023-integer-format: "off"
+
+  # No ruleset 2.0.1, `not: {properties: {type: {const: integer}}}` falha em schemas OAS 3.1
+  # com `anyOf` anulável sem `type` no topo (falso positivo em `GET /api/v1/runs?recipe_id`, que é
+  # slug string). Mantemos a regra exigindo explicitamente que nenhum `*_id` seja `integer`.
+  owasp:api1:2023-no-numeric-ids:
+    description: Use random IDs that cannot be guessed. UUIDs are preferred but any other random string will do.
+    severity: error
+    given: '$.paths..parameters[*][?(@property === "name" && (@ === "id" || @.match(/(_id|Id|-id)$/)))]^.schema'
+    then:
+      function: schema
+      functionOptions:
+        schema:
+          type: object
+          not:
+            anyOf:
+              - required: ["type"]
+                properties:
+                  type:
+                    const: integer
+              - required: ["anyOf"]
+                properties:
+                  anyOf:
+                    contains:
+                      required: ["type"]
+                      properties:
+                        type:
+                          const: integer
+
+  # Todos os arrays de entrada já definem `maxItems` (ex.: `items` <= 100, `select` <= 400).
+  # Os 22 alertas puros eram apenas em schemas de resposta (`components.schemas.*`), limitados no
+  # servidor por paginação (`limit <= 100`). Mantemos a regra ativa para `parameters` e `requestBody`.
+  owasp:api4:2023-array-limit:
+    description: Schema of type array must specify maxItems on request inputs.
+    severity: error
+    given: '$.paths..[parameters,requestBody]..[?(@ && @.type=="array")]'
+    then:
+      field: maxItems
+      function: defined
+
+  # No contrato v1, inteiros de entrada com `enum` (rotação, bitrate, thumbnails) ou `const`
+  # (`version: 1`) já têm domínio fechado, e schemas de resposta (`components.schemas.*`) são
+  # gerados pelo servidor. Mantemos `minimum`/`maximum` obrigatório para inteiros livres de entrada.
+  owasp:api4:2023-integer-limit:
+    description: Schema of type integer must specify minimum and maximum on unbounded request inputs.
+    severity: error
+    given: '$.paths..[parameters,requestBody]..[?(@ && @.type=="integer" && !@.enum && !@.const)]'
+    then:
+      - field: minimum
+        function: defined
+      - field: maximum
+        function: defined
+
+  # Strings livres de entrada já definem `maxLength`. Exceções fechadas no contrato v1: UUIDs
+  # (`format: uuid`), datas ISO (`format: date-time`), upload binário (`format: binary`, limitado
+  # por `Content-Length` no Nginx/API), padrões regex com comprimento fechado (`Idempotency-Key`,
+  # `If-Match`, `jpeg_background`), `Retry-After` em respostas e schemas de resposta. Mantemos
+  # `maxLength`/`enum`/`const` obrigatório para strings livres em `parameters` e `requestBody`.
+  owasp:api4:2023-string-limit:
+    description: Schema of type string must specify maxLength, enum, or const on unbounded request inputs.
+    severity: error
+    given: '$.paths..[parameters,requestBody]..[?(@ && @.type=="string" && !@.enum && !@.const && !@.pattern && @.format!="uuid" && @.format!="date-time" && @.format!="binary")]'
+    then:
+      field: maxLength
+      function: defined
