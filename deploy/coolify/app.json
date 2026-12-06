@@ -25,7 +25,8 @@
       "environment": {
         "FORWARDED_ALLOW_IPS": "172.30.0.0/24,172.31.0.2",
         "GS_DB_HOST": "postgres",
-        "GS_DB_PASSWORD_FILE": "/run/secrets/db_password",
+        "GS_DB_USER": "gs_app",
+        "GS_DB_PASSWORD_FILE": "/run/secrets/db_password_app",
         "GS_ENVIRONMENT": "production",
         "GS_STORAGE_ROOT": "/var/lib/goblinshift/storage/objects",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel-collector:4318",
@@ -70,8 +71,8 @@
       "restart": "unless-stopped",
       "secrets": [
         {
-          "source": "db_password",
-          "target": "/run/secrets/db_password"
+          "source": "db_password_app",
+          "target": "/run/secrets/db_password_app"
         },
         {
           "source": "cursor_secret",
@@ -167,7 +168,8 @@
       "environment": {
         "FORWARDED_ALLOW_IPS": "172.30.0.0/24,172.31.0.2",
         "GS_DB_HOST": "postgres",
-        "GS_DB_PASSWORD_FILE": "/run/secrets/db_password",
+        "GS_DB_USER": "gs_maintenance",
+        "GS_DB_PASSWORD_FILE": "/run/secrets/db_password_maintenance",
         "GS_ENVIRONMENT": "production",
         "GS_MISSING_SWEEP_MAX_ABSENT_RATIO": null,
         "GS_STORAGE_ROOT": "/var/lib/goblinshift/storage/objects",
@@ -197,8 +199,8 @@
       "restart": "unless-stopped",
       "secrets": [
         {
-          "source": "db_password",
-          "target": "/run/secrets/db_password"
+          "source": "db_password_maintenance",
+          "target": "/run/secrets/db_password_maintenance"
         },
         {
           "source": "user_hash_secret",
@@ -498,7 +500,8 @@
       "environment": {
         "FORWARDED_ALLOW_IPS": "172.30.0.0/24,172.31.0.2",
         "GS_DB_HOST": "postgres",
-        "GS_DB_PASSWORD_FILE": "/run/secrets/db_password",
+        "GS_DB_USER": "gs_app",
+        "GS_DB_PASSWORD_FILE": "/run/secrets/db_password_app",
         "GS_ENVIRONMENT": "production",
         "GS_STORAGE_ROOT": "/var/lib/goblinshift/storage/objects",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel-collector:4318",
@@ -527,8 +530,8 @@
       "restart": "unless-stopped",
       "secrets": [
         {
-          "source": "db_password",
-          "target": "/run/secrets/db_password"
+          "source": "db_password_app",
+          "target": "/run/secrets/db_password_app"
         },
         {
           "source": "user_hash_secret",
@@ -684,6 +687,14 @@
     "db_password": {
       "file": "/srv/goblinshift/secrets/db_password",
       "name": "goblinshift_db_password"
+    },
+    "db_password_app": {
+      "file": "/srv/goblinshift/secrets/db_password_app",
+      "name": "goblinshift_db_password_app"
+    },
+    "db_password_maintenance": {
+      "file": "/srv/goblinshift/secrets/db_password_maintenance",
+      "name": "goblinshift_db_password_maintenance"
     },
     "github_client_secret": {
       "file": "/srv/goblinshift/secrets/github_client_secret",

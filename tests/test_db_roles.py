@@ -1,4 +1,4 @@
-"""Papéis de runtime do banco em `deploy/db-roles.sql` (ADR 055, proposto; issue #366).
+"""Papéis de runtime do banco em `deploy/db-roles.sql` (ADR 055, aceito; issue #366).
 
 O script é do dono e roda à mão: nada no repositório pode executá-lo sozinho num deploy. Os testes
 de integração aplicam o script num PostgreSQL próprio (os papéis valem para o cluster inteiro e não
