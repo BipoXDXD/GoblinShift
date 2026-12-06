@@ -557,6 +557,7 @@ export const TEXT = {
         manifest: "manifesto",
         package: "pacote com todos os arquivos",
         preview: "pré-visualização",
+        source_preview: "pré-visualização da entrada",
       },
       empty: "Nenhum arquivo para baixar",
       emptyHint: "Esta execução não publicou arquivos, ou eles já expiraram.",

@@ -143,6 +143,7 @@ def test_reuso_zero_copy_compartilha_objeto_e_nao_duplica_reserva(
     )
     files_before = _storage_files(storage)
     reserved_before = account_reserved(factory, owner)
+    reservations_before = _object_reservation_count(factory, object_id)
 
     with unit_of_work(factory) as session:
         view, replayed = reuse_artifact_as_upload(session, owner, artifact_id)
@@ -158,7 +159,7 @@ def test_reuso_zero_copy_compartilha_objeto_e_nao_duplica_reserva(
     assert view.expires_at - view.created_at == READY_UPLOAD_TTL
     assert _storage_files(storage) == files_before
     assert account_reserved(factory, owner) == reserved_before
-    assert _object_reservation_count(factory, object_id) == 1
+    assert _object_reservation_count(factory, object_id) == reservations_before
     with factory() as session:
         row_obj_id, row_key = session.execute(
             select(upload.c.object_id, stored_object.c.storage_key)
@@ -212,6 +213,7 @@ def test_reuso_duplo_do_mesmo_artefato_cria_dois_uploads_distintos(
     owner = create_user(factory, "dup")
     artifact_id, object_id, _ = _publish_role(factory, storage, owner, ArtifactRole.OUTPUT)
     reserved_before = account_reserved(factory, owner)
+    reservations_before = _object_reservation_count(factory, object_id)
 
     with unit_of_work(factory) as session:
         first, _ = reuse_artifact_as_upload(session, owner, artifact_id, filename="um.csv")
@@ -221,7 +223,7 @@ def test_reuso_duplo_do_mesmo_artefato_cria_dois_uploads_distintos(
     assert first.id != second.id
     assert (first.original_name, second.original_name) == ("um.csv", "dois.csv")
     assert account_reserved(factory, owner) == reserved_before
-    assert _object_reservation_count(factory, object_id) == 1
+    assert _object_reservation_count(factory, object_id) == reservations_before
 
 
 @pytest.mark.integration

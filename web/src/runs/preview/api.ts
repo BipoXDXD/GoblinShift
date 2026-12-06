@@ -48,6 +48,14 @@ export function artifactPreviewPath(sourceArtifactId: string): string {
   return `/api/v1/artifacts/${encodeURIComponent(sourceArtifactId)}/preview`;
 }
 
+/**
+ * Rota do preview sanitizado da entrada (antes) vinculada a uma saída do Image Forge (D18):
+ * sempre `<img>` da mesma origem, nunca upload bruto.
+ */
+export function artifactSourcePreviewPath(sourceArtifactId: string): string {
+  return `/api/v1/artifacts/${encodeURIComponent(sourceArtifactId)}/source-preview`;
+}
+
 /** A amostra CSV da saída, já lida; o texto nunca vira HTML (2.2). */
 export async function getCsvPreview(
   client: ApiClient,

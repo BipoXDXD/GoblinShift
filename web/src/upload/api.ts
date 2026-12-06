@@ -30,9 +30,24 @@ export const receivedContentSchema = z.object({
   sha256: z.string(),
 });
 
+const AVAILABILITY_STATES = ["available", "expired", "deleted", "missing"] as const;
+
+export const uploadDetailsSchema = z.object({
+  id: z.uuid(),
+  name: z.string().nullable(),
+  size: z.number().int(),
+  state: z.enum(UPLOAD_STATES),
+  availability: z.enum(AVAILABILITY_STATES),
+  sha256: z.string().nullable(),
+  created_at: z.iso.datetime({ offset: true }),
+  ready_at: z.iso.datetime({ offset: true }).nullable(),
+  expires_at: z.iso.datetime({ offset: true }),
+});
+
 export type ContentInstructions = z.infer<typeof contentInstructionsSchema>;
 export type CreatedUpload = z.infer<typeof createdUploadSchema>;
 export type ReceivedContent = z.infer<typeof receivedContentSchema>;
+export type UploadDetails = z.infer<typeof uploadDetailsSchema>;
 
 export interface UploadItem {
   readonly name: string;
@@ -81,6 +96,42 @@ export async function deleteUpload(
       throw error;
     }
   }
+}
+
+/** Reutiliza um artefato OUTPUT como novo upload pronto, sem copiar bytes (POST /artifacts/{id}/reuse). */
+export async function reuseArtifact(
+  client: ApiClient,
+  artifactId: string,
+  options?: {
+    readonly filename?: string;
+    readonly idempotencyKey?: string;
+    readonly signal?: AbortSignal;
+  },
+): Promise<UploadDetails> {
+  const response = await client.request({
+    method: "POST",
+    path: `/api/v1/artifacts/${encodeURIComponent(artifactId)}/reuse`,
+    body: options?.filename === undefined ? {} : { filename: options.filename },
+    ...(options?.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
+    schema: uploadDetailsSchema,
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+  });
+  return response.data;
+}
+
+/** Consulta metadados de um upload já existente (GET /uploads/{id}). */
+export async function getUpload(
+  client: ApiClient,
+  uploadId: string,
+  signal?: AbortSignal,
+): Promise<UploadDetails> {
+  const response = await client.request({
+    method: "GET",
+    path: `/api/v1/uploads/${encodeURIComponent(uploadId)}`,
+    schema: uploadDetailsSchema,
+    ...(signal === undefined ? {} : { signal }),
+  });
+  return response.data;
 }
 
 function isAlreadyGone(error: unknown): boolean {

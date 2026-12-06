@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from sqlalchemy import Table, insert, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from goblinshift.files.states import ArtifactRole
 from goblinshift.files.tables import artifact, upload
 from goblinshift.files.uploads import create_intents
 from goblinshift.identity.tables import api_key
@@ -69,6 +70,14 @@ def _pending_upload(app: FastAPI, owner: UUID) -> UUID:
 def _output_with_preview(app: FastAPI, owner: UUID) -> UUID:
     output = publish(app, owner, b"a,b\n1,2\n", "saida.csv")
     publish(app, owner, b"a,b\n", "previews/saida.csv", preview_of=output)
+    publish(
+        app,
+        owner,
+        b"\xff\xd8\xff\xe0",
+        "previews/saida-before.jpg",
+        preview_of=output,
+        preview_role=ArtifactRole.SOURCE_PREVIEW,
+    )
     return output
 
 
@@ -151,4 +160,8 @@ ROUTE_REQUESTS: dict[tuple[str, str], Callable[[], dict[str, Any]]] = {
     ("PUT", f"{API}/presets/{{preset_id}}"): _preset_replacement,
     ("DELETE", f"{API}/presets/{{preset_id}}"): lambda: {"headers": {"If-Match": _FIRST_REVISION}},
     ("POST", f"{API}/presets/{{preset_id}}/runs"): _run_from_preset,
+    ("POST", f"{API}/artifacts/{{artifact_id}}/reuse"): lambda: {
+        "json": {},
+        "headers": {"Idempotency-Key": str(uuid4())},
+    },
 }

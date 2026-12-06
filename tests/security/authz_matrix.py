@@ -130,6 +130,15 @@ MATRIX: dict[tuple[str, str], Rule] = {
     ("GET", f"{API}/artifacts/{{artifact_id}}"): _scope(Scope.FILES_READ, "artifact_id"),
     ("GET", f"{API}/artifacts/{{artifact_id}}/download"): _scope(Scope.FILES_READ, "artifact_id"),
     ("GET", f"{API}/artifacts/{{artifact_id}}/preview"): _scope(Scope.FILES_READ, "artifact_id"),
+    ("GET", f"{API}/artifacts/{{artifact_id}}/source-preview"): _scope(
+        Scope.FILES_READ, "artifact_id"
+    ),
+    ("POST", f"{API}/artifacts/{{artifact_id}}/reuse"): Rule(
+        Policy.SCOPE,
+        scope=Scope.FILES_READ,
+        resource_param="artifact_id",
+        also_requires=frozenset({Scope.FILES_WRITE}),
+    ),
     # Presets.
     ("GET", f"{API}/presets"): _scope(Scope.PRESETS_READ),
     ("POST", f"{API}/presets"): _scope(Scope.PRESETS_WRITE),

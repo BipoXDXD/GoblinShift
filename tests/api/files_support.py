@@ -99,10 +99,11 @@ def publish(
     file_name: str = "saida.csv",
     *,
     preview_of: uuid.UUID | None = None,
+    preview_role: ArtifactRole = ArtifactRole.PREVIEW,
 ) -> uuid.UUID:
     """Artefato publicado pelo caminho do worker: candidato, gravação, confirmação, publicação.
 
-    Com `preview_of`, publica um preview daquela saída (papel `preview`).
+    Com `preview_of`, publica um preview daquela saída (`preview` ou `source_preview`).
     """
     factory: sessionmaker[Session] = app.state.session_factory
     run_id, attempt_id = create_attempt(factory, owner)
@@ -113,7 +114,7 @@ def publish(
     )
     with unit_of_work(factory) as session:
         commit_candidate(session, owner, candidate.object_id, sha256, size)
-        role = ArtifactRole.OUTPUT if preview_of is None else ArtifactRole.PREVIEW
+        role = ArtifactRole.OUTPUT if preview_of is None else preview_role
         return publish_artifact(
             session, owner, candidate.object_id, role, file_name, source_artifact_id=preview_of
         ).id

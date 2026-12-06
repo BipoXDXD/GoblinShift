@@ -190,7 +190,7 @@ def test_reuse_com_filename_override_e_execucao_subsequente(
             "input_upload_ids": [upload_id],
             "parameters": {},
         },
-        headers=auth,
+        headers={**auth, "Idempotency-Key": "run-reused-upload-1234"},
     )
     assert run_resp.status_code == 202, run_resp.text
 
