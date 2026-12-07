@@ -47,7 +47,7 @@ ANONYMOUS_LOGIN_FAILURE_WINDOW = timedelta(minutes=1)
 
 
 class AuditEventType(StrEnum):
-    """Tipos aceitos pelo CHECK `audit_event_event_type_check` (0006, 0008, 0016 e 0032)."""
+    """Tipos aceitos pelo CHECK `audit_event_event_type_check` (0006, 0008, 0016, 0032 e 0049)."""
 
     LOGIN_SUCCEEDED = "LOGIN_SUCCEEDED"
     LOGIN_FAILED = "LOGIN_FAILED"
@@ -68,6 +68,10 @@ class AuditEventType(StrEnum):
     ACCOUNT_CREATED = "ACCOUNT_CREATED"
     ACCOUNT_LOOKED_UP = "ACCOUNT_LOOKED_UP"
     ACCOUNT_APPROVED = "ACCOUNT_APPROVED"
+    # Webhooks (0049, ADR 076).
+    WEBHOOK_CREATED = "WEBHOOK_CREATED"
+    WEBHOOK_SECRET_ROTATED = "WEBHOOK_SECRET_ROTATED"  # noqa: S105 - nome de evento de auditoria
+    WEBHOOK_DELETED = "WEBHOOK_DELETED"
 
 
 class AuditActor(StrEnum):

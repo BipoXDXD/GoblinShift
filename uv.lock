@@ -418,6 +418,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "authlib" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx2" },
     { name = "itsdangerous" },
@@ -461,6 +462,7 @@ executor = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.0" },
     { name = "authlib", specifier = ">=1.9.1" },
+    { name = "cryptography", specifier = ">=50.0.0" },
     { name = "fastapi", specifier = ">=0.121" },
     { name = "httpx2", specifier = ">=2.13.1" },
     { name = "itsdangerous", specifier = ">=2.2" },

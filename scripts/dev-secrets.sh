@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 
 umask 077
 mkdir -p .secrets
-for name in db_password otlp_token; do
+for name in db_password otlp_token webhook_secret_key; do
   [[ -f ".secrets/$name" ]] || openssl rand -hex 32 > ".secrets/$name"
 done
 
@@ -42,6 +42,6 @@ fi
 
 # Os arquivos são lidos dentro dos containers por outros usuários (postgres, app, Collector);
 # a proteção no host vem do diretório .secrets/ com permissão 700.
-chmod 644 .secrets/db_password .secrets/otlp_token .secrets/openobserve_env \
-  .secrets/openobserve_basic_auth
+chmod 644 .secrets/db_password .secrets/otlp_token .secrets/webhook_secret_key \
+  .secrets/openobserve_env .secrets/openobserve_basic_auth
 echo "Segredos locais prontos em .secrets/ e .env"

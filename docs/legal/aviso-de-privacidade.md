@@ -61,7 +61,8 @@ no GoblinShift.
   todas as sessões e chaves, emissão de chave de API, revogação de chave de API, exigência de login
   recente, falha de proteção CSRF, negação de autorização, pedido de exclusão de conta, bloqueio de
   conta, desbloqueio de conta, aceite dos termos e do aviso, alteração de limites da conta, criação
-  de conta pelo administrador, busca de conta pela telemetria e aprovação de conta pendente. Cada
+  de conta pelo administrador, busca de conta pela telemetria, aprovação de conta pendente,
+  criação de webhook, rotação de segredo de webhook e exclusão de webhook. Cada
   evento guarda a conta (quando identificada), o tipo, o resultado, o momento, quem agiu (titular,
   administrador ou sistema), o **endereço IP truncado** (os últimos 8 bits no IPv4, ficando o /24;
   no IPv6, só o prefixo /48; ausente nas ações do administrador e do sistema), o **identificador da

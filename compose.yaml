@@ -167,6 +167,8 @@ services:
     environment:
       <<: *app-env
       GS_STORAGE_ROOT: /var/lib/goblinshift/storage/objects
+      GS_WEBHOOK_SECRET_KEY_FILE: /run/secrets/webhook_secret_key
+    secrets: [db_password, otlp_token, webhook_secret_key]
     volumes: [*storage]
     depends_on:
       migrate:
@@ -214,9 +216,11 @@ services:
     environment:
       <<: *worker-env
       OTEL_SERVICE_NAME: goblinshift-maintenance
+      GS_WEBHOOK_SECRET_KEY_FILE: /run/secrets/webhook_secret_key
       # Sem valor: só repassa o da shell, para o administrador desligar o limitador de ausentes
       # depois de restaurar de propósito um backup antigo (deploy/openobserve/README.md).
       GS_MISSING_SWEEP_MAX_ABSENT_RATIO:
+    secrets: [db_password, otlp_token, webhook_secret_key]
     volumes: [*storage]
     depends_on: *worker-deps
     # A volta para entre os passos, e um passo pode esperar o prazo de uma chamada ao executor-ctl
@@ -321,6 +325,8 @@ secrets:
     file: ${GS_SECRETS_DIR:-./.secrets}/openobserve_env
   otlp_token:
     file: ${GS_SECRETS_DIR:-./.secrets}/otlp_token
+  webhook_secret_key:
+    file: ${GS_SECRETS_DIR:-./.secrets}/webhook_secret_key
 
 volumes:
   pgdata:

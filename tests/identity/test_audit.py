@@ -72,6 +72,9 @@ def test_tipos_de_evento_do_plano() -> None:
         "ACCOUNT_CREATED",
         "ACCOUNT_LOOKED_UP",
         "ACCOUNT_APPROVED",
+        "WEBHOOK_CREATED",
+        "WEBHOOK_SECRET_ROTATED",
+        "WEBHOOK_DELETED",
     }
 
 

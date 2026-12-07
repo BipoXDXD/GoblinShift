@@ -193,6 +193,9 @@ AUDIT_EVENT_PHRASES: dict[AuditEventType, str] = {
     AuditEventType.ACCOUNT_CREATED: "criação de conta pelo administrador",
     AuditEventType.ACCOUNT_LOOKED_UP: "busca de conta pela telemetria",
     AuditEventType.ACCOUNT_APPROVED: "aprovação de conta pendente",
+    AuditEventType.WEBHOOK_CREATED: "criação de webhook",
+    AuditEventType.WEBHOOK_SECRET_ROTATED: "rotação de segredo de webhook",
+    AuditEventType.WEBHOOK_DELETED: "exclusão de webhook",
 }
 
 
