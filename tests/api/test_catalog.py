@@ -149,7 +149,8 @@ def test_csv_janitor_lista_a_v1_deprecated_e_a_v2_atual() -> None:
     [recipe] = [recipe for recipe in body["recipes"] if recipe["recipe_id"] == "csv-janitor"]
     assert [(v["version"], v["status"]) for v in recipe["versions"]] == [
         (1, "deprecated"),
-        (2, "current"),
+        (2, "deprecated"),
+        (3, "current"),
     ]
 
 
@@ -348,11 +349,11 @@ def with_deprecated_csv_janitor(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_detalhe_traz_exatamente_as_chaves_do_contrato() -> None:
-    body = version_detail_response(CATALOG.get_version("image-forge", 2)).model_dump(mode="json")
+    body = version_detail_response(CATALOG.get_version("image-forge", 3)).model_dump(mode="json")
 
     assert body.keys() == DETAIL_KEYS
     assert body["recipe_id"] == "image-forge"
-    assert body["version"] == 2
+    assert body["version"] == 3
     assert body["status"] == "current"
     assert body["sunset_at"] is None
 
@@ -401,11 +402,11 @@ def test_get_detalhe_responde_200_com_o_corpo_da_versao(
 ) -> None:
     issued = new_key(factory, new_user(factory), scopes=frozenset({Scope.FILES_READ}))
 
-    response = client.get(version_path("csv-janitor", 2), headers=bearer(issued.token))
+    response = client.get(version_path("csv-janitor", 3), headers=bearer(issued.token))
 
     assert response.status_code == 200, response.text
     assert response.json() == version_detail_response(
-        CATALOG.get_version("csv-janitor", 2)
+        CATALOG.get_version("csv-janitor", 3)
     ).model_dump(mode="json")
     assert "sunset" not in response.headers
     assert response.headers["cache-control"] == "private, no-cache"
@@ -447,7 +448,7 @@ def test_get_detalhe_de_versao_retirada_continua_legivel(
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("recipe_id", "version"),
-    [("csv-janitor", 3), ("pdf-inexistente", 1)],
+    [("csv-janitor", 99), ("pdf-inexistente", 1)],
     ids=["versao-inexistente", "receita-inexistente"],
 )
 def test_get_detalhe_inexistente_responde_404(
@@ -511,7 +512,7 @@ def test_post_runs_com_o_csv_janitor_v1_do_catalogo_real_traz_o_sunset(
     )
     current = client.post(
         "/api/v1/runs?validate_only=true",
-        json={**payload, "recipe_version": 2},
+        json={**payload, "recipe_version": 3},
         headers=bearer(issued.token),
     )
 

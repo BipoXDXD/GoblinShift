@@ -1,0 +1,154 @@
+{
+  "defaults": {
+    "avif_quality": 65,
+    "fit": "contain",
+    "jpeg_background": "#FFFFFF",
+    "jpeg_quality": 85,
+    "make_thumbnails": false,
+    "max_height": 1600,
+    "max_width": 1600,
+    "output_format": "preserve",
+    "png_optimize": false,
+    "png_quantize_colors": null,
+    "scale_percent": 100,
+    "target_max_bytes": null,
+    "webp_lossless": false,
+    "webp_quality": 80
+  },
+  "variant_schema": {
+    "properties": {
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "avif_quality": {
+            "default": 65,
+            "maximum": 95,
+            "minimum": 30,
+            "title": "Avif Quality",
+            "type": "integer"
+          },
+          "fit": {
+            "default": "contain",
+            "enum": [
+              "contain",
+              "cover",
+              "pad",
+              "scale"
+            ],
+            "title": "FitMode",
+            "type": "string"
+          },
+          "jpeg_background": {
+            "default": "#FFFFFF",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Jpeg Background",
+            "type": "string"
+          },
+          "jpeg_quality": {
+            "default": 85,
+            "maximum": 95,
+            "minimum": 60,
+            "title": "Jpeg Quality",
+            "type": "integer"
+          },
+          "make_thumbnails": {
+            "default": false,
+            "title": "Make Thumbnails",
+            "type": "boolean"
+          },
+          "max_height": {
+            "default": 1600,
+            "maximum": 4096,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "max_width": {
+            "default": 1600,
+            "maximum": 4096,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "output_format": {
+            "default": "preserve",
+            "enum": [
+              "preserve",
+              "jpeg",
+              "png",
+              "webp",
+              "avif"
+            ],
+            "title": "OutputFormatV3",
+            "type": "string"
+          },
+          "png_optimize": {
+            "default": false,
+            "title": "Png Optimize",
+            "type": "boolean"
+          },
+          "png_quantize_colors": {
+            "anyOf": [
+              {
+                "maximum": 256,
+                "minimum": 2,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Png Quantize Colors"
+          },
+          "scale_percent": {
+            "default": 100,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Scale Percent",
+            "type": "integer"
+          },
+          "target_max_bytes": {
+            "anyOf": [
+              {
+                "maximum": 52428800,
+                "minimum": 1024,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Max Bytes"
+          },
+          "webp_lossless": {
+            "default": false,
+            "title": "Webp Lossless",
+            "type": "boolean"
+          },
+          "webp_quality": {
+            "default": 80,
+            "maximum": 95,
+            "minimum": 60,
+            "title": "Webp Quality",
+            "type": "integer"
+          }
+        },
+        "title": "ImageForgeV3Parameters",
+        "type": "object"
+      },
+      "recipe_id": {
+        "const": "image-forge"
+      },
+      "recipe_version": {
+        "const": 3
+      }
+    },
+    "required": [
+      "recipe_id",
+      "recipe_version",
+      "parameters"
+    ],
+    "title": "image-forge v3",
+    "type": "object"
+  }
+}

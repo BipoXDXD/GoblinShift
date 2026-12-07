@@ -373,13 +373,16 @@ def test_registro_da_v2_gira_e_comprime(tmp_path: Path) -> None:
 def test_v1_fica_deprecated_com_sunset_e_v2_e_a_atual() -> None:
     v1 = CATALOG.get_version("pdf-press", 1)
     v2 = CATALOG.get_version("pdf-press", 2)
+    v3 = CATALOG.get_version("pdf-press", 3)
 
     assert v1.status is VersionStatus.DEPRECATED
     assert v1.sunset_at == sunset_after_merge(PDF_PRESS_V2_MERGE_DEADLINE)
     assert v1.sunset_at == datetime(2027, 4, 1, tzinfo=UTC)
-    assert v2.status is VersionStatus.CURRENT
-    assert v2.limits == v1.limits
-    assert v2.upload_references is v1.upload_references
+    assert v2.status is VersionStatus.DEPRECATED
+    assert v2.sunset_at == datetime(2027, 6, 1, tzinfo=UTC)
+    assert v3.status is VersionStatus.CURRENT
+    assert v3.limits == v1.limits
+    assert v3.upload_references is v1.upload_references
 
 
 def test_literal_rotation_do_catalogo_e_o_de_rotations() -> None:

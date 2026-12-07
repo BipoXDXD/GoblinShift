@@ -151,4 +151,5 @@ def test_v2_recusa_com_preserve_outro_name_prefix() -> None:
 def test_detox_v1_deprecated_e_v2_atual_com_os_mesmos_defaults() -> None:
     assert CATALOG.resolve("downloads-detox", 2, {}) == CATALOG.resolve("downloads-detox", 1, {})
     assert CATALOG.get_version("downloads-detox", 1).status is VersionStatus.DEPRECATED
-    assert CATALOG.get_version("downloads-detox", 2).status is VersionStatus.CURRENT
+    assert CATALOG.get_version("downloads-detox", 2).status is VersionStatus.DEPRECATED
+    assert CATALOG.get_version("downloads-detox", 3).status is VersionStatus.CURRENT

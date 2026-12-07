@@ -23,15 +23,19 @@ from pydantic import BaseModel, ValidationError
 
 from goblinshift.catalog.csv_janitor_v1 import CsvJanitorV1Parameters
 from goblinshift.catalog.csv_janitor_v2 import CsvJanitorV2Parameters
+from goblinshift.catalog.csv_janitor_v3 import CsvJanitorV3Parameters
 from goblinshift.catalog.downloads_detox_v1 import DownloadsDetoxV1Parameters
 from goblinshift.catalog.downloads_detox_v2 import DownloadsDetoxV2Parameters
+from goblinshift.catalog.downloads_detox_v3 import DownloadsDetoxV3Parameters
 from goblinshift.catalog.image_forge_v1 import ImageForgeV1Parameters
 from goblinshift.catalog.image_forge_v2 import ImageForgeV2Parameters
+from goblinshift.catalog.image_forge_v3 import ImageForgeV3Parameters
 from goblinshift.catalog.media_mill_v1 import MediaMillV1Parameters
 from goblinshift.catalog.media_mill_v2 import MediaMillV2Parameters
 from goblinshift.catalog.pdf_press_common import upload_references
 from goblinshift.catalog.pdf_press_v1 import PdfPressV1Parameters
 from goblinshift.catalog.pdf_press_v2 import PdfPressV2Parameters
+from goblinshift.catalog.pdf_press_v3 import PdfPressV3Parameters
 from goblinshift.catalog.references import UploadReference, no_upload_references
 from goblinshift.processing import downloads_detox, image_forge, media_mill, pdf_press
 from goblinshift.processing.csv_janitor import Limits
@@ -238,10 +242,11 @@ def sunset_after_merge(merged_on: date) -> datetime:
     return datetime(year, month, 1, tzinfo=UTC)
 
 
-# Último dia de merge da v2 para o qual o Sunset abaixo vale (ADR 067). A data é fixa, sem ler o
-# relógio, para o catálogo e os snapshots não mudarem sozinhos; merge depois disso move o prazo.
+# Último dia de merge da v2/v3 para o qual o Sunset abaixo vale (ADR 067 e ADR 077).
 CSV_JANITOR_V2_MERGE_DEADLINE = date(2026, 12, 31)
 CSV_JANITOR_V1_SUNSET = sunset_after_merge(CSV_JANITOR_V2_MERGE_DEADLINE)
+CSV_JANITOR_V3_MERGE_DEADLINE = date(2027, 1, 31)
+CSV_JANITOR_V2_SUNSET = sunset_after_merge(CSV_JANITOR_V3_MERGE_DEADLINE)
 
 CSV_JANITOR_V1 = RecipeVersion(
     recipe_id=csv_janitor.RECIPE_ID,
@@ -255,16 +260,27 @@ CSV_JANITOR_V1 = RecipeVersion(
 CSV_JANITOR_V2 = RecipeVersion(
     recipe_id=csv_janitor.RECIPE_ID,
     version=csv_janitor.VERSION_2,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
     parameters_model=CsvJanitorV2Parameters,
+    limits=_CSV_JANITOR_LIMITS,
+    sunset_at=CSV_JANITOR_V2_SUNSET,
+)
+
+CSV_JANITOR_V3 = RecipeVersion(
+    recipe_id=csv_janitor.RECIPE_ID,
+    version=csv_janitor.VERSION_3,
+    status=VersionStatus.CURRENT,
+    parameters_model=CsvJanitorV3Parameters,
     limits=_CSV_JANITOR_LIMITS,
 )
 
 _IMAGE_LIMITS = image_forge.Limits()
 
-# Prazo de merge da v2 nesta onda (ADR 066/067): o Sunset da v1 sai em 2027-04-01.
+# Prazo de merge da v2/v3 (ADR 066/067 e ADR 077).
 IMAGE_FORGE_V2_MERGE_DEADLINE = date(2026, 12, 31)
 IMAGE_FORGE_V1_SUNSET = sunset_after_merge(IMAGE_FORGE_V2_MERGE_DEADLINE)
+IMAGE_FORGE_V3_MERGE_DEADLINE = date(2027, 1, 31)
+IMAGE_FORGE_V2_SUNSET = sunset_after_merge(IMAGE_FORGE_V3_MERGE_DEADLINE)
 
 IMAGE_FORGE_V1 = RecipeVersion(
     recipe_id=image_forge.RECIPE_ID,
@@ -281,46 +297,70 @@ IMAGE_FORGE_V1 = RecipeVersion(
     },
 )
 
-# Ao lado da v1, com os mesmos limites (ADR 066). A Bancada só mostra a v2 e abre nela os
-# parâmetros da v1 (superconjunto); a v1 segue aceita pela API até o `sunset_at`.
+_IMAGE_FORGE_PRESETS = (
+    SystemPreset(
+        "web-1600",
+        "Web 1600",
+        {
+            "fit": "contain",
+            "max_width": 1600,
+            "max_height": 1600,
+            "output_format": "webp",
+            "webp_quality": 80,
+        },
+    ),
+    SystemPreset(
+        "email-1024",
+        "E-mail 1024",
+        {
+            "fit": "contain",
+            "max_width": 1024,
+            "max_height": 1024,
+            "output_format": "jpeg",
+            "jpeg_quality": 80,
+        },
+    ),
+    SystemPreset(
+        "redes-1080",
+        "Redes 1080",
+        {
+            "fit": "cover",
+            "max_width": 1080,
+            "max_height": 1080,
+            "output_format": "jpeg",
+            "jpeg_quality": 85,
+        },
+    ),
+)
+
+# A Bancada abre presets/execuções v1 e v2 no formulário v3 (superconjunto).
 IMAGE_FORGE_V2 = RecipeVersion(
     recipe_id=image_forge.RECIPE_ID,
     version=image_forge.VERSION_2,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
+    sunset_at=IMAGE_FORGE_V2_SUNSET,
     parameters_model=ImageForgeV2Parameters,
     limits=IMAGE_FORGE_V1.limits,
+    system_presets=_IMAGE_FORGE_PRESETS,
+)
+
+IMAGE_FORGE_V3 = RecipeVersion(
+    recipe_id=image_forge.RECIPE_ID,
+    version=image_forge.VERSION_3,
+    status=VersionStatus.CURRENT,
+    parameters_model=ImageForgeV3Parameters,
+    limits=IMAGE_FORGE_V1.limits,
     system_presets=(
+        *_IMAGE_FORGE_PRESETS,
         SystemPreset(
-            "web-1600",
-            "Web 1600",
+            "avif-web-1600",
+            "AVIF 1600",
             {
                 "fit": "contain",
                 "max_width": 1600,
                 "max_height": 1600,
-                "output_format": "webp",
-                "webp_quality": 80,
-            },
-        ),
-        SystemPreset(
-            "email-1024",
-            "E-mail 1024",
-            {
-                "fit": "contain",
-                "max_width": 1024,
-                "max_height": 1024,
-                "output_format": "jpeg",
-                "jpeg_quality": 80,
-            },
-        ),
-        SystemPreset(
-            "redes-1080",
-            "Redes 1080",
-            {
-                "fit": "cover",
-                "max_width": 1080,
-                "max_height": 1080,
-                "output_format": "jpeg",
-                "jpeg_quality": 85,
+                "output_format": "avif",
+                "avif_quality": 65,
             },
         ),
     ),
@@ -334,9 +374,11 @@ _DOWNLOADS_DETOX_LIMITS: Mapping[str, int] = {
     "max_total_input_bytes": downloads_detox.MAX_TOTAL_INPUT_BYTES,
 }
 
-# Prazo de merge das v2 desta onda (ADR 067): o Sunset da v1 sai em 2027-04-01.
+# Prazo de merge das v2/v3 (ADR 067 e ADR 077).
 DOWNLOADS_DETOX_V2_MERGE_DEADLINE = date(2026, 12, 31)
 DOWNLOADS_DETOX_V1_SUNSET = sunset_after_merge(DOWNLOADS_DETOX_V2_MERGE_DEADLINE)
+DOWNLOADS_DETOX_V3_MERGE_DEADLINE = date(2027, 1, 31)
+DOWNLOADS_DETOX_V2_SUNSET = sunset_after_merge(DOWNLOADS_DETOX_V3_MERGE_DEADLINE)
 
 DOWNLOADS_DETOX_V1 = RecipeVersion(
     recipe_id=downloads_detox.RECIPE_ID,
@@ -351,8 +393,17 @@ DOWNLOADS_DETOX_V1 = RecipeVersion(
 DOWNLOADS_DETOX_V2 = RecipeVersion(
     recipe_id=downloads_detox.RECIPE_ID,
     version=downloads_detox.VERSION_2,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
     parameters_model=DownloadsDetoxV2Parameters,
+    limits=_DOWNLOADS_DETOX_LIMITS,
+    sunset_at=DOWNLOADS_DETOX_V2_SUNSET,
+)
+
+DOWNLOADS_DETOX_V3 = RecipeVersion(
+    recipe_id=downloads_detox.RECIPE_ID,
+    version=downloads_detox.VERSION_3,
+    status=VersionStatus.CURRENT,
+    parameters_model=DownloadsDetoxV3Parameters,
     limits=_DOWNLOADS_DETOX_LIMITS,
 )
 
@@ -408,9 +459,11 @@ _PDF_PRESS_LIMITS: Mapping[str, int] = {
     "max_output_documents": pdf_press.MAX_OUTPUT_DOCUMENTS,
 }
 
-# Último dia de merge da v2 para o qual o Sunset da v1 vale (ADR 070), fixo como o do csv-janitor.
+# Último dia de merge da v2/v3 (ADR 070 e ADR 077).
 PDF_PRESS_V2_MERGE_DEADLINE = date(2026, 12, 31)
 PDF_PRESS_V1_SUNSET = sunset_after_merge(PDF_PRESS_V2_MERGE_DEADLINE)
+PDF_PRESS_V3_MERGE_DEADLINE = date(2027, 1, 31)
+PDF_PRESS_V2_SUNSET = sunset_after_merge(PDF_PRESS_V3_MERGE_DEADLINE)
 
 PDF_PRESS_V1 = RecipeVersion(
     recipe_id=pdf_press.RECIPE_ID,
@@ -422,13 +475,23 @@ PDF_PRESS_V1 = RecipeVersion(
     sunset_at=PDF_PRESS_V1_SUNSET,
 )
 
-# Intervalos, rotação, compressão sem perdas e strip_metadata (ADR 070). Os tetos de bytes
-# decodificados da compressão não são publicados: valem dentro do executor.
+# Intervalos, rotação, compressão sem perdas e strip_metadata (ADR 070).
 PDF_PRESS_V2 = RecipeVersion(
     recipe_id=pdf_press.RECIPE_ID,
     version=pdf_press.VERSION_2,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
     parameters_model=PdfPressV2Parameters,
+    limits=_PDF_PRESS_LIMITS,
+    upload_references=upload_references,
+    sunset_at=PDF_PRESS_V2_SUNSET,
+)
+
+# Múltiplos intervalos no split (`split_ranges`, ADR 077).
+PDF_PRESS_V3 = RecipeVersion(
+    recipe_id=pdf_press.RECIPE_ID,
+    version=pdf_press.VERSION_3,
+    status=VersionStatus.CURRENT,
+    parameters_model=PdfPressV3Parameters,
     limits=_PDF_PRESS_LIMITS,
     upload_references=upload_references,
 )
@@ -437,12 +500,16 @@ CATALOG = Catalog(
     [
         CSV_JANITOR_V1,
         CSV_JANITOR_V2,
+        CSV_JANITOR_V3,
         IMAGE_FORGE_V1,
         IMAGE_FORGE_V2,
+        IMAGE_FORGE_V3,
         DOWNLOADS_DETOX_V1,
         DOWNLOADS_DETOX_V2,
+        DOWNLOADS_DETOX_V3,
         PDF_PRESS_V1,
         PDF_PRESS_V2,
+        PDF_PRESS_V3,
         MEDIA_MILL_V1,
         MEDIA_MILL_V2,
     ]
