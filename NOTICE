@@ -27,10 +27,13 @@ oficial sem componentes GPL e distribuído sob a GNU Lesser General Public Licen
 (https://ffmpeg.org/legal.html). O texto da licença acompanha os binários na imagem, em
 /usr/local/share/doc/ffmpeg/, e a configuração exata do build está no Dockerfile (ADR 036).
 
-O FFmpeg da imagem do executor traz, ligadas estaticamente (ADR 063):
+O FFmpeg da imagem do executor traz, ligadas estaticamente (ADR 063 e ADR 078):
 - LAME 3.100 (https://lame.sourceforge.io/), encoder de MP3, sob a GNU Lesser General Public
   License 2 ou posterior. Texto em /usr/local/share/doc/ffmpeg/lame/.
 - Opus 1.6.1 (https://opus-codec.org/), Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
   Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de Castro
   Lopo, Mozilla, Amazon, sob a licença BSD de 3 cláusulas. Texto em
   /usr/local/share/doc/ffmpeg/opus/.
+- libvpx 1.15.2 (https://www.webmproject.org/), encoder VP9, Copyright 2010 The WebM Project
+  authors, sob a licença BSD de 3 cláusulas e concessão de patentes (LICENSE e PATENTS). Textos
+  em /usr/local/share/doc/ffmpeg/libvpx/.

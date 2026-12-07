@@ -494,10 +494,11 @@ def test_ffmpeg_so_tem_os_protocolos_file_e_pipe(image: str) -> None:
 
 
 def _listed(result: subprocess.CompletedProcess[str], *prefixes: str) -> set[str]:
-    """Os nomes de `-encoders` ou `-muxers`: depois da linha de traços que fecha a legenda, uma
-    linha por item, que começa pelas flags (" A....." ou "  E ") seguidas do nome."""
+    """Os nomes de `-encoders`, `-muxers` ou `-filters`: depois da linha de traços que fecha a
+    legenda, uma linha por item, que começa pelas flags (" A.....", "  E " ou " ..") seguidas do
+    nome."""
     assert result.returncode == 0, result.stderr
-    _, listing = re.split(r"^ -+$", result.stdout, maxsplit=1, flags=re.MULTILINE)
+    _, listing = re.split(r"^ +-+$", result.stdout, maxsplit=1, flags=re.MULTILINE)
     return {line.split()[1] for line in listing.splitlines() if line.startswith(prefixes)}
 
 
@@ -509,6 +510,7 @@ def test_ffmpeg_so_tem_os_encoders_das_receitas(image: str) -> None:
         "flac",
         "libmp3lame",
         "libopus",
+        "libvpx-vp9",
         "mjpeg",
         "pcm_s16le",
     }
@@ -519,7 +521,23 @@ def test_ffmpeg_so_tem_os_muxers_das_receitas(image: str) -> None:
 
     # `mov` e `ogg` entram por dependência do próprio configure (ipod_muxer_select="mov_muxer",
     # opus_muxer_select="ogg_muxer"): o código é o mesmo. Só saída, e o -f de cada chamada é fixo.
-    assert _listed(result, "  E") == {"flac", "image2", "ipod", "mov", "mp3", "ogg", "opus", "wav"}
+    assert _listed(result, "  E") == {
+        "flac",
+        "image2",
+        "ipod",
+        "mov",
+        "mp3",
+        "ogg",
+        "opus",
+        "wav",
+        "webm",
+    }
+
+
+def test_ffmpeg_tem_o_filtro_loudnorm(image: str) -> None:
+    result = run_tool(image, "ffmpeg", "-hide_banner", "-filters")
+
+    assert "loudnorm" in _listed(result, " ")
 
 
 def test_ffmpeg_continua_lgpl(image: str) -> None:
@@ -532,17 +550,34 @@ def test_ffmpeg_continua_lgpl(image: str) -> None:
     assert buildconf.returncode == 0, buildconf.stderr
     conf = buildconf.stdout
     assert "--enable-libmp3lame" in conf
+    assert "--enable-libopus" in conf
+    assert "--enable-libvpx" in conf
     assert "--enable-gpl" not in conf
     assert "--enable-nonfree" not in conf
+    assert "--enable-version3" not in conf
 
 
-def test_ffmpeg_nao_depende_de_lame_nem_opus_dinamicos(image: str) -> None:
+def test_ffmpeg_nao_depende_de_lame_opus_ou_libvpx_dinamicos(image: str) -> None:
     result = run_tool(image, "ldd", "/usr/local/bin/ffmpeg")
 
     assert result.returncode == 0, result.stderr
     assert "mp3lame" not in result.stdout
     assert "opus" not in result.stdout
+    assert "vpx" not in result.stdout
     assert "not found" not in result.stdout
+
+
+def test_licencas_dos_codecs_estao_na_imagem(image: str) -> None:
+    result = run_tool(
+        image,
+        "ls",
+        "/usr/local/share/doc/ffmpeg/lame/LICENSE",
+        "/usr/local/share/doc/ffmpeg/opus/COPYING",
+        "/usr/local/share/doc/ffmpeg/libvpx/LICENSE",
+        "/usr/local/share/doc/ffmpeg/libvpx/PATENTS",
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("demuxer", ["hls", "concat", "image2", "lavfi"])
