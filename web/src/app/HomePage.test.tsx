@@ -1,5 +1,6 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { appRoutes, preloadRoutes } from "../test/appRoutes";
 import { axeViolations } from "../test/axe";
@@ -7,6 +8,10 @@ import { fakeApi, jsonResponse, problemResponse, runBody, screenRequests } from 
 import { renderRoutes } from "../test/renderRoutes";
 
 await preloadRoutes("/", "/historico");
+
+afterEach(() => {
+  window.localStorage.clear();
+});
 
 type Handler = () => Response | null;
 
@@ -131,6 +136,52 @@ describe("Oficina: primeiro uso", () => {
     const orChoose = screen.getByRole("link", { name: "ou escolha uma receita" });
     expect(orChoose).toHaveAttribute("href", "#receitas");
     expect(document.getElementById("receitas")).toHaveAccessibleName("Receitas");
+  });
+
+  it("exibe a faixa de primeiros passos entre o hero e as receitas e permite ocultá-la", async () => {
+    const user = userEvent.setup();
+    setup(() => jsonResponse(EMPTY));
+
+    const quickStart = await screen.findByRole("region", { name: "Como começar em 3 passos" });
+    const heroAction = screen.getByRole("link", { name: "Testar com um exemplo" });
+    const recipesSection = document.getElementById("receitas");
+    expect(recipesSection).not.toBeNull();
+    if (recipesSection === null) return;
+
+    expect(heroAction.compareDocumentPosition(quickStart) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(
+      quickStart.compareDocumentPosition(recipesSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    await user.click(within(quickStart).getByRole("button", { name: "Ocultar guia" }));
+    expect(screen.queryByRole("region", { name: "Como começar em 3 passos" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Receitas" })).toHaveFocus();
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("cada cartão tem link Abrir a Bancada e link irmão Testar exemplo sem links aninhados", async () => {
+    const { container } = setup(() => jsonResponse(EMPTY));
+
+    const openLinks = await screen.findAllByRole("link", { name: /Abrir a Bancada/ });
+    const sampleLinks = screen.getAllByRole("link", { name: /Testar exemplo/ });
+
+    expect(openLinks).toHaveLength(5);
+    expect(sampleLinks).toHaveLength(5);
+    expect(container.querySelectorAll("a a")).toHaveLength(0);
+
+    const expectedIds = [
+      "csv-janitor",
+      "image-forge",
+      "downloads-detox",
+      "pdf-press",
+      "media-mill",
+    ];
+    for (const [index, recipeId] of expectedIds.entries()) {
+      expect(openLinks[index]).toHaveAttribute("href", `/bancada/${recipeId}`);
+      expect(sampleLinks[index]).toHaveAttribute("href", `/bancada/${recipeId}?exemplo=1`);
+    }
   });
 
   it("Oficina sem execuções convida para o exemplo", async () => {

@@ -4,11 +4,10 @@ import { Link } from "react-router";
 import { PATHS } from "../app/paths";
 import { FocusHeading } from "../components/a11y/FocusHeading";
 import { Card } from "../components/ui/Card";
+import { useLocale } from "../i18n/context";
 import { TEXT } from "../text";
 
-const T = TEXT.apiGuide;
-
-type StepId = keyof typeof T.steps;
+type StepId = keyof typeof TEXT.apiGuide.steps;
 
 interface Step {
   readonly id: StepId;
@@ -56,7 +55,7 @@ const STEPS: readonly Step[] = [
         `${AUTH} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \\',
-        '  -d "{\\"recipe_id\\": \\"csv-janitor\\", \\"recipe_version\\": 1, \\"input_upload_ids\\": [\\"$UPLOAD_ID\\"], \\"parameters\\": {}}" \\',
+        '  -d "{\\"recipe_id\\": \\"csv-janitor\\", \\"recipe_version\\": 3, \\"input_upload_ids\\": [\\"$UPLOAD_ID\\"], \\"parameters\\": {}}" \\',
         "  | jq -r '.id')",
       ].join("\n"),
   },
@@ -89,6 +88,7 @@ function cliQuickstartSnippet(origin: string): string {
     "read -rs GS_API_KEY && export GS_API_KEY",
     "uv run gs recipes",
     "uv run gs run image-forge foto.jpg --param fit=contain --param max_width=1600 --wait --out saida/",
+    "uv run gs run media-mill clipe.mp4 --param thumbnail_count=9 --param contact_sheet=true --param audio_format=mp3 --param normalize_loudness=true --wait --out saida/",
     "uv run gs status <run_id>",
     "uv run gs download <run_id> --out saida/ --all",
     "uv run gs reuse <artifact_id> --filename entrada-nova.jpg",
@@ -129,6 +129,8 @@ function nodeWebhookSnippet(): string {
  * comandos usam a origem desta página, então servem igual na VPS e no Compose local.
  */
 export function ApiGuidePage(): ReactElement {
+  useLocale();
+  const T = TEXT.apiGuide;
   const origin = window.location.origin;
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
@@ -266,6 +268,8 @@ function GuideSection({
 }
 
 function ScopesTable(): ReactElement {
+  useLocale();
+  const T = TEXT.apiGuide;
   return (
     // Tabela larga no celular: rola dentro do próprio contêiner, que o teclado alcança.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- caixa rolável precisa de foco para o teclado
@@ -308,6 +312,8 @@ interface StepItemProps {
 }
 
 function StepItem({ step, number, origin }: StepItemProps): ReactElement {
+  useLocale();
+  const T = TEXT.apiGuide;
   const { title, body } = T.steps[step.id];
   return (
     <li className="flex flex-col gap-3">

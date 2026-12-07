@@ -119,11 +119,17 @@ test("Oficina: o Tab segue a leitura, do pular para o conteúdo aos cartões @ke
       "Jade",
       "Lua",
       "Nyx",
+      "Ocultar guia",
       "Abrir a Bancada da CSV Janitor",
+      "Testar exemplo de CSV Janitor",
       "Abrir a Bancada da Image Forge",
+      "Testar exemplo de Image Forge",
       "Abrir a Bancada da Downloads Detox",
+      "Testar exemplo de Downloads Detox",
       "Abrir a Bancada da PDF Press",
+      "Testar exemplo de PDF Press",
       "Abrir a Bancada da Media Mill",
+      "Testar exemplo de Media Mill",
       // O "Primeira vez?" das execuções recentes, que a API falsa começa vazias.
       "Teste com um arquivo de exemplo.",
       // O rodapé vem depois de todo o conteúdo.

@@ -1,16 +1,18 @@
 import { Terminal } from "lucide-react";
-import { useEffect, useId, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { FocusHeading } from "../components/a11y/FocusHeading";
+import { buttonClassName } from "../components/ui/Button";
 import { RecentRuns } from "../history/RecentRuns";
+import { useLocale } from "../i18n/context";
 import { OficinaHero } from "../oficina3d/OficinaHero";
 import { PresetsSection } from "../presets/PresetsSection";
 import { RecipeCard } from "../recipes/RecipeCard";
 import { RECIPE_LIST } from "../recipes/registry";
 import { ShareNotice } from "../share/ShareNotice";
 import { TEXT } from "../text";
-import { buttonClassName } from "../components/ui/Button";
+import { QuickStartStrip } from "./QuickStartStrip";
 import {
   PATHS,
   SHARE_STATUS_PARAM,
@@ -19,7 +21,6 @@ import {
   workbenchSamplePath,
 } from "./paths";
 
-const T = TEXT.home;
 /** Âncora da seção das receitas, alvo do "ou escolha uma receita" da abertura. */
 const RECIPES_ANCHOR = "receitas";
 
@@ -30,7 +31,10 @@ const RECIPES_ANCHOR = "receitas";
  * vez, que chega depois do conteúdo (ADR 027, 030 e 038).
  */
 export function HomePage(): ReactElement {
+  useLocale();
+  const home = TEXT.home;
   const recipesHeadingId = useId();
+  const recipesHeadingRef = useRef<HTMLHeadingElement>(null);
   const shareUnavailable = useShareUnavailable();
   return (
     <div className="flex flex-col gap-12 md:gap-16">
@@ -40,8 +44,8 @@ export function HomePage(): ReactElement {
       <section className="flex flex-col gap-8 rounded-lg bg-hero-band px-6 py-8 shadow-card md:flex-row md:items-center md:justify-between md:px-12 md:py-12 lg:items-start lg:gap-12">
         <div className="flex min-w-0 flex-1 flex-col gap-6">
           <div className="flex max-w-prose flex-col gap-3">
-            <FocusHeading size="hero">{T.title}</FocusHeading>
-            <p className="text-lg leading-relaxed text-fg-muted">{T.lead}</p>
+            <FocusHeading size="hero">{home.title}</FocusHeading>
+            <p className="text-lg leading-relaxed text-fg-muted">{home.lead}</p>
           </div>
           {shareUnavailable && <ShareNotice role="status">{TEXT.share.unavailable}</ShareNotice>}
           {/* Antes da cena na ordem do DOM: no celular, a cena e os cartões ficam abaixo da dobra,
@@ -51,10 +55,10 @@ export function HomePage(): ReactElement {
               to={workbenchSamplePath("image-forge")}
               className={buttonClassName({ variant: "primary", size: "lg" })}
             >
-              {T.trySample}
+              {home.trySample}
             </Link>
             <a href={`#${RECIPES_ANCHOR}`} className={buttonClassName({ variant: "tertiary" })}>
-              {T.orChoose}
+              {home.orChoose}
             </a>
           </div>
           <div className="border-t border-line-soft pt-4">
@@ -69,19 +73,34 @@ export function HomePage(): ReactElement {
         </div>
         <OficinaHero />
       </section>
+      <QuickStartStrip
+        onDismissed={() => {
+          recipesHeadingRef.current?.focus();
+        }}
+      />
       <section
         id={RECIPES_ANCHOR}
         aria-labelledby={recipesHeadingId}
         className="flex scroll-mt-4 flex-col gap-6"
       >
         <div className="border-b border-line-soft pb-3">
-          <h2 id={recipesHeadingId} className="font-display text-xl font-semibold text-fg">
-            {T.recipesHeading}
+          <h2
+            id={recipesHeadingId}
+            ref={recipesHeadingRef}
+            tabIndex={-1}
+            className="font-display text-xl font-semibold text-fg"
+          >
+            {home.recipesHeading}
           </h2>
         </div>
         <ul className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-6">
           {RECIPE_LIST.map((recipe) => (
-            <RecipeCard key={recipe.id} recipeId={recipe.id} to={workbenchPath(recipe.id)} />
+            <RecipeCard
+              key={recipe.id}
+              recipeId={recipe.id}
+              to={workbenchPath(recipe.id)}
+              sampleTo={workbenchSamplePath(recipe.id)}
+            />
           ))}
         </ul>
       </section>

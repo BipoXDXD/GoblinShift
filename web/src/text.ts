@@ -139,6 +139,30 @@ const PT_BR_DATA = {
     openWorkbench: "Abrir a Bancada",
     // Completa o nome acessível do link sem repetir o título do cartão na tela.
     openWorkbenchOf: (recipe: string) => `da ${recipe}`,
+    tryRecipeSample: "Testar exemplo",
+    // Completa o nome acessível do link secundário de exemplo sem repetir o título do cartão na tela.
+    tryRecipeSampleOf: (recipe: string) => `de ${recipe}`,
+    quickStart: {
+      heading: "Como começar em 3 passos",
+      dismiss: "Ocultar guia",
+      steps: [
+        {
+          title: "Teste sem enviar nada",
+          description:
+            "Todas as receitas têm arquivo de exemplo pronto para experimentar em 1 clique.",
+        },
+        {
+          title: "Aplique ajustes prontos v3",
+          description:
+            "Use ajustes prontos como AVIF 1600, Grade 3x3 WebP ou Podcast MP3 mono sem configurar do zero.",
+        },
+        {
+          title: "Baixe ou reutilize",
+          description:
+            "Saídas privadas por 24 h, reuso zero-copy entre receitas, CLI gs e webhooks HMAC.",
+        },
+      ],
+    },
     summaries: {
       "csv-janitor":
         "Limpa tabelas CSV: codificação, espaços, duplicatas, colunas, caixa e filtros, sem adivinhar o significado dos dados.",
@@ -244,6 +268,13 @@ const PT_BR_DATA = {
     sampleLoaded: (names: string) => `Exemplo na lista: ${names}.`,
     sampleFailed:
       "Não deu para baixar o arquivo de exemplo. Tente de novo ou escolha os seus arquivos.",
+    sampleGuide: {
+      withPresets:
+        "Arquivo de exemplo carregado. Escolha um ajuste pronto abaixo (opcional) ou ajuste os parâmetros e clique em Executar.",
+      withoutPresets:
+        "Arquivo de exemplo carregado. Revise os parâmetros abaixo e clique em Executar.",
+      dismiss: { visible: "Ocultar", screenReaderOnly: "aviso" },
+    },
     chooseFolder: "Escolher pasta",
     folderAdded: (count: number) =>
       count === 1

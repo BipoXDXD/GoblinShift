@@ -121,6 +121,28 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     orChoose: "or choose a recipe",
     openWorkbench: "Open Workbench",
     openWorkbenchOf: (recipe) => `for ${recipe}`,
+    tryRecipeSample: "Try sample",
+    tryRecipeSampleOf: (recipe) => `for ${recipe}`,
+    quickStart: {
+      heading: "Get started in 3 steps",
+      dismiss: "Dismiss guide",
+      steps: [
+        {
+          title: "Try without uploading",
+          description: "Every recipe includes a built-in sample file you can test in one click.",
+        },
+        {
+          title: "Apply v3 quick presets",
+          description:
+            "Use quick presets like AVIF 1600, 3x3 WebP storyboard, or Mono MP3 podcast without starting from scratch.",
+        },
+        {
+          title: "Download or reuse",
+          description:
+            "Private outputs kept for 24 h, zero-copy reuse across recipes, gs CLI, and HMAC webhooks.",
+        },
+      ],
+    },
     summaries: {
       "csv-janitor":
         "Cleans CSV tables: encoding, whitespace, duplicates, columns, letter case, and filters, without guessing your data.",
@@ -223,6 +245,12 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     sampleLoading: "Downloading sample…",
     sampleLoaded: (names) => `Sample queued: ${names}.`,
     sampleFailed: "Could not download the sample file. Try again or choose your own files.",
+    sampleGuide: {
+      withPresets:
+        "Sample file loaded. Pick a quick preset below (optional) or adjust the parameters and click Run.",
+      withoutPresets: "Sample file loaded. Review the parameters below and click Run.",
+      dismiss: { visible: "Dismiss", screenReaderOnly: "notice" },
+    },
     chooseFolder: "Choose folder",
     folderAdded: (count) =>
       count === 1 ? "1 file added from folder." : `${String(count)} files added from folder.`,

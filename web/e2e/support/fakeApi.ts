@@ -511,7 +511,11 @@ class FakeState {
     }
     this.createdRuns.push(command);
     const id = randomUUID();
-    const run = { ...runBody(id, command.recipe_id), recipe_version: command.recipe_version };
+    const run = {
+      ...runBody(id, command.recipe_id),
+      recipe_version: command.recipe_version,
+      parameters: command.parameters,
+    };
     this.runs.set(id, { run, advances: true, inputIds, outputs: [] });
     const accepted: Schemas["AcceptedRunResponse"] = { ...run, idempotency_expires_at: LATER };
     await fulfillJson(route, accepted, { status: 202 });
@@ -657,9 +661,10 @@ class FakeState {
     });
     const files: (SeededOutput & { readonly role: "package" | "output" })[] = [
       { role: "package", name: `${recipeId}.zip`, body: EMPTY_ZIP },
-      ...(recipeId === "media-mill" ? outputs.flatMap(mediaMillOutputs) : outputs).map(
-        (output) => ({ role: "output" as const, ...output }),
-      ),
+      ...(recipeId === "media-mill"
+        ? outputs.flatMap((output) => mediaMillOutputs(output, stored.run.parameters))
+        : outputs
+      ).map((output) => ({ role: "output" as const, ...output })),
     ];
     return files.flatMap(({ role, name, body, preview, sourcePreview }) => {
       const artifactId = randomUUID();
@@ -970,21 +975,60 @@ class FakeState {
   }
 }
 
+const AUDIO_EXTENSIONS: Readonly<Record<string, string>> = {
+  wav: "wav",
+  flac: "flac",
+  mp3: "mp3",
+  aac: "m4a",
+  opus: "opus",
+};
+
+const THUMBNAIL_EXTENSIONS: Readonly<Record<string, string>> = {
+  jpeg: "jpg",
+  webp: "webp",
+  png: "png",
+};
+
 /**
- * Media Mill: um áudio e uma miniatura por vídeo, nos grupos de `out/` da API real (ADR 036); a
- * miniatura é também o preview dela (ADR 037).
+ * Media Mill: saídas por vídeo conforme parâmetros v1/v2/v3, nos grupos de `out/` da API real
+ * (ADR 036 e ADR 078); a miniatura (ou tira de contato) é também o preview dela (ADR 037).
  */
-function mediaMillOutputs({ name }: { readonly name: string }): SeededOutput[] {
+function mediaMillOutputs(
+  { name }: { readonly name: string },
+  parameters: Readonly<Record<string, unknown>> | null,
+): SeededOutput[] {
   const stem = name.replace(/\.[^.]*$/, "");
-  const thumbnail = `${stem}-10pct.jpg`;
-  return [
-    { name: `audio/${stem}.wav`, body: Buffer.from("RIFF") },
-    {
-      name: `thumbnails/${thumbnail}`,
+  const params = parameters ?? {};
+  const extractAudio = params["extract_audio"] !== false;
+  const audioFormat = typeof params["audio_format"] === "string" ? params["audio_format"] : "wav";
+  const audioExt = AUDIO_EXTENSIONS[audioFormat] ?? "wav";
+  const thumbnailCount =
+    typeof params["thumbnail_count"] === "number" ? params["thumbnail_count"] : 1;
+  const thumbnailFormat =
+    typeof params["thumbnail_format"] === "string" ? params["thumbnail_format"] : "jpeg";
+  const thumbExt = THUMBNAIL_EXTENSIONS[thumbnailFormat] ?? "jpg";
+  const contactSheet = params["contact_sheet"] === true;
+  const transcodeVideo = params["transcode_video"] === true;
+
+  const result: SeededOutput[] = [];
+  if (extractAudio) {
+    result.push({ name: `audio/${stem}.${audioExt}`, body: Buffer.from("RIFF") });
+  }
+  if (thumbnailCount > 0) {
+    const thumbFile = contactSheet
+      ? `${stem}-contact-sheet.${thumbExt}`
+      : `${stem}-10pct.${thumbExt}`;
+    const previewFile = contactSheet ? `${stem}-contact-sheet.jpg` : `${stem}-10pct.jpg`;
+    result.push({
+      name: `thumbnails/${thumbFile}`,
       body: THUMBNAIL_JPEG,
-      preview: { name: thumbnail, body: THUMBNAIL_JPEG, contentType: "image/jpeg" },
-    },
-  ];
+      preview: { name: previewFile, body: THUMBNAIL_JPEG, contentType: "image/jpeg" },
+    });
+  }
+  if (transcodeVideo) {
+    result.push({ name: `video/${stem}.webm`, body: Buffer.from("WEBM") });
+  }
+  return result;
 }
 
 /** Como o worker: itens pendentes enquanto roda; ao concluir, todos ok e o resumo. */

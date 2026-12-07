@@ -1239,6 +1239,85 @@ describe("Bancada: testar com arquivo de exemplo", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("ao carregar amostra com ?exemplo=1 em receita com presets, exibe aviso contextual e oculta ao clicar em Ocultar aviso", async () => {
+    const { fetchSample } = fakeSampleFetch({ body: "imagem" });
+    const { user } = await setup({ recipe: "image-forge", search: "?exemplo=1", fetchSample });
+
+    await waitUntilSent(1);
+
+    const notice = screen
+      .getAllByRole("status")
+      .find((region) => region.textContent.includes("Arquivo de exemplo carregado."));
+    expect(notice).toBeDefined();
+    if (notice === undefined) return;
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(/ajuste pronto/i);
+    expect(notice).toHaveTextContent(/Executar/);
+
+    const dismissButton = within(notice).getByRole("button", { name: "Ocultar aviso" });
+    const hidden = Array.from(dismissButton.querySelectorAll(".sr-only"));
+    expect(hidden.map((node) => node.textContent)).toEqual(["aviso"]);
+    const visible = Array.from(dismissButton.childNodes)
+      .filter((node) => !(node instanceof Element && node.classList.contains("sr-only")))
+      .map((node) => node.textContent)
+      .join("")
+      .trim();
+    expect(visible).toBe("Ocultar");
+
+    await user.click(dismissButton);
+    expect(screen.queryByText(/Arquivo de exemplo carregado\./)).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Parâmetros" })).toHaveFocus();
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it("ao clicar em Testar com arquivo de exemplo em receita sem presets, exibe aviso contextual e fecha ao remover todos os arquivos", async () => {
+    const { fetchSample } = fakeSampleFetch({ body: "nome\nAna\n" });
+    const { user } = await setup({ recipe: "csv-janitor", fetchSample });
+
+    await user.click(screen.getByRole("button", { name: "Testar com arquivo de exemplo" }));
+    await waitUntilSent(1);
+
+    const notice = screen
+      .getAllByRole("status")
+      .find((region) => region.textContent.includes("Arquivo de exemplo carregado."));
+    expect(notice).toBeDefined();
+    if (notice === undefined) return;
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(/Revise os parâmetros/i);
+
+    await user.click(screen.getByRole("button", { name: "Remover exemplo-clientes.csv" }));
+    await user.click(screen.getByRole("button", { name: "Remover" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "A bancada está vazia" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Arquivo de exemplo carregado\./)).toBeNull();
+  });
+
+  it("fecha o aviso contextual da amostra ao submeter a execução e não o exibe em upload manual", async () => {
+    const { user } = await setup({ recipe: "csv-janitor" });
+
+    await chooseFiles(user, ["manual.csv"]);
+    await waitUntilSent(1);
+    expect(screen.queryByText(/Arquivo de exemplo carregado\./)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Remover manual.csv" }));
+    await user.click(screen.getByRole("button", { name: "Remover" }));
+    await screen.findByRole("heading", { name: "A bancada está vazia" });
+
+    const { fetchSample } = fakeSampleFetch({ body: "nome\nAna\n" });
+    const withSample = await setup({ recipe: "image-forge", search: "?exemplo=1", fetchSample });
+    await waitUntilSent(1);
+    expect(withSample.container.textContent).toContain("Arquivo de exemplo carregado.");
+
+    await withSample.user.click(
+      within(withSample.container).getByRole("button", { name: "Executar" }),
+    );
+    await waitFor(() => {
+      expect(within(withSample.container).queryByText(/Arquivo de exemplo carregado\./)).toBeNull();
+    });
+  });
 });
 
 function liveRegionTexts(): readonly (string | null)[] {
