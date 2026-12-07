@@ -32,6 +32,7 @@ from goblinshift.catalog.image_forge_v2 import ImageForgeV2Parameters
 from goblinshift.catalog.image_forge_v3 import ImageForgeV3Parameters
 from goblinshift.catalog.media_mill_v1 import MediaMillV1Parameters
 from goblinshift.catalog.media_mill_v2 import MediaMillV2Parameters
+from goblinshift.catalog.media_mill_v3 import MediaMillV3Parameters
 from goblinshift.catalog.pdf_press_common import upload_references
 from goblinshift.catalog.pdf_press_v1 import PdfPressV1Parameters
 from goblinshift.catalog.pdf_press_v2 import PdfPressV2Parameters
@@ -409,7 +410,7 @@ DOWNLOADS_DETOX_V3 = RecipeVersion(
 
 _MEDIA_LIMITS = media_mill.Limits()
 
-# As duas versões publicam os mesmos limites; cada uma leva a própria cópia.
+# As versões v1 e v2 publicam os mesmos limites; a v3 acrescenta o teto de transcodificação VP9.
 _MEDIA_MILL_LIMITS: dict[str, int] = {
     "max_inputs": media_mill.MAX_INPUTS,
     "max_input_bytes": media_mill.MAX_INPUT_BYTES,
@@ -422,10 +423,16 @@ _MEDIA_MILL_LIMITS: dict[str, int] = {
     "max_audio_channels": _MEDIA_LIMITS.max_channels,
     "thumbnail_max_side_px": _MEDIA_LIMITS.thumbnail_max_side_px,
 }
+_MEDIA_MILL_V3_LIMITS: dict[str, int] = {
+    **_MEDIA_MILL_LIMITS,
+    "max_video_transcode_s": media_mill.MAX_TRANSCODE_DURATION_MS // 1000,
+}
 
-# Prazo de merge da v2 nesta onda (ADR 063/067): o Sunset da v1 sai em 2027-04-01.
+# Prazo de merge da v2/v3 (ADR 063/067 e ADR 078).
 MEDIA_MILL_V2_MERGE_DEADLINE = date(2026, 12, 31)
 MEDIA_MILL_V1_SUNSET = sunset_after_merge(MEDIA_MILL_V2_MERGE_DEADLINE)
+MEDIA_MILL_V3_MERGE_DEADLINE = date(2027, 1, 31)
+MEDIA_MILL_V2_SUNSET = sunset_after_merge(MEDIA_MILL_V3_MERGE_DEADLINE)
 
 # `max_input_bytes` sobe o teto por arquivo do comum para os 256 MiB de vídeo (1.7, ADR 036).
 MEDIA_MILL_V1 = RecipeVersion(
@@ -437,14 +444,70 @@ MEDIA_MILL_V1 = RecipeVersion(
     limits=dict(_MEDIA_MILL_LIMITS),
 )
 
-# ADR 063: superconjunto da v1 (áudio com perda e trecho), com os mesmos limites. A Bancada só
-# mostra a v2 e abre nela os parâmetros da v1; a v1 segue aceita pela API até o `sunset_at`.
+# ADR 063: superconjunto da v1 (áudio com perda e trecho), com os mesmos limites.
 MEDIA_MILL_V2 = RecipeVersion(
     recipe_id=media_mill.RECIPE_ID,
     version=media_mill.VERSION_2,
-    status=VersionStatus.CURRENT,
+    status=VersionStatus.DEPRECATED,
+    sunset_at=MEDIA_MILL_V2_SUNSET,
     parameters_model=MediaMillV2Parameters,
     limits=dict(_MEDIA_MILL_LIMITS),
+)
+
+_MEDIA_MILL_V3_PRESETS = (
+    SystemPreset(
+        "podcast-mp3-mono",
+        "Podcast MP3 mono",
+        {
+            "extract_audio": True,
+            "audio_format": "mp3",
+            "audio_bitrate_kbps": 128,
+            "audio_channels": "mono",
+            "normalize_loudness": True,
+            "thumbnail_count": 0,
+        },
+    ),
+    SystemPreset(
+        "storyboard-3x3-webp",
+        "Grade 3x3 WebP",
+        {
+            "extract_audio": False,
+            "thumbnail_count": 9,
+            "thumbnail_format": "webp",
+            "thumbnail_max_side_px": 640,
+            "contact_sheet": True,
+        },
+    ),
+    SystemPreset(
+        "clip-webm-720p",
+        "Clipe WebM 720p",
+        {
+            "extract_audio": False,
+            "thumbnail_count": 0,
+            "transcode_video": True,
+            "video_max_height": 720,
+            "video_quality": "balanced",
+        },
+    ),
+    SystemPreset(
+        "audio-lossless-flac",
+        "Áudio FLAC sem perdas",
+        {
+            "extract_audio": True,
+            "audio_format": "flac",
+            "thumbnail_count": 0,
+        },
+    ),
+)
+
+# ADR 078: superconjunto da v2 (miniaturas configuráveis, contact sheet, áudio v3 e WebM VP9).
+MEDIA_MILL_V3 = RecipeVersion(
+    recipe_id=media_mill.RECIPE_ID,
+    version=media_mill.VERSION_3,
+    status=VersionStatus.CURRENT,
+    parameters_model=MediaMillV3Parameters,
+    limits=dict(_MEDIA_MILL_V3_LIMITS),
+    system_presets=_MEDIA_MILL_V3_PRESETS,
 )
 
 # ADR 035. O teto do lote é imposto na aceitação, como no Detox; páginas e documentos só se
@@ -512,6 +575,7 @@ CATALOG = Catalog(
         PDF_PRESS_V3,
         MEDIA_MILL_V1,
         MEDIA_MILL_V2,
+        MEDIA_MILL_V3,
     ]
 )
 

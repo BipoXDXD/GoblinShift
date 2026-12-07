@@ -154,6 +154,29 @@ def test_csv_janitor_lista_v1_v2_deprecated_e_v3_atual() -> None:
     ]
 
 
+def test_media_mill_lista_v1_v2_deprecated_e_v3_atual_com_limites_e_presets() -> None:
+    body = catalog_response(CATALOG).model_dump(mode="json")
+
+    [recipe] = [recipe for recipe in body["recipes"] if recipe["recipe_id"] == "media-mill"]
+    assert [(v["version"], v["status"]) for v in recipe["versions"]] == [
+        (1, "deprecated"),
+        (2, "deprecated"),
+        (3, "current"),
+    ]
+    v3 = version_of(body, "media-mill", 3)
+    limits = v3["limits"]
+    presets = v3["system_presets"]
+    assert isinstance(limits, dict)
+    assert isinstance(presets, list)
+    assert limits["max_video_transcode_s"] == 60
+    assert [preset["key"] for preset in presets] == [
+        "podcast-mp3-mono",
+        "storyboard-3x3-webp",
+        "clip-webm-720p",
+        "audio-lossless-flac",
+    ]
+
+
 def test_receita_so_com_versoes_retiradas_nao_aparece() -> None:
     v1 = CSV_JANITOR_V1_CURRENT
     catalog = Catalog([replace(v1, status=VersionStatus.RETIRED)])
@@ -518,5 +541,27 @@ def test_post_runs_com_o_csv_janitor_v1_do_catalogo_real_traz_o_sunset(
 
     assert deprecated.status_code == 200, deprecated.text
     assert deprecated.headers["sunset"] == "Thu, 01 Apr 2027 00:00:00 GMT"
+    assert current.status_code == 200, current.text
+    assert "sunset" not in current.headers
+
+
+@pytest.mark.integration
+def test_post_runs_com_media_mill_v2_e_v3_do_catalogo_real(
+    client: TestClient, factory: sessionmaker[Session]
+) -> None:
+    issued = new_key(factory, new_user(factory))
+    payload = {"recipe_id": "media-mill", "recipe_version": 2, "parameters": {}}
+
+    deprecated = client.post(
+        "/api/v1/runs?validate_only=true", json=payload, headers=bearer(issued.token)
+    )
+    current = client.post(
+        "/api/v1/runs?validate_only=true",
+        json={**payload, "recipe_version": 3, "parameters": {"transcode_video": True}},
+        headers=bearer(issued.token),
+    )
+
+    assert deprecated.status_code == 200, deprecated.text
+    assert deprecated.headers["sunset"] == "Tue, 01 Jun 2027 00:00:00 GMT"
     assert current.status_code == 200, current.text
     assert "sunset" not in current.headers

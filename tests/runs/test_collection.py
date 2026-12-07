@@ -216,7 +216,7 @@ def test_saidas_em_grupos_permitidos_sao_coletadas_com_o_caminho(tmp_path: Path)
 
 
 @pytest.mark.parametrize(
-    "group", ["images", "thumbnails", "tables", "text", "archives", "documents"]
+    "group", ["images", "thumbnails", "tables", "text", "archives", "audio", "video", "documents"]
 )
 def test_cada_grupo_da_lista_fechada_e_aceito(tmp_path: Path, group: str) -> None:
     out = tmp_path / "out"
@@ -994,12 +994,15 @@ def test_previews_contam_no_teto_de_arquivos(tmp_path: Path) -> None:
 def test_notas_do_item_sao_coletadas_e_nao_viram_aviso(tmp_path: Path) -> None:
     out = tmp_path / "out"
     item = ok_item(0, "a.csv")
-    item["notices"] = ["IMAGE_P3_CONVERTED"]
+    item["notices"] = ["IMAGE_P3_CONVERTED", "MEDIA_AUDIO_ALREADY_MONO"]
     write_out(out, [item], {"a.csv": b"1"})
 
     collected = collect_outputs(out, recipe_id=RECIPE, input_count=1)
 
-    assert collected.report.items[0].notices == (ItemNoticeCode.IMAGE_P3_CONVERTED,)
+    assert collected.report.items[0].notices == (
+        ItemNoticeCode.IMAGE_P3_CONVERTED,
+        ItemNoticeCode.MEDIA_AUDIO_ALREADY_MONO,
+    )
     assert collected.report.outcome is PublishOutcome.SUCCEEDED
 
 

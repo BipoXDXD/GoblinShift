@@ -5517,6 +5517,277 @@
                           "parameters"
                         ],
                         "title": "media-mill v2"
+                      },
+                      {
+                        "properties": {
+                          "recipe_id": {
+                            "const": "media-mill"
+                          },
+                          "recipe_version": {
+                            "const": 3
+                          },
+                          "parameters": {
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "mp3"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        128,
+                                        160,
+                                        192,
+                                        256,
+                                        320
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "aac"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        96,
+                                        128,
+                                        160,
+                                        192,
+                                        256
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "opus"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        64,
+                                        96,
+                                        128,
+                                        160,
+                                        192
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "extract_audio": {
+                                "type": "boolean",
+                                "title": "Extract Audio",
+                                "default": true
+                              },
+                              "audio_format": {
+                                "type": "string",
+                                "enum": [
+                                  "wav",
+                                  "flac",
+                                  "mp3",
+                                  "aac",
+                                  "opus"
+                                ],
+                                "title": "AudioFormatV2",
+                                "default": "wav"
+                              },
+                              "audio_stream_index": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "maximum": 15.0,
+                                    "minimum": 0.0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Audio Stream Index"
+                              },
+                              "thumbnail_count": {
+                                "type": "integer",
+                                "enum": [
+                                  0,
+                                  1,
+                                  3,
+                                  6,
+                                  9
+                                ],
+                                "default": 1
+                              },
+                              "audio_bitrate_kbps": {
+                                "type": "integer",
+                                "enum": [
+                                  64,
+                                  96,
+                                  128,
+                                  160,
+                                  192,
+                                  256,
+                                  320
+                                ],
+                                "default": 192
+                              },
+                              "trim_start_ms": {
+                                "type": "integer",
+                                "maximum": 300000.0,
+                                "minimum": 0.0,
+                                "title": "Trim Start Ms",
+                                "default": 0
+                              },
+                              "trim_end_ms": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "maximum": 300000.0,
+                                    "minimum": 1.0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Trim End Ms"
+                              },
+                              "thumbnail_positions_pct": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "type": "integer",
+                                      "maximum": 100.0,
+                                      "minimum": 0.0
+                                    },
+                                    "type": "array",
+                                    "maxItems": 9,
+                                    "minItems": 1
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Thumbnail Positions Pct"
+                              },
+                              "thumbnail_format": {
+                                "type": "string",
+                                "enum": [
+                                  "jpeg",
+                                  "webp",
+                                  "png"
+                                ],
+                                "title": "ThumbnailFormat",
+                                "default": "jpeg"
+                              },
+                              "thumbnail_max_side_px": {
+                                "type": "integer",
+                                "enum": [
+                                  320,
+                                  640,
+                                  960,
+                                  1280
+                                ],
+                                "default": 640
+                              },
+                              "contact_sheet": {
+                                "type": "boolean",
+                                "title": "Contact Sheet",
+                                "default": false
+                              },
+                              "audio_channels": {
+                                "type": "string",
+                                "enum": [
+                                  "preserve",
+                                  "mono",
+                                  "stereo"
+                                ],
+                                "title": "AudioChannels",
+                                "default": "preserve"
+                              },
+                              "audio_sample_rate_hz": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "enum": [
+                                      44100,
+                                      48000
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "normalize_loudness": {
+                                "type": "boolean",
+                                "title": "Normalize Loudness",
+                                "default": false
+                              },
+                              "transcode_video": {
+                                "type": "boolean",
+                                "title": "Transcode Video",
+                                "default": false
+                              },
+                              "video_max_height": {
+                                "type": "integer",
+                                "enum": [
+                                  360,
+                                  480,
+                                  720
+                                ],
+                                "default": 720
+                              },
+                              "video_quality": {
+                                "type": "string",
+                                "enum": [
+                                  "compact",
+                                  "balanced",
+                                  "high"
+                                ],
+                                "title": "VideoQuality",
+                                "default": "balanced"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "type": "object",
+                            "title": "MediaMillV3Parameters"
+                          }
+                        },
+                        "type": "object",
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ],
+                        "title": "media-mill v3"
                       }
                     ]
                   }
@@ -7697,6 +7968,277 @@
                           "recipe_version",
                           "parameters"
                         ]
+                      },
+                      {
+                        "title": "media-mill v3",
+                        "type": "object",
+                        "properties": {
+                          "recipe_id": {
+                            "const": "media-mill"
+                          },
+                          "recipe_version": {
+                            "const": 3
+                          },
+                          "parameters": {
+                            "additionalProperties": false,
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "mp3"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        128,
+                                        160,
+                                        192,
+                                        256,
+                                        320
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "aac"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        96,
+                                        128,
+                                        160,
+                                        192,
+                                        256
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "opus"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        64,
+                                        96,
+                                        128,
+                                        160,
+                                        192
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "extract_audio": {
+                                "default": true,
+                                "title": "Extract Audio",
+                                "type": "boolean"
+                              },
+                              "audio_format": {
+                                "enum": [
+                                  "wav",
+                                  "flac",
+                                  "mp3",
+                                  "aac",
+                                  "opus"
+                                ],
+                                "title": "AudioFormatV2",
+                                "type": "string",
+                                "default": "wav"
+                              },
+                              "audio_stream_index": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 15,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Audio Stream Index"
+                              },
+                              "thumbnail_count": {
+                                "enum": [
+                                  0,
+                                  1,
+                                  3,
+                                  6,
+                                  9
+                                ],
+                                "type": "integer",
+                                "default": 1
+                              },
+                              "audio_bitrate_kbps": {
+                                "enum": [
+                                  64,
+                                  96,
+                                  128,
+                                  160,
+                                  192,
+                                  256,
+                                  320
+                                ],
+                                "type": "integer",
+                                "default": 192
+                              },
+                              "trim_start_ms": {
+                                "default": 0,
+                                "maximum": 300000,
+                                "minimum": 0,
+                                "title": "Trim Start Ms",
+                                "type": "integer"
+                              },
+                              "trim_end_ms": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 300000,
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Trim End Ms"
+                              },
+                              "thumbnail_positions_pct": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "maximum": 100,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "maxItems": 9,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Thumbnail Positions Pct"
+                              },
+                              "thumbnail_format": {
+                                "enum": [
+                                  "jpeg",
+                                  "webp",
+                                  "png"
+                                ],
+                                "title": "ThumbnailFormat",
+                                "type": "string",
+                                "default": "jpeg"
+                              },
+                              "thumbnail_max_side_px": {
+                                "enum": [
+                                  320,
+                                  640,
+                                  960,
+                                  1280
+                                ],
+                                "type": "integer",
+                                "default": 640
+                              },
+                              "contact_sheet": {
+                                "default": false,
+                                "title": "Contact Sheet",
+                                "type": "boolean"
+                              },
+                              "audio_channels": {
+                                "enum": [
+                                  "preserve",
+                                  "mono",
+                                  "stereo"
+                                ],
+                                "title": "AudioChannels",
+                                "type": "string",
+                                "default": "preserve"
+                              },
+                              "audio_sample_rate_hz": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      44100,
+                                      48000
+                                    ],
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "normalize_loudness": {
+                                "default": false,
+                                "title": "Normalize Loudness",
+                                "type": "boolean"
+                              },
+                              "transcode_video": {
+                                "default": false,
+                                "title": "Transcode Video",
+                                "type": "boolean"
+                              },
+                              "video_max_height": {
+                                "enum": [
+                                  360,
+                                  480,
+                                  720
+                                ],
+                                "type": "integer",
+                                "default": 720
+                              },
+                              "video_quality": {
+                                "enum": [
+                                  "compact",
+                                  "balanced",
+                                  "high"
+                                ],
+                                "title": "VideoQuality",
+                                "type": "string",
+                                "default": "balanced"
+                              }
+                            },
+                            "title": "MediaMillV3Parameters",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ]
                       }
                     ]
                   }
@@ -9732,6 +10274,277 @@
                               }
                             },
                             "title": "MediaMillV2Parameters",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "recipe_id",
+                          "recipe_version",
+                          "parameters"
+                        ]
+                      },
+                      {
+                        "title": "media-mill v3",
+                        "type": "object",
+                        "properties": {
+                          "recipe_id": {
+                            "const": "media-mill"
+                          },
+                          "recipe_version": {
+                            "const": 3
+                          },
+                          "parameters": {
+                            "additionalProperties": false,
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "mp3"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        128,
+                                        160,
+                                        192,
+                                        256,
+                                        320
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "aac"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        96,
+                                        128,
+                                        160,
+                                        192,
+                                        256
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "audio_format": {
+                                      "const": "opus"
+                                    }
+                                  },
+                                  "required": [
+                                    "audio_format"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "audio_bitrate_kbps": {
+                                      "enum": [
+                                        64,
+                                        96,
+                                        128,
+                                        160,
+                                        192
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "extract_audio": {
+                                "default": true,
+                                "title": "Extract Audio",
+                                "type": "boolean"
+                              },
+                              "audio_format": {
+                                "enum": [
+                                  "wav",
+                                  "flac",
+                                  "mp3",
+                                  "aac",
+                                  "opus"
+                                ],
+                                "title": "AudioFormatV2",
+                                "type": "string",
+                                "default": "wav"
+                              },
+                              "audio_stream_index": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 15,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Audio Stream Index"
+                              },
+                              "thumbnail_count": {
+                                "enum": [
+                                  0,
+                                  1,
+                                  3,
+                                  6,
+                                  9
+                                ],
+                                "type": "integer",
+                                "default": 1
+                              },
+                              "audio_bitrate_kbps": {
+                                "enum": [
+                                  64,
+                                  96,
+                                  128,
+                                  160,
+                                  192,
+                                  256,
+                                  320
+                                ],
+                                "type": "integer",
+                                "default": 192
+                              },
+                              "trim_start_ms": {
+                                "default": 0,
+                                "maximum": 300000,
+                                "minimum": 0,
+                                "title": "Trim Start Ms",
+                                "type": "integer"
+                              },
+                              "trim_end_ms": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 300000,
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Trim End Ms"
+                              },
+                              "thumbnail_positions_pct": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "maximum": 100,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "maxItems": 9,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Thumbnail Positions Pct"
+                              },
+                              "thumbnail_format": {
+                                "enum": [
+                                  "jpeg",
+                                  "webp",
+                                  "png"
+                                ],
+                                "title": "ThumbnailFormat",
+                                "type": "string",
+                                "default": "jpeg"
+                              },
+                              "thumbnail_max_side_px": {
+                                "enum": [
+                                  320,
+                                  640,
+                                  960,
+                                  1280
+                                ],
+                                "type": "integer",
+                                "default": 640
+                              },
+                              "contact_sheet": {
+                                "default": false,
+                                "title": "Contact Sheet",
+                                "type": "boolean"
+                              },
+                              "audio_channels": {
+                                "enum": [
+                                  "preserve",
+                                  "mono",
+                                  "stereo"
+                                ],
+                                "title": "AudioChannels",
+                                "type": "string",
+                                "default": "preserve"
+                              },
+                              "audio_sample_rate_hz": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      44100,
+                                      48000
+                                    ],
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "normalize_loudness": {
+                                "default": false,
+                                "title": "Normalize Loudness",
+                                "type": "boolean"
+                              },
+                              "transcode_video": {
+                                "default": false,
+                                "title": "Transcode Video",
+                                "type": "boolean"
+                              },
+                              "video_max_height": {
+                                "enum": [
+                                  360,
+                                  480,
+                                  720
+                                ],
+                                "type": "integer",
+                                "default": 720
+                              },
+                              "video_quality": {
+                                "enum": [
+                                  "compact",
+                                  "balanced",
+                                  "high"
+                                ],
+                                "title": "VideoQuality",
+                                "type": "string",
+                                "default": "balanced"
+                              }
+                            },
+                            "title": "MediaMillV3Parameters",
                             "type": "object"
                           }
                         },
@@ -12226,7 +13039,8 @@
         "enum": [
           "IMAGE_P3_CONVERTED",
           "AUDIO_RESAMPLED",
-          "MEDIA_TRIM_CLAMPED"
+          "MEDIA_TRIM_CLAMPED",
+          "MEDIA_AUDIO_ALREADY_MONO"
         ],
         "title": "ItemNoticeCode",
         "description": "Fatos sobre o item que a interface mostra, mas que não são aviso (A2: não mudam o estado\npara `succeeded_with_warnings`). Lista fechada: vão para o banco e para a API."
@@ -12243,7 +13057,8 @@
           "MEDIA_TOO_LARGE",
           "AUDIO_LIMIT_EXCEEDED",
           "AUDIO_STREAM_NOT_FOUND",
-          "TRIM_OUT_OF_RANGE"
+          "TRIM_OUT_OF_RANGE",
+          "VIDEO_TRANSCODE_TOO_LONG"
         ],
         "title": "ItemRejectionCode",
         "description": "Códigos de rejeição por item do catálogo de 1.6: lista fechada.\n\nCada receita usa um subconjunto. A coleta do worker recusa no `report.json` qualquer outro\ncódigo, porque o relatório vem do sandbox e o código vai para o banco e para a API."
