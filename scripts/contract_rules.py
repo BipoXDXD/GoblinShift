@@ -21,6 +21,7 @@ from goblinshift.files.limits import max_file_bytes_for
 
 _OK = 200
 _BAD_REQUEST = 400
+_CONFLICT = 409
 _GONE = 410
 _CONTENT_TOO_LARGE = 413
 _UNPROCESSABLE = 422
@@ -169,6 +170,16 @@ def _only_preset_run_domain_errors(rejection: Rejection) -> bool:
     )
 
 
+def _is_empty_webhook_patch(rejection: Rejection) -> bool:
+    """`PATCH /webhooks/{id}` exige ao menos `enabled` ou `events` não nulos."""
+    if not isinstance(rejection.body, dict):
+        return False
+    has_update = (
+        rejection.body.get("enabled") is not None or rejection.body.get("events") is not None
+    )
+    return not has_update and rejection.field_errors() == {("body", "value_error")}
+
+
 _ANY_OPERATION = "*"
 
 _RULES = (
@@ -290,6 +301,28 @@ _RULES = (
     ),
     # Nos testes com estado, o upload já falhou (conteúdo de tamanho errado) ou foi excluído.
     _Rule("PUT /api/v1/uploads/{upload_id}/content", _GONE, "GONE", lambda _rejection: True),
+    # Webhooks: política anti-SSRF/URL HTTPS na porta 443, limites/replay de idempotência, patch
+    # vazio (nem `enabled` nem `events`) e ping de teste em endpoint pausado dependem do domínio ou
+    # do estado do recurso.
+    _Rule(
+        "POST /api/v1/webhooks",
+        _UNPROCESSABLE,
+        "VALIDATION_FAILED",
+        _only_errors(("body.url", _DOMAIN_ERROR)),
+    ),
+    _Rule("POST /api/v1/webhooks", _CONFLICT, "STATE_CONFLICT", lambda _rejection: True),
+    _Rule(
+        "PATCH /api/v1/webhooks/{webhook_id}",
+        _UNPROCESSABLE,
+        "VALIDATION_FAILED",
+        _is_empty_webhook_patch,
+    ),
+    _Rule(
+        "POST /api/v1/webhooks/{webhook_id}/test",
+        _CONFLICT,
+        "STATE_CONFLICT",
+        lambda _rejection: True,
+    ),
 )
 
 

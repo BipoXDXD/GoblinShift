@@ -24,6 +24,7 @@ from goblinshift.platform.db import unit_of_work
 from goblinshift.presets import create_preset, parse_draft
 from goblinshift.presets.tables import preset
 from goblinshift.runs.tables import run, run_output
+from goblinshift.webhooks.tables import webhook_endpoint
 from tests.api.files_support import OCTET_STREAM, publish, storage_of
 from tests.identity.support import new_key
 from tests.runs.support import insert_finished_run
@@ -119,12 +120,28 @@ def _run_and_outputs(session: Session, run_id: UUID) -> object:
     return _row(run)(session, run_id), [dict(row._mapping) for row in outputs]
 
 
+def _webhook(app: FastAPI, owner: UUID) -> UUID:
+    from goblinshift.webhooks.store import WebhookEvent, create_endpoint
+
+    with unit_of_work(_factory(app)) as session:
+        created = create_endpoint(
+            session,
+            owner_id=owner,
+            url="https://hooks.example.com/events",
+            events=[WebhookEvent.RUN_SUCCEEDED],
+            encryption_key=app.state.settings.webhook_encryption_key(),
+            now=datetime.now(UTC),
+        )
+    return created.endpoint.id
+
+
 OWNED_RESOURCES: dict[str, OwnedResource] = {
     "key_id": OwnedResource(_api_key, _row(api_key)),
     "upload_id": OwnedResource(_pending_upload, _row(upload)),
     "artifact_id": OwnedResource(_output_with_preview, _row(artifact)),
     "preset_id": OwnedResource(_preset, _row(preset)),
     "run_id": OwnedResource(_queued_run, _row(run)),
+    "webhook_id": OwnedResource(_webhook, _row(webhook_endpoint)),
 }
 
 ROUTE_RESOURCES: dict[tuple[str, str], OwnedResource] = {
@@ -164,4 +181,5 @@ ROUTE_REQUESTS: dict[tuple[str, str], Callable[[], dict[str, Any]]] = {
         "json": {},
         "headers": {"Idempotency-Key": str(uuid4())},
     },
+    ("PATCH", f"{API}/webhooks/{{webhook_id}}"): lambda: {"json": {"enabled": False}},
 }
