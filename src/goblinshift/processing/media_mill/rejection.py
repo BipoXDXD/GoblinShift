@@ -14,6 +14,8 @@ class RejectionCode(StrEnum):
     AUDIO_STREAM_NOT_FOUND = "AUDIO_STREAM_NOT_FOUND"
     # v2: o trecho pedido começa no fim do vídeo (ou da faixa de áudio) ou depois dele.
     TRIM_OUT_OF_RANGE = "TRIM_OUT_OF_RANGE"
+    # v3: transcodificação WebM VP9 em vídeo ou trecho com mais de 60 s.
+    VIDEO_TRANSCODE_TOO_LONG = "VIDEO_TRANSCODE_TOO_LONG"
 
 
 class MediaRejected(Exception):  # noqa: N818 - é um desfecho do item, não um defeito

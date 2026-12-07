@@ -208,6 +208,9 @@ CLIPS: dict[str, Clip] = {
     "mp4_301s": Clip(
         inputs=(video_source(size="64x64", rate=1, duration=301),), output=(*H264, *MP4)
     ),
+    "mp4_65s": Clip(
+        inputs=(video_source(size="64x64", rate=1, duration=65),), output=(*H264, *MP4)
+    ),
     "mp4_anamorphic": Clip(inputs=(video_source(),), output=(*H264, "-vf", "setsar=4/3", *MP4)),
 }
 

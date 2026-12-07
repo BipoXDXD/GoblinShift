@@ -29,9 +29,9 @@ _REGULAR_FILE_0644 = (stat.S_IFREG | 0o644) << 16
 _UNIX = 3  # "create_system" do ZIP: atributos externos no formato Unix
 # Formatos que já chegam comprimidos: DEFLATE só gastaria CPU. O WAV do Media Mill é PCM cru e
 # continua com DEFLATE; o FLAC já é compressão sem perdas (ADR 036). O WebP vem do Image Forge v2;
-# MP3, AAC (.m4a) e Opus vêm do Media Mill v2 (ADR 063).
+# MP3, AAC (.m4a) e Opus vêm do Media Mill v2 (ADR 063); WebM vem do Media Mill v3 (ADR 078).
 _STORED_SUFFIXES = frozenset(
-    {".jpg", ".jpeg", ".png", ".webp", ".avif", ".zip", ".flac", ".mp3", ".m4a", ".opus"}
+    {".jpg", ".jpeg", ".png", ".webp", ".avif", ".zip", ".flac", ".mp3", ".m4a", ".opus", ".webm"}
 )
 
 
