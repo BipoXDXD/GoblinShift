@@ -45,3 +45,7 @@ deploy/load/results/
 
 # Artefatos OCI de publicação; não são imagens locais nem código-fonte.
 .docker-artifacts/
+
+# Instruções locais do agente (nunca entram no repositório público).
+AGENTS.md
+GEMINI.md
