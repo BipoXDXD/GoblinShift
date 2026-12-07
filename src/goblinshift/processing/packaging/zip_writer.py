@@ -31,7 +31,7 @@ _UNIX = 3  # "create_system" do ZIP: atributos externos no formato Unix
 # continua com DEFLATE; o FLAC já é compressão sem perdas (ADR 036). O WebP vem do Image Forge v2;
 # MP3, AAC (.m4a) e Opus vêm do Media Mill v2 (ADR 063).
 _STORED_SUFFIXES = frozenset(
-    {".jpg", ".jpeg", ".png", ".webp", ".zip", ".flac", ".mp3", ".m4a", ".opus"}
+    {".jpg", ".jpeg", ".png", ".webp", ".avif", ".zip", ".flac", ".mp3", ".m4a", ".opus"}
 )
 
 

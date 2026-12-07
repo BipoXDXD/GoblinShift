@@ -30,6 +30,8 @@ class ImageFormat(StrEnum):
     # Só pelo Image Forge v2: WebP entra e sai; GIF (estático) só entra.
     WEBP = "webp"
     GIF = "gif"
+    # Image Forge v3: saída AVIF.
+    AVIF = "avif"
 
 
 class AudioCodec(StrEnum):

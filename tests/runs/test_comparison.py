@@ -238,7 +238,7 @@ def test_detox_e_receita_desconhecida_nao_tem_comparacao(recipe_id: str) -> None
         ("width_after", "800"),
         ("width_after", None),
         ("format_before", "a.jpg"),
-        ("format_after", "avif"),
+        ("format_after", "heic"),
         ("format_after", 1),
         ("bytes_before", 1.5),
         ("bytes_before", -1),
@@ -388,6 +388,18 @@ def test_comparacao_da_v2_aceita_webp_e_gif() -> None:
     assert (comparison.format_before, comparison.format_after) == (
         ImageFormat.GIF,
         ImageFormat.WEBP,
+    )
+
+
+def test_comparacao_da_v3_aceita_avif() -> None:
+    details = IMAGE_DETAILS | {"format_before": "png", "format_after": "avif"}
+
+    comparison = comparison_from_report("image-forge", {}, details)
+
+    assert isinstance(comparison, ImageComparison)
+    assert (comparison.format_before, comparison.format_after) == (
+        ImageFormat.PNG,
+        ImageFormat.AVIF,
     )
 
 
