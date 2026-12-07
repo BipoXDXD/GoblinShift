@@ -2,10 +2,16 @@
 
 import http.client
 import json
+import math
 import os
 import re
 import time
 from typing import Any
+
+API_MAX_ATTEMPTS = 3
+API_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+API_RETRY_BASE_SECONDS = 1.0
+API_MAX_RETRY_AFTER_SECONDS = 10.0
 
 REPOSITORIES = {
     "duora": "BipoXDXD/duora",
@@ -81,25 +87,45 @@ def validate(run: Any, jobs: Any, project: Any, commit: Any) -> Any:
     return commit
 
 
-def api(path: Any) -> Any:
-    connection = http.client.HTTPSConnection("api.github.com", timeout=30)
+def _retry_delay(attempt: int, retry_after: str | None) -> float:
+    default_delay = float(API_RETRY_BASE_SECONDS * (2**attempt))
+    if retry_after is None:
+        return default_delay
     try:
-        connection.request(
-            "GET",
-            "/" + path,
-            headers={
-                "Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "coolify-release-gate",
-            },
-        )
-        response = connection.getresponse()
-        body = response.read()
-        if response.status != 200:
-            raise ValueError("GitHub gate API request failed")
-        return json.loads(body)
-    finally:
-        connection.close()
+        parsed = float(retry_after.strip())
+    except ValueError:
+        return default_delay
+    if not math.isfinite(parsed) or parsed < 0:
+        return default_delay
+    return min(parsed, API_MAX_RETRY_AFTER_SECONDS)
+
+
+def api(path: Any) -> Any:
+    headers = {
+        "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "coolify-release-gate",
+    }
+    for attempt in range(API_MAX_ATTEMPTS):
+        connection = http.client.HTTPSConnection("api.github.com", timeout=30)
+        delay: float | None = None
+        try:
+            connection.request("GET", "/" + path, headers=headers)
+            response = connection.getresponse()
+            body = response.read()
+            if response.status == 200:
+                return json.loads(body)
+            if response.status not in API_RETRY_STATUSES or attempt + 1 >= API_MAX_ATTEMPTS:
+                raise ValueError(f"GitHub gate API request failed (HTTP {response.status})")
+            delay = _retry_delay(attempt, response.getheader("Retry-After"))
+        except (http.client.HTTPException, OSError) as exc:
+            if attempt + 1 >= API_MAX_ATTEMPTS:
+                raise ValueError(f"GitHub gate API request failed ({type(exc).__name__})") from exc
+            delay = _retry_delay(attempt, None)
+        finally:
+            connection.close()
+        time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def current_main(repository: str, commit: str) -> bool:
