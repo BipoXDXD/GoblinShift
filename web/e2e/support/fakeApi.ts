@@ -21,6 +21,7 @@ import {
   FakeAccount,
   fulfillProblem as fulfillRefusal,
   isRefusal,
+  type Principal,
   type SessionOptions,
 } from "./fakeAccount";
 import { RESULTS_LEFT_MS, RESULTS_URGENT_LEFT_MS, resultsExpiresAt } from "./resultsExpiry";
@@ -52,6 +53,43 @@ const reuseArtifactSchema = z
     filename: z.string().min(1).optional(),
   })
   .strict();
+
+const webhookEventSchema = z.enum(["run.succeeded", "run.failed", "run.canceled"]);
+const createWebhookSchema = z
+  .object({
+    url: z.string().min(10).max(512),
+    events: z.array(webhookEventSchema).min(1).max(3),
+  })
+  .strict();
+const patchWebhookSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    events: z.array(webhookEventSchema).min(1).max(3).optional(),
+  })
+  .strict();
+
+interface FakeWebhookDelivery {
+  readonly id: string;
+  readonly event_type: string;
+  readonly status: "pending" | "delivered" | "failed" | "canceled";
+  readonly attempt_count: number;
+  readonly http_status: number | null;
+  readonly error_code: string | null;
+  readonly latency_ms: number | null;
+  readonly run_id: string | null;
+  readonly created_at: string;
+  readonly delivered_at: string | null;
+}
+
+interface FakeWebhookEndpoint {
+  readonly id: string;
+  readonly url: string;
+  events: readonly z.infer<typeof webhookEventSchema>[];
+  enabled: boolean;
+  secret_prefix: string;
+  readonly created_at: string;
+  last_delivery: FakeWebhookDelivery | null;
+}
 
 // GET /runs: os parâmetros que a interface manda, com os limites da spec (1 a 100 por página).
 const runListQuerySchema = z
@@ -114,6 +152,8 @@ export interface FakeApi {
   expireResultsSoon(runId: string): void;
   /** Sessão, termos e chaves da conta (fakeAccount.ts). */
   readonly account: FakeAccount;
+  /** Segredos de webhook emitidos pela API falsa, para checar ausência de vazamento. */
+  readonly issuedWebhookSecrets: readonly string[];
   /**
    * Entra com sessão no contexto, como depois do callback do login: com a sessão, a chave do
    * processo de teste deixa de ir (support/apiKey.ts).
@@ -207,7 +247,7 @@ export async function installFakeApi(
       return;
     }
     if (!(await account.handle(route, principal, template))) {
-      await state.handle(route, request);
+      await state.handle(route, request, principal);
     }
   });
   await context.route("**/auth/**", async (route) => {
@@ -227,6 +267,7 @@ export async function installFakeApi(
     expireResults: (runId) => state.runsWithExpiredOutputs.add(runId),
     expireResultsSoon: (runId) => state.runsExpiringSoon.add(runId),
     account,
+    issuedWebhookSecrets: state.issuedWebhookSecrets,
     signIn: (options) => account.signIn(new URL(E2E.baseUrl).origin, options),
   };
 }
@@ -251,6 +292,11 @@ class FakeState {
   readonly presets = new Map<string, Preset>();
   readonly deletedUploads: string[] = [];
   readonly unhandled: string[] = [];
+  readonly webhooks = new Map<
+    string,
+    { endpoint: FakeWebhookEndpoint; deliveries: FakeWebhookDelivery[] }
+  >();
+  readonly issuedWebhookSecrets: string[] = [];
   /** Preview publicado, pelo id da saída de origem. */
   readonly previews = new Map<string, SeededPreview>();
   /** Preview da entrada (antes), pelo id da saída de origem. */
@@ -271,13 +317,15 @@ class FakeState {
     this.#artifactsDir = artifactsDir;
   }
 
-  async handle(route: Route, request: Request): Promise<void> {
+  async handle(route: Route, request: Request, principal: Principal): Promise<void> {
     const path = new URL(request.url()).pathname.slice(API_PREFIX.length);
     const method = request.method();
     const segments = path.split("/").filter((segment) => segment !== "");
     const [resource, id, action] = segments;
 
-    if (method === "GET" && path === "/catalog") {
+    if (resource === "webhooks") {
+      await this.handleWebhooks(route, request, principal);
+    } else if (method === "GET" && path === "/catalog") {
       await fulfillJson(route, CATALOG_BODY, { status: 200, headers: { ETag: '"catalogo-e2e"' } });
     } else if (method === "POST" && path === "/uploads") {
       await this.createUploads(route, request);
@@ -799,6 +847,120 @@ class FakeState {
       expires_at: LATER,
     };
     await fulfillJson(route, details, { status: 201 });
+  }
+
+  private async handleWebhooks(
+    route: Route,
+    request: Request,
+    principal: Principal,
+  ): Promise<void> {
+    if (principal?.via !== "session") {
+      await fulfillProblem(route, "FORBIDDEN", { status: 403 });
+      return;
+    }
+    const path = new URL(request.url()).pathname.slice(API_PREFIX.length);
+    const [, id, action] = path.split("/").filter((segment) => segment !== "");
+    const method = request.method();
+    if (id === undefined) {
+      if (method === "GET") {
+        const data = [...this.webhooks.values()].map((item) => item.endpoint);
+        await fulfillJson(route, { data }, { status: 200 });
+        return;
+      }
+      if (method === "POST") {
+        const parsed = createWebhookSchema.safeParse(request.postDataJSON());
+        if (!parsed.success || !parsed.data.url.startsWith("https://")) {
+          await fulfillProblem(route, "VALIDATION_FAILED", { status: 422 });
+          return;
+        }
+        const webhookId = randomUUID();
+        const prefix = `whsec_${webhookId.slice(0, 6)}`;
+        const signingSecret = `${prefix}.CANARY-${randomUUID()}`;
+        this.issuedWebhookSecrets.push(signingSecret);
+        const endpoint: FakeWebhookEndpoint = {
+          id: webhookId,
+          url: parsed.data.url,
+          events: parsed.data.events,
+          enabled: true,
+          secret_prefix: prefix,
+          created_at: new Date().toISOString(),
+          last_delivery: null,
+        };
+        this.webhooks.set(webhookId, { endpoint, deliveries: [] });
+        await fulfillJson(
+          route,
+          { ...endpoint, signing_secret: signingSecret },
+          { status: 201, headers: { "Cache-Control": "no-store" } },
+        );
+        return;
+      }
+    }
+
+    if (id !== undefined) {
+      const stored = this.webhooks.get(id);
+      if (stored === undefined) {
+        await fulfillProblem(route, "NOT_FOUND", { status: 404 });
+        return;
+      }
+      if (action === undefined && method === "PATCH") {
+        const parsed = patchWebhookSchema.safeParse(request.postDataJSON());
+        if (!parsed.success) {
+          await fulfillProblem(route, "VALIDATION_FAILED", { status: 422 });
+          return;
+        }
+        if (parsed.data.enabled !== undefined) {
+          stored.endpoint.enabled = parsed.data.enabled;
+        }
+        if (parsed.data.events !== undefined) {
+          stored.endpoint.events = parsed.data.events;
+        }
+        await fulfillJson(route, stored.endpoint, { status: 200 });
+        return;
+      }
+      if (action === undefined && method === "DELETE") {
+        this.webhooks.delete(id);
+        await route.fulfill({ status: 204 });
+        return;
+      }
+      if (action === "rotate-secret" && method === "POST") {
+        const newPrefix = `whsec_${randomUUID().slice(0, 6)}`;
+        const signingSecret = `${newPrefix}.CANARY-${randomUUID()}`;
+        this.issuedWebhookSecrets.push(signingSecret);
+        stored.endpoint.secret_prefix = newPrefix;
+        await fulfillJson(
+          route,
+          { id, secret_prefix: newPrefix, signing_secret: signingSecret },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+        return;
+      }
+      if (action === "test" && method === "POST") {
+        const nowIso = new Date().toISOString();
+        const delivery: FakeWebhookDelivery = {
+          id: randomUUID(),
+          event_type: "webhook.test",
+          status: "delivered",
+          attempt_count: 1,
+          http_status: 200,
+          error_code: null,
+          latency_ms: 48,
+          run_id: null,
+          created_at: nowIso,
+          delivered_at: nowIso,
+        };
+        stored.endpoint.last_delivery = delivery;
+        stored.deliveries.unshift(delivery);
+        await fulfillJson(route, delivery, { status: 202 });
+        return;
+      }
+      if (action === "deliveries" && method === "GET") {
+        await fulfillJson(route, { data: stored.deliveries }, { status: 200 });
+        return;
+      }
+    }
+
+    this.unhandled.push(`${method} /webhooks${id ? `/${id}` : ""}${action ? `/${action}` : ""}`);
+    await fulfillProblem(route, "NOT_FOUND", { status: 404 });
   }
 }
 
