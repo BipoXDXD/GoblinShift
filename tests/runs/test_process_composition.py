@@ -210,7 +210,7 @@ def test_manutencao_abre_e_fecha_na_ordem_de_sempre(
         trend: object = None,
     ) -> None:
         events.add("volta")
-        assert [name for name, _cycle in cycles] == ["execuções", "contas"]
+        assert [name for name, _cycle in cycles] == ["execuções", "contas", "webhooks"]
         assert should_stop() is False
         shutdown.request()
 

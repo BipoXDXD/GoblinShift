@@ -8,6 +8,8 @@ from openobserve.catalog import EDGE_STREAM, SLOS
 from openobserve.dashboards import Dashboard, dashboards
 from openobserve.provision import LOG_COLUMNS, TRACE_COLUMNS
 
+pytestmark = pytest.mark.host_python
+
 PREFIX = "gs-"
 STANDARD_TRACE_COLUMNS = {"_timestamp", "operation_name"}
 STANDARD_LOG_COLUMNS = {"_timestamp"}

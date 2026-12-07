@@ -288,6 +288,7 @@ def test_serve_sonda_a_imagem_mesmo_com_o_banco_fora(
 
     assert ctl.calls == [("image", IMAGE)]
     # O ciclo de execuções registra a falha de banco por passo (logger
-    # `goblinshift.runs.maintenance`) e não levanta; só o de contas cai inteiro. A sonda roda igual.
+    # `goblinshift.runs.maintenance`) e não levanta; os ciclos de contas e webhooks caem inteiros.
+    # A sonda roda igual.
     failed = [r.getMessage() for r in probe_records(caplog)]
-    assert failed == ["ciclo de manutenção falhou"]
+    assert failed == ["ciclo de manutenção falhou", "ciclo de manutenção falhou"]
