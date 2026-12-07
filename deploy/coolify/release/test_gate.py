@@ -1,5 +1,7 @@
+import http.client
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -224,6 +226,144 @@ class SupersededReleaseTests(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             gate.main()
+
+
+class _FakeResponse:
+    def __init__(
+        self,
+        status: int,
+        body: bytes = b"{}",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.status = status
+        self._body = body
+        self._headers = {k.lower(): v for k, v in (headers or {}).items()}
+
+    def read(self) -> bytes:
+        return self._body
+
+    def getheader(self, name: str, default: str | None = None) -> str | None:
+        return self._headers.get(name.lower(), default)
+
+
+class _FakeConnection:
+    def __init__(self, outcome: _FakeResponse | BaseException) -> None:
+        self._outcome = outcome
+        self.closed = False
+
+    def request(self, method: str, url: str, headers: dict[str, str] | None = None) -> None:
+        if isinstance(self._outcome, BaseException):
+            raise self._outcome
+
+    def getresponse(self) -> _FakeResponse:
+        if isinstance(self._outcome, BaseException):
+            raise self._outcome
+        return self._outcome
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class GateApiRetryTests(unittest.TestCase):
+    FAKE_GH_CREDENTIAL = "fixture-gh-credential-do-not-leak"
+
+    def test_api_retries_transient_502_then_succeeds(self) -> None:
+        conns = [
+            _FakeConnection(_FakeResponse(502, b"Bad Gateway")),
+            _FakeConnection(_FakeResponse(200, b'{"ok": true}')),
+        ]
+        with (
+            patch.dict(os.environ, {"GH_TOKEN": self.FAKE_GH_CREDENTIAL}, clear=True),
+            patch.object(http.client, "HTTPSConnection", side_effect=conns) as conn_cls,
+            patch.object(time, "sleep") as sleep,
+        ):
+            result = gate.api("repos/BipoXDXD/GoblinShift/commits/main")
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(conn_cls.call_count, 2)
+        self.assertTrue(all(c.closed for c in conns))
+        sleep.assert_called_once_with(1.0)
+
+    def test_api_retries_connection_timeout_and_remote_disconnected_then_succeeds(self) -> None:
+        for exc in (TimeoutError("timed out"), http.client.RemoteDisconnected("closed")):
+            conns = [
+                _FakeConnection(exc),
+                _FakeConnection(_FakeResponse(200, b'{"sha": "abc"}')),
+            ]
+            with (
+                self.subTest(exc=type(exc).__name__),
+                patch.dict(os.environ, {"GH_TOKEN": self.FAKE_GH_CREDENTIAL}, clear=True),
+                patch.object(http.client, "HTTPSConnection", side_effect=conns) as conn_cls,
+                patch.object(time, "sleep") as sleep,
+            ):
+                result = gate.api("repos/BipoXDXD/GoblinShift/commits/main")
+            self.assertEqual(result, {"sha": "abc"})
+            self.assertEqual(conn_cls.call_count, 2)
+            self.assertTrue(all(c.closed for c in conns))
+            sleep.assert_called_once_with(1.0)
+
+    def test_api_respects_capped_retry_after_and_falls_back_when_invalid_on_429(self) -> None:
+        capped_conns = [
+            _FakeConnection(_FakeResponse(429, b"rate limited", {"Retry-After": "999"})),
+            _FakeConnection(_FakeResponse(200, b'{"ok": 1}')),
+        ]
+        with (
+            patch.dict(os.environ, {"GH_TOKEN": self.FAKE_GH_CREDENTIAL}, clear=True),
+            patch.object(http.client, "HTTPSConnection", side_effect=capped_conns),
+            patch.object(time, "sleep") as sleep,
+        ):
+            result = gate.api("repos/BipoXDXD/GoblinShift/commits/main")
+        self.assertEqual(result, {"ok": 1})
+        self.assertEqual(sleep.call_count, 1)
+        self.assertLessEqual(sleep.call_args.args[0], 10.0)
+        self.assertEqual(sleep.call_args.args[0], 10.0)
+
+        fallback_conns = [
+            _FakeConnection(_FakeResponse(429, b"rate limited", {"Retry-After": "invalid"})),
+            _FakeConnection(_FakeResponse(200, b'{"ok": 2}')),
+        ]
+        with (
+            patch.dict(os.environ, {"GH_TOKEN": self.FAKE_GH_CREDENTIAL}, clear=True),
+            patch.object(http.client, "HTTPSConnection", side_effect=fallback_conns),
+            patch.object(time, "sleep") as sleep,
+        ):
+            result = gate.api("repos/BipoXDXD/GoblinShift/commits/main")
+        self.assertEqual(result, {"ok": 2})
+        sleep.assert_called_once_with(1.0)
+
+    def test_api_raises_after_max_attempts_on_persistent_502_without_token_leak(self) -> None:
+        conns = [
+            _FakeConnection(_FakeResponse(502, b"bad gateway")),
+            _FakeConnection(_FakeResponse(502, b"bad gateway")),
+            _FakeConnection(_FakeResponse(502, b"bad gateway")),
+        ]
+        with (
+            patch.dict(os.environ, {"GH_TOKEN": self.FAKE_GH_CREDENTIAL}, clear=True),
+            patch.object(http.client, "HTTPSConnection", side_effect=conns) as conn_cls,
+            patch.object(time, "sleep") as sleep,
+            self.assertRaises(ValueError) as ctx,
+        ):
+            gate.api("repos/BipoXDXD/GoblinShift/commits/main")
+        self.assertIn("502", str(ctx.exception))
+        self.assertNotIn(self.FAKE_GH_CREDENTIAL, str(ctx.exception))
+        self.assertEqual(conn_cls.call_count, 3)
+        self.assertTrue(all(c.closed for c in conns))
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1.0, 2.0])
+
+    def test_api_does_not_retry_non_transient_4xx(self) -> None:
+        for status in (403, 404):
+            conns = [_FakeConnection(_FakeResponse(status, b"nope"))]
+            with (
+                self.subTest(status=status),
+                patch.dict(os.environ, {"GH_TOKEN": self.FAKE_GH_CREDENTIAL}, clear=True),
+                patch.object(http.client, "HTTPSConnection", side_effect=conns) as conn_cls,
+                patch.object(time, "sleep") as sleep,
+                self.assertRaises(ValueError) as ctx,
+            ):
+                gate.api("repos/BipoXDXD/GoblinShift/commits/main")
+            self.assertIn(str(status), str(ctx.exception))
+            self.assertEqual(conn_cls.call_count, 1)
+            self.assertTrue(conns[0].closed)
+            sleep.assert_not_called()
 
 
 if __name__ == "__main__":
