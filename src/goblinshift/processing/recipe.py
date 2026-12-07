@@ -78,6 +78,8 @@ class ItemNoticeCode(StrEnum):
     AUDIO_RESAMPLED = "AUDIO_RESAMPLED"
     # Media Mill v2: o fim do trecho passava da duração do vídeo e foi ajustado a ela.
     MEDIA_TRIM_CLAMPED = "MEDIA_TRIM_CLAMPED"
+    # Media Mill v3: audio_channels="stereo" recebeu fonte mono; mantido 1 canal sem upmix.
+    MEDIA_AUDIO_ALREADY_MONO = "MEDIA_AUDIO_ALREADY_MONO"
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,7 @@ class OutputGroup(StrEnum):
     TEXT = "text"
     ARCHIVES = "archives"
     AUDIO = "audio"  # Media Mill (ADR 036)
+    VIDEO = "video"  # Media Mill v3 (ADR 078)
     DOCUMENTS = "documents"  # Downloads Detox v2 (ADR 067)
     # Derivados para pré-visualização (imagem reduzida, amostra de tabela): publicados com o papel
     # `preview`, fora do manifesto e do ZIP.
@@ -182,6 +185,8 @@ class ItemRejectionCode(StrEnum):
     AUDIO_STREAM_NOT_FOUND = "AUDIO_STREAM_NOT_FOUND"
     # Media Mill v2: o trecho começa no fim do vídeo ou da faixa de áudio, ou depois dele.
     TRIM_OUT_OF_RANGE = "TRIM_OUT_OF_RANGE"
+    # Media Mill v3: transcodificação VP9 em trecho/entrada acima de 60 s.
+    VIDEO_TRANSCODE_TOO_LONG = "VIDEO_TRANSCODE_TOO_LONG"
 
 
 @dataclass(frozen=True)
