@@ -245,6 +245,12 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     sampleLoading: "Downloading sample…",
     sampleLoaded: (names) => `Sample queued: ${names}.`,
     sampleFailed: "Could not download the sample file. Try again or choose your own files.",
+    sampleGuide: {
+      withPresets:
+        "Sample file loaded. Pick a quick preset below (optional) or adjust the parameters and click Run.",
+      withoutPresets: "Sample file loaded. Review the parameters below and click Run.",
+      dismiss: "Dismiss",
+    },
     chooseFolder: "Choose folder",
     folderAdded: (count) =>
       count === 1 ? "1 file added from folder." : `${String(count)} files added from folder.`,

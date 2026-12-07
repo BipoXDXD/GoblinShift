@@ -38,6 +38,7 @@ import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { formatBytes, formatCount } from "../format";
+import { useLocale } from "../i18n/context";
 import type { Preset } from "../presets/api";
 import {
   withoutUploadBoundParameters,
@@ -136,6 +137,7 @@ export function Workbench({
   onSampleRequested,
   sharedId = null,
 }: WorkbenchProps): ReactElement {
+  useLocale();
   const client = useApiClient();
   const navigate = useNavigate();
   const telemetry = useClientTelemetry();
@@ -152,9 +154,14 @@ export function Workbench({
   const [attempt, setAttempt] = useState(0);
   const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null);
   const [pickNotice, setPickNotice] = useState<PickNotice | null>(null);
+  const [sampleGuideVisible, setSampleGuideVisible] = useState(false);
   const focusFilesAfterRemoval = useRef(false);
   const filesHeadingId = useId();
   const parametersHeadingId = useId();
+
+  if (sampleGuideVisible && batch.entries.length === 0) {
+    setSampleGuideVisible(false);
+  }
 
   const entries = orderEntries(batch.entries, order);
   const inputs = runInputs(entries, form.inputLimits);
@@ -171,6 +178,7 @@ export function Workbench({
   const addSample = useCallback(
     (files: readonly File[]) => {
       setPickNotice(null);
+      setSampleGuideVisible(true);
       addToBatch(files);
     },
     [addToBatch],
@@ -327,6 +335,7 @@ export function Workbench({
     if (mutation.isPending) {
       return;
     }
+    setSampleGuideVisible(false);
     setAttempt((current) => current + 1);
     // Uma falha do envio não pode repetir o anúncio de um ajuste aplicado antes.
     setPresetNotice(null);
@@ -501,6 +510,14 @@ export function Workbench({
                 >
                   {TEXT.workbench.parametersHeading}
                 </h2>
+                {sampleGuideVisible && (
+                  <SampleGuideNotice
+                    hasSystemPresets={systemPresets.length > 0}
+                    onDismiss={() => {
+                      setSampleGuideVisible(false);
+                    }}
+                  />
+                )}
                 <SystemPresets presets={systemPresets} onApply={applyPreset} />
                 {/* A key remonta só os campos, com os valores do ajuste; o resto da Bancada fica. */}
                 <Fragment key={applied === null ? "" : `${applied.key}-${String(applied.count)}`}>
@@ -565,6 +582,34 @@ export function Workbench({
           </p>
         </ConfirmDialog>
       </form>
+    </div>
+  );
+}
+
+/** Aviso leve dispensável exibido quando a Bancada é carregada com arquivo de exemplo. */
+function SampleGuideNotice({
+  hasSystemPresets,
+  onDismiss,
+}: {
+  readonly hasSystemPresets: boolean;
+  readonly onDismiss: () => void;
+}): ReactElement {
+  const { withPresets, withoutPresets, dismiss } = TEXT.workbench.sampleGuide;
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-l-4 border-info-fg bg-info-bg p-4 text-sm text-info-fg"
+    >
+      <p className="min-w-0 flex-1 leading-relaxed">
+        {hasSystemPresets ? withPresets : withoutPresets}
+      </p>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-lg px-2 text-sm font-semibold text-link underline underline-offset-4 hover:decoration-2"
+      >
+        {dismiss}
+      </button>
     </div>
   );
 }
@@ -666,6 +711,7 @@ function acceptedFormats(accept: string | null): readonly string[] {
 
 /** Volta à Oficina e o título da Bancada; fica no CatalogGate, estável da espera à Bancada. */
 export function WorkbenchHeader({ title }: { readonly title: string }): ReactElement {
+  useLocale();
   return (
     <div className="flex flex-col gap-2">
       <Link

@@ -268,6 +268,13 @@ const PT_BR_DATA = {
     sampleLoaded: (names: string) => `Exemplo na lista: ${names}.`,
     sampleFailed:
       "Não deu para baixar o arquivo de exemplo. Tente de novo ou escolha os seus arquivos.",
+    sampleGuide: {
+      withPresets:
+        "Arquivo de exemplo carregado. Escolha um ajuste pronto abaixo (opcional) ou ajuste os parâmetros e clique em Executar.",
+      withoutPresets:
+        "Arquivo de exemplo carregado. Revise os parâmetros abaixo e clique em Executar.",
+      dismiss: "Ocultar",
+    },
     chooseFolder: "Escolher pasta",
     folderAdded: (count: number) =>
       count === 1

@@ -155,4 +155,18 @@ describe("Guia da API", () => {
       within(section).getByRole("link", { name: "Gerenciar webhooks no Acesso" }),
     ).toHaveAttribute("href", "/acesso");
   });
+
+  it("usa recipe_version 3 no passo POST /api/v1/runs e traz exemplo de media-mill v3 na CLI gs", async () => {
+    renderGuide();
+
+    const [, , createRun] = await steps();
+    if (createRun === undefined) throw new Error("sem o passo de criar a execução");
+    expect(commandOf(createRun)).toContain('\\"recipe_version\\": 3');
+
+    const cliRegion = await screen.findByRole("region", { name: "Comandos da CLI gs" });
+    expect(cliRegion.textContent).toContain("uv run gs run media-mill clipe.mp4");
+    expect(cliRegion.textContent).toContain("--param thumbnail_count=9");
+    expect(cliRegion.textContent).toContain("--param contact_sheet=true");
+    expect(cliRegion.textContent).toContain("--param normalize_loudness=true");
+  });
 });
