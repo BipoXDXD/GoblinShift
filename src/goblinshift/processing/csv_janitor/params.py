@@ -6,10 +6,16 @@ contra o cabeçalho de cada tabela, na limpeza.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
+
+from goblinshift.processing.csv_janitor.limits import Limits
 
 MAX_FILTERS = 5
+MAX_SORT_KEYS = 3
+MAX_COLUMN_CHARS = 1024
+_MAX_COLUMNS = Limits().columns
 
 
 class InvalidParametersError(ValueError):
@@ -45,6 +51,25 @@ class FilterOp(StrEnum):
 class FormulaGuard(StrEnum):
     NONE = "none"
     TAB_PREFIX = "tab_prefix"
+
+
+class SortDirection(StrEnum):
+    """Direção de ordenação explícita por coluna na v3."""
+
+    ASC = "asc"
+    DESC = "desc"
+
+
+@dataclass(frozen=True)
+class SortKey:
+    """Chave de ordenação em `sort_by`: comparação textual por padrão ou `Decimal` opt-in."""
+
+    column: str
+    direction: SortDirection = SortDirection.ASC
+    numeric: bool = False
+
+    def __post_init__(self) -> None:
+        _validate_column_name(self.column)
 
 
 @dataclass(frozen=True)
@@ -93,6 +118,11 @@ class Params:
     input_encoding: InputEncoding = InputEncoding.UTF_8
     output_bom: bool = False
     collapse_whitespace_columns: tuple[str, ...] = ()
+    sort_by: tuple[SortKey, ...] = ()
+    rename_columns: Mapping[str, str] = field(default_factory=dict)
+    drop_empty_columns: bool = False
+    fill_short_rows: bool = False
+    deduplicate_normalized: bool = False
 
     def __post_init__(self) -> None:
         _require_distinct("trim_columns", self.trim_columns)
@@ -105,6 +135,13 @@ class Params:
             if not self.output_columns:
                 raise InvalidParametersError("output_columns vazia; omita para manter todas")
             _require_distinct("output_columns", self.output_columns)
+        if self.deduplicate_normalized and not self.deduplicate_by:
+            raise InvalidParametersError("deduplicate_normalized exige deduplicate_by")
+        if len(self.sort_by) > MAX_SORT_KEYS:
+            raise InvalidParametersError(f"no máximo {MAX_SORT_KEYS} chaves em sort_by")
+        _require_distinct("sort_by", [key.column for key in self.sort_by])
+        _validate_rename_columns(self.rename_columns, self.output_columns)
+        object.__setattr__(self, "rename_columns", MappingProxyType(dict(self.rename_columns)))
         if "" in self.referenced_columns:
             raise InvalidParametersError("nome de coluna vazio")
 
@@ -118,8 +155,33 @@ class Params:
             *(f.column for f in self.filters),
             *self.deduplicate_by,
             *(self.output_columns or ()),
+            *(key.column for key in self.sort_by),
+            *self.rename_columns.keys(),
         ]
         return tuple(dict.fromkeys(referenced))
+
+
+def _validate_column_name(name: str) -> None:
+    if not name:
+        raise InvalidParametersError("nome de coluna vazio")
+    if len(name) > MAX_COLUMN_CHARS:
+        raise InvalidParametersError(f"nome de coluna passa de {MAX_COLUMN_CHARS} caracteres")
+
+
+def _validate_rename_columns(
+    rename_columns: Mapping[str, str], output_columns: tuple[str, ...] | None
+) -> None:
+    if len(rename_columns) > _MAX_COLUMNS:
+        raise InvalidParametersError(f"rename_columns passa de {_MAX_COLUMNS} colunas")
+    for source, target in rename_columns.items():
+        _validate_column_name(source)
+        _validate_column_name(target)
+    if len(set(rename_columns.values())) < len(rename_columns):
+        raise InvalidParametersError("rename_columns repete novos nomes")
+    if output_columns is not None:
+        projected = [rename_columns.get(column, column) for column in output_columns]
+        if len(set(projected)) < len(projected):
+            raise InvalidParametersError("rename_columns gera colisão no cabeçalho de saída")
 
 
 def _require_distinct(option: str, columns: Sequence[str]) -> None:
@@ -145,6 +207,13 @@ _KNOWN_OPTIONS_V2 = _KNOWN_OPTIONS | {
     "output_bom",
     "collapse_whitespace_columns",
 }
+_KNOWN_OPTIONS_V3 = _KNOWN_OPTIONS_V2 | {
+    "sort_by",
+    "rename_columns",
+    "drop_empty_columns",
+    "fill_short_rows",
+    "deduplicate_normalized",
+}
 
 
 def params_from_mapping(raw: Mapping[str, object]) -> Params:
@@ -155,6 +224,11 @@ def params_from_mapping(raw: Mapping[str, object]) -> Params:
 def params_v2_from_mapping(raw: Mapping[str, object]) -> Params:
     """Configuração da v2: a da v1 mais codificação de entrada, BOM na saída e colapso."""
     return _build(raw, _KNOWN_OPTIONS_V2)
+
+
+def params_v3_from_mapping(raw: Mapping[str, object]) -> Params:
+    """Configuração da v3: a da v2 mais ordenação, renomeação, limpeza estrutural e dedup."""
+    return _build(raw, _KNOWN_OPTIONS_V3)
 
 
 def _build(raw: Mapping[str, object], known: frozenset[str]) -> Params:
@@ -179,7 +253,36 @@ def _build(raw: Mapping[str, object], known: frozenset[str]) -> Params:
         collapse_whitespace_columns=_strings(
             raw.get("collapse_whitespace_columns", []), "collapse_whitespace_columns"
         ),
+        sort_by=tuple(_sort_key(item) for item in _objects(raw.get("sort_by", []), "sort_by")),
+        rename_columns=_rename_columns(raw.get("rename_columns", {})),
+        drop_empty_columns=_bool(raw.get("drop_empty_columns", False), "drop_empty_columns"),
+        fill_short_rows=_bool(raw.get("fill_short_rows", False), "fill_short_rows"),
+        deduplicate_normalized=_bool(
+            raw.get("deduplicate_normalized", False), "deduplicate_normalized"
+        ),
     )
+
+
+def _sort_key(raw: Mapping[str, object]) -> SortKey:
+    _require_keys(raw, required={"column"}, optional={"direction", "numeric"}, option="sort_by")
+    return SortKey(
+        column=_string(raw["column"], "sort_by.column"),
+        direction=_enum(
+            SortDirection, raw.get("direction", SortDirection.ASC.value), "sort_by.direction"
+        ),
+        numeric=_bool(raw.get("numeric", False), "sort_by.numeric"),
+    )
+
+
+def _rename_columns(raw: object) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        raise InvalidParametersError("rename_columns deve ser um objeto")
+    renamed: dict[str, str] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise InvalidParametersError("rename_columns deve mapear texto para texto")
+        renamed[key] = value
+    return renamed
 
 
 def _case_rule(raw: Mapping[str, object]) -> CaseRule:

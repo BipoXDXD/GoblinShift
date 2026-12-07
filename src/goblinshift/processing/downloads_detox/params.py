@@ -5,6 +5,7 @@
 parâmetros já resolvidos, com o default de `name_prefix` sempre presente.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -12,8 +13,11 @@ from enum import StrEnum
 from goblinshift.processing.names import has_unsafe_char
 
 MAX_NAME_PREFIX_CHARS = 40
+MAX_NAME_TEMPLATE_CHARS = 80
 DEFAULT_NAME_PREFIX = "file"
 _SEPARATORS = ("/", "\\")
+_PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]*)\}")
+_ALLOWED_PLACEHOLDERS = frozenset({"index", "name", "kind"})
 
 
 class InvalidParametersError(ValueError):
@@ -30,6 +34,13 @@ class NameMode(StrEnum):
     INDEXED = "indexed"
 
 
+class NameCase(StrEnum):
+    """Normalização de caixa/slug do nome de saída na v3."""
+
+    PRESERVE = "preserve"
+    SLUG = "slug"
+
+
 @dataclass(frozen=True)
 class Params:
     deduplicate: bool = True
@@ -37,9 +48,17 @@ class Params:
     name_mode: NameMode = NameMode.PRESERVE
     # Usado só em `indexed`; vira o início de um componente de caminho (`file-001.png`).
     name_prefix: str = DEFAULT_NAME_PREFIX
+    name_case: NameCase = NameCase.PRESERVE
+    name_template: str | None = None
 
     def __post_init__(self) -> None:
         _validate_name_prefix(self.name_prefix)
+        if self.name_template is not None:
+            _validate_name_template(self.name_template)
+            if self.name_mode is NameMode.INDEXED:
+                raise InvalidParametersError(
+                    "name_template não pode ser usado com name_mode indexed"
+                )
 
 
 def _validate_name_prefix(prefix: str) -> None:
@@ -58,19 +77,61 @@ def _validate_name_prefix(prefix: str) -> None:
         raise InvalidParametersError("name_prefix não pode começar com ponto")
 
 
+def _validate_name_template(template: str) -> None:
+    if not template:
+        raise InvalidParametersError("name_template vazio")
+    if len(template) > MAX_NAME_TEMPLATE_CHARS:
+        raise InvalidParametersError(
+            f"name_template passa de {MAX_NAME_TEMPLATE_CHARS} caracteres"
+        )
+    if any(separator in template for separator in _SEPARATORS):
+        raise InvalidParametersError("name_template não pode ter separador de caminho")
+    if ".." in template:
+        raise InvalidParametersError("name_template não pode conter '..'")
+    if has_unsafe_char(template):
+        raise InvalidParametersError(
+            "name_template não pode ter caractere de controle nem de formato invisível"
+        )
+    if template.startswith("."):
+        raise InvalidParametersError("name_template não pode começar com ponto")
+    unknown = [
+        match.group(1)
+        for match in _PLACEHOLDER_PATTERN.finditer(template)
+        if match.group(1) not in _ALLOWED_PLACEHOLDERS
+    ]
+    if unknown:
+        raise InvalidParametersError(f"placeholders desconhecidos em name_template: {unknown}")
+    remainder = _PLACEHOLDER_PATTERN.sub("", template)
+    if "{" in remainder or "}" in remainder:
+        raise InvalidParametersError("name_template contém chaves inválidas")
+
+
 _KNOWN_OPTIONS = frozenset({"deduplicate", "group_by", "name_mode", "name_prefix"})
+_KNOWN_OPTIONS_V3 = _KNOWN_OPTIONS | {"name_case", "name_template"}
 
 
 def params_from_mapping(raw: Mapping[str, object]) -> Params:
     """Converte a configuração decodificada de JSON; recusa campos desconhecidos e tipos errados."""
-    unknown = sorted(set(raw) - _KNOWN_OPTIONS)
+    return _build(raw, _KNOWN_OPTIONS)
+
+
+def params_v3_from_mapping(raw: Mapping[str, object]) -> Params:
+    """Configuração da v3: a da v1/v2 mais normalização de caixa e modelo de nome."""
+    return _build(raw, _KNOWN_OPTIONS_V3)
+
+
+def _build(raw: Mapping[str, object], known: frozenset[str]) -> Params:
+    unknown = sorted(set(raw) - known)
     if unknown:
         raise InvalidParametersError(f"opções desconhecidas: {unknown}")
+    raw_template = raw.get("name_template")
     return Params(
         deduplicate=_boolean(raw.get("deduplicate", True), "deduplicate"),
         group_by=_enum(GroupBy, raw.get("group_by", GroupBy.KIND.value), "group_by"),
         name_mode=_enum(NameMode, raw.get("name_mode", NameMode.PRESERVE.value), "name_mode"),
         name_prefix=_string(raw.get("name_prefix", DEFAULT_NAME_PREFIX), "name_prefix"),
+        name_case=_enum(NameCase, raw.get("name_case", NameCase.PRESERVE.value), "name_case"),
+        name_template=None if raw_template is None else _string(raw_template, "name_template"),
     )
 
 

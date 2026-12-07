@@ -49,12 +49,32 @@ class WarningCode(StrEnum):
     ALL_RECORDS_FILTERED = "CSV_ALL_RECORDS_FILTERED"
     FORMULA_CELLS = "CSV_FORMULA_CELLS"
     FORMULA_HEADER = "CSV_FORMULA_HEADER"
+    SHORT_ROWS_FILLED = "CSV_SHORT_ROWS_FILLED"
 
 
 @dataclass(frozen=True)
 class TableWarning:
     code: WarningCode
     detail: str
+
+
+@dataclass(frozen=True)
+class ColumnTopValue:
+    """Um dos valores mais frequentes da coluna de saída, já truncado com segurança."""
+
+    value: str
+    count: int
+
+
+@dataclass(frozen=True)
+class ColumnStats:
+    """Estatísticas descritivas de uma coluna de saída da v3."""
+
+    column: str
+    non_empty_count: int
+    empty_count: int
+    distinct_count: int
+    top_values: tuple[ColumnTopValue, ...]
 
 
 @dataclass(frozen=True)
@@ -66,3 +86,5 @@ class TableCleaned:
     # Colunas de saída cujo nome uma planilha pode interpretar como fórmula, sem o prefixo.
     formula_header: tuple[str, ...]
     warnings: tuple[TableWarning, ...]
+    filled_short_rows_count: int = 0
+    column_stats: tuple[ColumnStats, ...] = ()

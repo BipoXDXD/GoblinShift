@@ -6,13 +6,23 @@ inferido.
 """
 
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 from goblinshift.processing.csv_janitor.limits import Limits
-from goblinshift.processing.csv_janitor.params import CaseMode, FormulaGuard, Params
+from goblinshift.processing.csv_janitor.params import (
+    CaseMode,
+    FormulaGuard,
+    Params,
+    SortDirection,
+    SortKey,
+)
 from goblinshift.processing.csv_janitor.reading import read_table
 from goblinshift.processing.csv_janitor.results import (
+    ColumnStats,
+    ColumnTopValue,
     Counts,
     RejectionCode,
     TableCleaned,
@@ -30,6 +40,8 @@ FORMULA_GUARD_PREFIX = "\t"
 # Teto de cada nome de coluna citado nos avisos, o mesmo de `runs/formula_cells.py`, que este
 # pacote não pode importar (import-linter): sem ele, cabeçalhos longos estouram o relatório.
 WARNING_COLUMN_NAME_CHARS = 120
+STAT_TOP_VALUES = 5
+STAT_VALUE_MAX_CHARS = 80
 _ELLIPSIS = "…"
 # Marca de UTF-8 que o Excel exige para não abrir a saída como Windows-1252.
 UTF8_BOM = "\ufeff".encode()
@@ -61,7 +73,13 @@ def clean_table(
 
 
 def _clean(data: bytes, params: Params, limits: Limits) -> TableCleaned:
-    table = read_table(data, params.input_delimiter, limits, params.input_encoding)
+    table = read_table(
+        data,
+        params.input_delimiter,
+        limits,
+        params.input_encoding,
+        fill_short_rows=params.fill_short_rows,
+    )
     column = _index_columns(table.header, params)
     normalize = _normalizer(params, column)
     records = [_Record(n, normalize(fields)) for n, fields in enumerate(table.records, start=1)]
@@ -70,10 +88,20 @@ def _clean(data: bytes, params: Params, limits: Limits) -> TableCleaned:
         for record in records
         if all(f.matches(record.fields[column[f.column]]) for f in params.filters)
     ]
-    survivors = _deduplicate(kept, [column[name] for name in params.deduplicate_by])
+    survivors = _deduplicate(
+        kept,
+        [column[name] for name in params.deduplicate_by],
+        normalized=params.deduplicate_normalized,
+    )
+    ordered = _sort_records(survivors, params.sort_by, column)
     output_header = params.output_columns or table.header
     projection = [column[name] for name in output_header]
-    output = [_Record(r.position, tuple(r.fields[i] for i in projection)) for r in survivors]
+    output = [_Record(r.position, tuple(r.fields[i] for i in projection)) for r in ordered]
+    output_header, output = _maybe_drop_empty_columns(
+        output_header, output, enabled=params.drop_empty_columns
+    )
+    output_header = _maybe_rename_columns(output_header, params.rename_columns)
+    column_stats = _compute_column_stats(output_header, output)
     formula_cells = _count_formula_cells(output_header, output)
     # O nome da coluna também é uma célula da planilha.
     formula_header = tuple(name for name in output_header if looks_like_formula(name))
@@ -93,9 +121,12 @@ def _clean(data: bytes, params: Params, limits: Limits) -> TableCleaned:
         formula_cells=formula_cells,
         formula_header=formula_header,
         warnings=(
+            *_short_rows_warnings(table.filled_short_rows_count),
             *_filter_warnings(counts),
             *_formula_warnings(formula_cells, formula_header, params.formula_guard),
         ),
+        filled_short_rows_count=table.filled_short_rows_count,
+        column_stats=column_stats,
     )
 
 
@@ -136,18 +167,120 @@ def _collapse_whitespace(value: str) -> str:
     return _INTERNAL_WHITESPACE.sub(" ", value)
 
 
-def _deduplicate(records: list[_Record], key: Sequence[int]) -> list[_Record]:
+def _deduplicate(
+    records: list[_Record], key: Sequence[int], *, normalized: bool = False
+) -> list[_Record]:
     """Preserva a primeira ocorrência de cada tupla de valores, na ordem original."""
     if not key:
         return records
     seen: set[tuple[str, ...]] = set()
     survivors = []
     for record in records:
-        values = tuple(record.fields[i] for i in key)
+        values = tuple(
+            record.fields[i].strip().casefold() if normalized else record.fields[i] for i in key
+        )
         if values not in seen:
             seen.add(values)
             survivors.append(record)
     return survivors
+
+
+def _sort_records(
+    records: list[_Record], sort_by: tuple[SortKey, ...], column: Mapping[str, int]
+) -> list[_Record]:
+    if not sort_by:
+        return records
+    ordered = list(records)
+    for key in reversed(sort_by):
+        col = column[key.column]
+        reverse = key.direction is SortDirection.DESC
+        if key.numeric:
+            ordered = _sort_numeric(ordered, col, reverse=reverse)
+        else:
+            ordered.sort(key=lambda record: record.fields[col], reverse=reverse)
+    return ordered
+
+
+def _sort_numeric(records: list[_Record], col: int, *, reverse: bool) -> list[_Record]:
+    valid: list[tuple[Decimal, _Record]] = []
+    invalid: list[_Record] = []
+    for record in records:
+        parsed = _parse_decimal(record.fields[col])
+        if parsed is None:
+            invalid.append(record)
+        else:
+            valid.append((parsed, record))
+    valid.sort(key=lambda pair: pair[0], reverse=reverse)
+    return [record for _, record in valid] + invalid
+
+
+def _parse_decimal(raw: str) -> Decimal | None:
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    try:
+        value = Decimal(stripped)
+    except InvalidOperation:
+        return None
+    return value if value.is_finite() else None
+
+
+def _maybe_drop_empty_columns(
+    header: tuple[str, ...], records: list[_Record], *, enabled: bool
+) -> tuple[tuple[str, ...], list[_Record]]:
+    if not enabled or not records:
+        return header, records
+    keep = [i for i in range(len(header)) if any(r.fields[i] != "" for r in records)]
+    if not keep:
+        raise TableRejectionError(
+            RejectionCode.CSV_STRUCTURE_INVALID,
+            "todas as colunas ficaram vazias após drop_empty_columns",
+        )
+    return (
+        tuple(header[i] for i in keep),
+        [_Record(r.position, tuple(r.fields[i] for i in keep)) for r in records],
+    )
+
+
+def _maybe_rename_columns(
+    header: tuple[str, ...], rename_columns: Mapping[str, str]
+) -> tuple[str, ...]:
+    if not rename_columns:
+        return header
+    renamed = tuple(rename_columns.get(name, name) for name in header)
+    if len(set(renamed)) < len(renamed):
+        repeated = sorted({name for name in renamed if renamed.count(name) > 1})
+        raise TableRejectionError(
+            RejectionCode.CSV_STRUCTURE_INVALID,
+            f"rename_columns gera cabeçalho repetido: {repeated}",
+        )
+    return renamed
+
+
+def _compute_column_stats(header: Sequence[str], records: list[_Record]) -> tuple[ColumnStats, ...]:
+    stats: list[ColumnStats] = []
+    for index, name in enumerate(header):
+        non_empty = Counter(r.fields[index] for r in records if r.fields[index] != "")
+        non_empty_count = non_empty.total()
+        ranked = sorted(non_empty.items(), key=lambda pair: (-pair[1], pair[0]))[:STAT_TOP_VALUES]
+        stats.append(
+            ColumnStats(
+                column=name,
+                non_empty_count=non_empty_count,
+                empty_count=len(records) - non_empty_count,
+                distinct_count=len(non_empty),
+                top_values=tuple(
+                    ColumnTopValue(_truncate_stat_value(value), count) for value, count in ranked
+                ),
+            )
+        )
+    return tuple(stats)
+
+
+def _truncate_stat_value(value: str) -> str:
+    if len(value) <= STAT_VALUE_MAX_CHARS:
+        return value
+    return value[: STAT_VALUE_MAX_CHARS - len(_ELLIPSIS)] + _ELLIPSIS
 
 
 def _count_formula_cells(header: Sequence[str], records: list[_Record]) -> Mapping[str, int]:
@@ -201,6 +334,17 @@ def _encode(fields: Sequence[str], position: str, params: Params, limits: Limits
             f"na saída, {position} passa de {limits.record_bytes} bytes",
         )
     return line
+
+
+def _short_rows_warnings(filled_count: int) -> tuple[TableWarning, ...]:
+    if not filled_count:
+        return ()
+    return (
+        TableWarning(
+            WarningCode.SHORT_ROWS_FILLED,
+            f"{filled_count} registro(s) curto(s) receberam preenchimento até o cabeçalho",
+        ),
+    )
 
 
 def _filter_warnings(counts: Counts) -> tuple[TableWarning, ...]:
