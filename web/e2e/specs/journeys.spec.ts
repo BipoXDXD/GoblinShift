@@ -158,8 +158,8 @@ test("media-mill: vídeos → áudio FLAC, três miniaturas e trecho → executa
     },
     MP4_FILES.map((file) => file.name),
   );
-  // A Bancada escreve a versão 2; a v1 só abre nela (preset ou execução antiga).
-  expect(fakeApi.createdRuns[0]?.recipe_version).toBe(2);
+  // A Bancada escreve a versão 3; v1 e v2 só abrem nela (preset ou execução antiga).
+  expect(fakeApi.createdRuns[0]?.recipe_version).toBe(3);
   // Pelo preview genérico (ADR 037): `<img>` na rota de preview, nunca fetch → Blob.
   await expect
     .poll(() => execucao.imagePreviews())

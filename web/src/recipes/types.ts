@@ -19,7 +19,7 @@ type FormVersions = Record<RecipeId, number> & {
   readonly "image-forge": 3;
   readonly "downloads-detox": 3;
   readonly "pdf-press": 3;
-  readonly "media-mill": 2;
+  readonly "media-mill": 3;
 };
 
 /** A versão que o formulário da receita escreve. */

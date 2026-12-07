@@ -149,7 +149,7 @@ const PT_BR_DATA = {
       "pdf-press":
         "Junta, separa ou escolhe páginas de PDFs, com o mapa de cada página, sem abrir o arquivo no navegador.",
       "media-mill":
-        "Tira o áudio de vídeos curtos em WAV ou FLAC e gera miniaturas, sem editar o vídeo.",
+        "Extrai áudio de vídeos curtos, gera miniaturas ou tira de contato e converte clipes curtos para WebM VP9.",
     },
   },
   share: {
@@ -220,6 +220,12 @@ const PT_BR_DATA = {
       title: "Ajustes prontos",
       hint: "Preenchem o formulário; você pode mudar antes de executar.",
       applied: (name: string) => `Ajuste pronto ${name} aplicado.`,
+      names: {
+        "podcast-mp3-mono": "Podcast MP3 mono",
+        "storyboard-3x3-webp": "Grade 3x3 WebP",
+        "clip-webm-720p": "Clipe WebM 720p",
+        "audio-lossless-flac": "Áudio FLAC sem perdas",
+      },
     },
     olderVersionLoaded: (version: number) =>
       `Vieram da versão ${String(version)} da receita e abriram na versão atual com os mesmos valores.`,
@@ -416,6 +422,8 @@ const PT_BR_DATA = {
         AUDIO_LIMIT_EXCEEDED: "A faixa de áudio passa de 48 kHz ou de 2 canais.",
         AUDIO_STREAM_NOT_FOUND: "O vídeo não tem a faixa de áudio pedida.",
         TRIM_OUT_OF_RANGE: "O início do trecho fica depois do fim do vídeo.",
+        VIDEO_TRANSCODE_TOO_LONG:
+          "O trecho do vídeo passa de 60 s após o recorte, o teto da conversão para WebM VP9. Recorte para até 60 s e tente de novo.",
       },
       warnings: {
         CSV_ALL_RECORDS_FILTERED: "Os filtros tiraram todos os registros desta tabela.",
@@ -445,6 +453,8 @@ const PT_BR_DATA = {
         IMAGE_P3_CONVERTED: "A imagem estava em Display P3 e foi convertida para sRGB.",
         AUDIO_RESAMPLED: "O áudio foi reamostrado para 48 kHz, a taxa que o formato pede.",
         MEDIA_TRIM_CLAMPED: "O fim do trecho passava do fim do vídeo e foi ajustado.",
+        MEDIA_AUDIO_ALREADY_MONO:
+          "O áudio de origem já era mono (1 canal) e foi mantido em 1 canal sem duplicar.",
       },
       unknownNotice: (code: string) => `Nota desconhecida (${code}).`,
       duplicateOf: (position: number) =>
@@ -939,9 +949,15 @@ const PT_BR_DATA = {
   },
   mediaMill: {
     title: "Media Mill",
+    sections: {
+      audio: "Áudio",
+      thumbnails: "Miniaturas",
+      video: "Vídeo WebM (VP9)",
+      trim: "Recorte de trecho",
+    },
     extractAudio: "Extrair o áudio",
     extractAudioHint: (maxRateKhz: string, maxChannels: number) =>
-      `Uma faixa de áudio por vídeo, nos canais de origem, sem misturar canais. Vídeo com áudio acima de ${maxRateKhz} kHz ou de ${String(maxChannels)} canais é recusado.`,
+      `Uma faixa de áudio por vídeo, sem misturar canais por padrão. Vídeo com áudio acima de ${maxRateKhz} kHz ou de ${String(maxChannels)} canais é recusado.`,
     audioFormat: "Formato do áudio",
     // Só para WAV e FLAC (D9).
     audioFormatHint:
@@ -957,32 +973,102 @@ const PT_BR_DATA = {
       opus: "Opus (com perda, menor tamanho; sai em 48 kHz)",
     },
     audioDisabledHint: "Marque Extrair o áudio para escolher o formato e a faixa.",
+    audioControlDisabledHint: "Marque Extrair o áudio para ajustar esta opção.",
     audioBitrate: "Qualidade do áudio, em kbps",
     audioBitrateLosslessHint: "Só vale para MP3, AAC e Opus.",
     audioBitrateDisabledHint: "Marque Extrair o áudio para escolher formato, qualidade e faixa.",
+    audioChannels: "Canais do áudio",
+    audioChannelsHint:
+      "Com “Estéreo”, faixas que já são mono continuam com 1 canal e geram uma nota no resultado.",
+    audioChannelOptions: {
+      preserve: "Manter originais",
+      mono: "Mono (1 canal)",
+      stereo: "Estéreo (2 canais)",
+    },
+    audioSampleRate: "Taxa de amostragem",
+    audioSampleRateHint:
+      "Original mantém a taxa da faixa (ou 48 kHz quando o formato pedir). Opus aceita apenas 48 kHz.",
+    audioSampleRates: {
+      auto: "Original / padrão do formato",
+      44100: "44,1 kHz (44100 Hz)",
+      48000: "48 kHz (48000 Hz)",
+    },
+    normalizeLoudness: "Normalizar volume (EBU R128)",
+    normalizeLoudnessHint:
+      "Aplica o filtro loudnorm em um passo para uniformizar o volume entre vídeos.",
     trimStart: "Início do trecho",
     trimStartHint:
       "Vazio começa do início. Use m:ss, como 1:15, ou segundos, como 75; décimos depois da vírgula, como 1:15,5.",
     trimEnd: "Fim do trecho",
     trimEndHint:
-      "Vazio no fim vai até o final do vídeo. O trecho vale para o áudio e para as miniaturas.",
+      "Vazio no fim vai até o final do vídeo. O trecho vale para o áudio, para as miniaturas e para o vídeo WebM.",
     audioStreamIndex: "Faixa de áudio",
     audioStreamIndexHint: (max: number) =>
       `Deixe vazio para usar a primeira faixa de cada vídeo. Para outra, informe o número de 0 a ${String(max)}, contando só as faixas de áudio a partir de 0.`,
     thumbnailCount: "Miniaturas",
     thumbnailCountHint: (maxSide: number) =>
-      `JPEGs de até ${String(maxSide)} pixels no maior lado, sem ampliar vídeos pequenos.`,
+      `Por padrão até ${String(maxSide)} pixels no maior lado, sem ampliar vídeos pequenos.`,
     thumbnailCounts: {
       0: "Nenhuma",
       1: "Uma, em 10% da duração",
       3: "Três, em 10%, 50% e 90% da duração",
+      6: "Seis, distribuídas na duração",
+      9: "Nove, distribuídas na duração",
     },
+    thumbnailPositions: "Instantes personalizados (%)",
+    thumbnailPositionsHint:
+      "Opcional, com a opção de 1 miniatura marcada: de 1 a 9 inteiros entre 0 e 100 em ordem crescente, separados por vírgula (ex.: 10, 50, 90).",
+    thumbnailPositionsDisabledHint:
+      "Disponível apenas quando a opção “Uma, em 10% da duração” está marcada.",
+    thumbnailFormat: "Formato das miniaturas",
+    thumbnailFormats: {
+      jpeg: "JPEG (compatível com tudo)",
+      webp: "WebP (menor tamanho moderno)",
+      png: "PNG (sem perdas)",
+    },
+    thumbnailMaxSide: "Lado máximo da miniatura",
+    thumbnailMaxSides: {
+      320: "320 px",
+      640: "640 px",
+      960: "960 px",
+      1280: "1280 px",
+    },
+    contactSheet: "Montar tira de contato (grade única)",
+    contactSheetHint:
+      "Combina todas as miniaturas em uma grade única. Exige ao menos 2 miniaturas.",
+    thumbnailsDisabledHint: "Escolha ao menos 1 miniatura para ajustar esta opção.",
+    transcodeVideo: "Converter vídeo curto para WebM (VP9)",
+    transcodeVideoHint: (maxSeconds: number) =>
+      `Gera saída .webm (VP9 + Opus) respeitando o teto de ${String(maxSeconds)} s pós-recorte. Vídeos acima de ${String(maxSeconds)} s após o recorte são recusados por item.`,
+    videoMaxHeight: "Altura máxima do vídeo",
+    videoMaxHeightHint: "Vídeos menores que a altura escolhida não são ampliados.",
+    videoMaxHeights: {
+      360: "360p (até 360 px de altura)",
+      480: "480p (até 480 px de altura)",
+      720: "720p (até 720 px de altura)",
+    },
+    videoQuality: "Qualidade do vídeo WebM",
+    videoQualities: {
+      compact: "Compacto (arquivo menor)",
+      balanced: "Equilibrado (padrão)",
+      high: "Alta (mais nitidez)",
+    },
+    videoDisabledHint: "Marque Converter vídeo curto para WebM (VP9) para ajustar esta opção.",
     errors: {
       streamIndex: (max: number) =>
         `Deixe vazio ou informe um número inteiro de 0 a ${String(max)}.`,
-      noOutput: "Peça ao menos uma saída: extraia o áudio ou escolha uma ou três miniaturas.",
+      noOutput:
+        "Peça ao menos uma saída: extraia o áudio, escolha miniaturas ou ative a conversão para WebM.",
       trim: (max: string) => `Use m:ss, como 1:15, ou segundos, como 75. O máximo é ${max}.`,
       trimEndBeforeStart: "O fim do trecho precisa vir depois do início.",
+      opusSampleRate: "Opus opera apenas a 48 kHz; escolha Original ou 48 kHz.",
+      contactSheetNeedsTwo: "A tira de contato exige ao menos 2 miniaturas.",
+      thumbnailPositionsFormat:
+        "Informe de 1 a 9 inteiros entre 0 e 100 separados por vírgula (ex.: 10, 50, 90).",
+      thumbnailPositionsMax: (max: number) => `Informe no máximo ${String(max)} posições.`,
+      thumbnailPositionsRange: "Cada posição deve ser um número inteiro de 0 a 100.",
+      thumbnailPositionsOrder:
+        "As posições devem estar em ordem estritamente crescente (sem repetir).",
     },
   },
   /** O prazo dos resultados (D5): até quando ficam e quanto falta para serem apagados. */

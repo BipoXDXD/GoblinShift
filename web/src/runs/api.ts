@@ -52,6 +52,7 @@ export const ITEM_REJECTIONS = [
   "AUDIO_LIMIT_EXCEEDED",
   "AUDIO_STREAM_NOT_FOUND",
   "TRIM_OUT_OF_RANGE",
+  "VIDEO_TRANSCODE_TOO_LONG",
 ] as const;
 export const ITEM_WARNINGS = [
   "CSV_ALL_RECORDS_FILTERED",
@@ -67,6 +68,7 @@ export const ITEM_NOTICES = [
   "IMAGE_P3_CONVERTED",
   "AUDIO_RESAMPLED",
   "MEDIA_TRIM_CLAMPED",
+  "MEDIA_AUDIO_ALREADY_MONO",
 ] as const;
 
 export const UNKNOWN_CODE = "unknown";

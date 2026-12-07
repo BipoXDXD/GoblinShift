@@ -20,7 +20,7 @@ describe("tipos de receita derivados de POST /runs", () => {
     expectTypeOf<RecipeCommandFor<"image-forge">["recipe_version"]>().toEqualTypeOf<3>();
     expectTypeOf<RecipeCommandFor<"downloads-detox">["recipe_version"]>().toEqualTypeOf<3>();
     expectTypeOf<RecipeCommandFor<"pdf-press">["recipe_version"]>().toEqualTypeOf<3>();
-    expectTypeOf<RecipeCommandFor<"media-mill">["recipe_version"]>().toEqualTypeOf<2>();
+    expectTypeOf<RecipeCommandFor<"media-mill">["recipe_version"]>().toEqualTypeOf<3>();
   });
 
   it("RecipeParameters é o objeto de parâmetros da variante do formulário", () => {

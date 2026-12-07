@@ -581,4 +581,25 @@ describe("Execução: detalhe por arquivo", () => {
       "O arquivo de texto estava vazio (0 bytes) e foi mantido assim.",
     );
   });
+
+  it("exibe rejeição VIDEO_TRANSCODE_TOO_LONG e nota MEDIA_AUDIO_ALREADY_MONO do Media Mill v3", async () => {
+    setup({
+      summary,
+      items: [
+        item(0, { status: "rejected", error_code: "VIDEO_TRANSCODE_TOO_LONG" }),
+        item(1, { notices: ["MEDIA_AUDIO_ALREADY_MONO"] }),
+      ],
+    });
+
+    const list = within(await itemsRegion()).getByRole("list", {
+      name: "Arquivos, na ordem de entrada",
+    });
+    const entries = [...list.querySelectorAll(":scope > li")];
+    expect(entries[0]).toHaveTextContent(
+      "O trecho do vídeo passa de 60 s após o recorte, o teto da conversão para WebM VP9. Recorte para até 60 s e tente de novo.",
+    );
+    expect(entries[1]).toHaveTextContent(
+      "O áudio de origem já era mono (1 canal) e foi mantido em 1 canal sem duplicar.",
+    );
+  });
 });
