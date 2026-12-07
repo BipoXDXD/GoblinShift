@@ -23,6 +23,7 @@ from goblinshift.catalog.versions import (
     DOWNLOADS_DETOX_V2_MERGE_DEADLINE,
     IMAGE_FORGE_V2_MERGE_DEADLINE,
     MEDIA_MILL_V2_MERGE_DEADLINE,
+    MEDIA_MILL_V3_MERGE_DEADLINE,
     sunset_after_merge,
 )
 from goblinshift.files.limits import MAX_FILE_BYTES
@@ -270,15 +271,43 @@ def test_catalogo_lista_as_receitas_implementadas() -> None:
         ("pdf-press", 3),
         ("media-mill", 1),
         ("media-mill", 2),
+        ("media-mill", 3),
     }
 
 
 def test_media_mill_v2_entra_ao_lado_da_v1_com_os_mesmos_limites() -> None:
     v1 = CATALOG.get_version("media-mill", 1)
     v2 = CATALOG.get_version("media-mill", 2)
+    v3 = CATALOG.get_version("media-mill", 3)
 
-    assert v2.status is VersionStatus.CURRENT
+    assert v2.status is VersionStatus.DEPRECATED
+    assert date(2027, 1, 31) == MEDIA_MILL_V3_MERGE_DEADLINE
+    assert v2.sunset_at == sunset_after_merge(MEDIA_MILL_V3_MERGE_DEADLINE)
+    assert v2.sunset_at == datetime(2027, 6, 1, tzinfo=UTC)
     assert v2.limits == v1.limits
+    assert v3.status is VersionStatus.CURRENT
+    assert v3.sunset_at is None
+    assert v3.limits == {**v1.limits, "max_video_transcode_s": 60}
+
+
+def test_media_mill_v3_publica_os_quatro_ajustes_prontos() -> None:
+    v3 = CATALOG.get_version("media-mill", 3)
+
+    assert [preset.key for preset in v3.system_presets] == [
+        "podcast-mp3-mono",
+        "storyboard-3x3-webp",
+        "clip-webm-720p",
+        "audio-lossless-flac",
+    ]
+    by_key = {preset.key: v3.resolve(preset.parameters) for preset in v3.system_presets}
+    assert by_key["podcast-mp3-mono"]["audio_format"] == "mp3"
+    assert by_key["podcast-mp3-mono"]["audio_channels"] == "mono"
+    assert by_key["podcast-mp3-mono"]["normalize_loudness"] is True
+    assert by_key["storyboard-3x3-webp"]["contact_sheet"] is True
+    assert by_key["storyboard-3x3-webp"]["thumbnail_count"] == 9
+    assert by_key["clip-webm-720p"]["transcode_video"] is True
+    assert by_key["clip-webm-720p"]["video_max_height"] == 720
+    assert by_key["audio-lossless-flac"]["audio_format"] == "flac"
 
 
 def test_media_mill_v1_fica_deprecated_por_90_dias_ou_mais() -> None:

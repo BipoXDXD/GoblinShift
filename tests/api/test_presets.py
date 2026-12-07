@@ -563,3 +563,29 @@ def test_openapi_publica_o_corpo_como_variantes_do_catalogo(client: TestClient) 
     assert put_spec["requestBody"]["content"]["application/json"]["schema"] == schema
     if_match = [p for p in put_spec["parameters"] if p["name"] == "If-Match"]
     assert if_match[0]["required"] is True
+
+
+def test_post_presets_aceita_media_mill_v3_sem_sunset(
+    client: TestClient, factory: sessionmaker[Session]
+) -> None:
+    account = Account(factory)
+    payload = {
+        "name": "Clipe VP9",
+        "recipe_id": "media-mill",
+        "recipe_version": 3,
+        "parameters": {
+            "extract_audio": False,
+            "thumbnail_count": 0,
+            "transcode_video": True,
+            "video_max_height": 720,
+        },
+    }
+
+    response = client.post(PRESETS, json=payload, headers=account.headers)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["recipe_id"] == "media-mill"
+    assert body["recipe_version"] == 3
+    assert body["parameters"]["transcode_video"] is True
+    assert "sunset" not in response.headers

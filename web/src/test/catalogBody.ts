@@ -97,6 +97,68 @@ const IMAGE_FORGE_V3_SYSTEM_PRESETS: CatalogVersion["system_presets"] = [
   },
 ];
 
+/** Os parâmetros resolvidos de um ajuste pronto do media-mill v3: os defaults com as trocas. */
+function mediaMillPresetV3(changes: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return {
+    audio_bitrate_kbps: 192,
+    audio_channels: "preserve",
+    audio_format: "wav",
+    audio_sample_rate_hz: null,
+    audio_stream_index: null,
+    contact_sheet: false,
+    extract_audio: true,
+    normalize_loudness: false,
+    thumbnail_count: 1,
+    thumbnail_format: "jpeg",
+    thumbnail_max_side_px: 640,
+    thumbnail_positions_pct: null,
+    transcode_video: false,
+    trim_end_ms: null,
+    trim_start_ms: 0,
+    video_max_height: 720,
+    video_quality: "balanced",
+    ...changes,
+  };
+}
+
+function mediaMillSystemPreset(
+  presetKey: string,
+  name: string,
+  changes: Readonly<Record<string, unknown>>,
+): CatalogVersion["system_presets"][number] {
+  return { key: presetKey, name, parameters: mediaMillPresetV3(changes) };
+}
+
+const MEDIA_MILL_V3_SYSTEM_PRESETS: CatalogVersion["system_presets"] = [
+  mediaMillSystemPreset("podcast-mp3-mono", "Podcast MP3 mono", {
+    extract_audio: true,
+    audio_format: "mp3",
+    audio_bitrate_kbps: 128,
+    audio_channels: "mono",
+    normalize_loudness: true,
+    thumbnail_count: 0,
+  }),
+  mediaMillSystemPreset("storyboard-3x3-webp", "Grade 3x3 WebP", {
+    extract_audio: false,
+    thumbnail_count: 9,
+    thumbnail_format: "webp",
+    thumbnail_max_side_px: 640,
+    contact_sheet: true,
+  }),
+  mediaMillSystemPreset("clip-webm-720p", "Clipe WebM 720p", {
+    extract_audio: false,
+    thumbnail_count: 0,
+    transcode_video: true,
+    video_max_height: 720,
+    video_quality: "balanced",
+  }),
+  mediaMillSystemPreset("audio-lossless-flac", "Áudio FLAC sem perdas", {
+    extract_audio: true,
+    audio_format: "flac",
+    thumbnail_count: 0,
+  }),
+];
+
 export const CATALOG_BODY = {
   recipes: [
     {
@@ -608,7 +670,8 @@ export const CATALOG_BODY = {
         },
         {
           version: 2,
-          status: "current",
+          status: "deprecated",
+          sunset_at: "2027-06-01T00:00:00Z",
           limits: {
             max_inputs: 5,
             max_input_bytes: 268435456,
@@ -662,6 +725,123 @@ export const CATALOG_BODY = {
               trim_end_ms: {
                 anyOf: [{ type: "integer", minimum: 1, maximum: 300000 }, { type: "null" }],
                 default: null,
+              },
+            },
+          },
+        },
+        {
+          version: 3,
+          status: "current",
+          limits: {
+            max_inputs: 5,
+            max_input_bytes: 268435456,
+            max_total_input_bytes: 536870912,
+            max_duration_s: 300,
+            max_long_side_px: 1920,
+            max_short_side_px: 1080,
+            max_fps: 60,
+            max_audio_sample_rate_hz: 48000,
+            max_audio_channels: 2,
+            thumbnail_max_side_px: 640,
+            max_video_transcode_s: 60,
+          },
+          defaults: {
+            audio_bitrate_kbps: 192,
+            audio_channels: "preserve",
+            audio_format: "wav",
+            audio_sample_rate_hz: null,
+            audio_stream_index: null,
+            contact_sheet: false,
+            extract_audio: true,
+            normalize_loudness: false,
+            thumbnail_count: 1,
+            thumbnail_format: "jpeg",
+            thumbnail_max_side_px: 640,
+            thumbnail_positions_pct: null,
+            transcode_video: false,
+            trim_end_ms: null,
+            trim_start_ms: 0,
+            video_max_height: 720,
+            video_quality: "balanced",
+          },
+          system_presets: MEDIA_MILL_V3_SYSTEM_PRESETS,
+          parameters_schema: {
+            type: "object",
+            allOf: [
+              {
+                if: { properties: { audio_format: { const: "mp3" } }, required: ["audio_format"] },
+                then: { properties: { audio_bitrate_kbps: { enum: [128, 160, 192, 256, 320] } } },
+              },
+              {
+                if: { properties: { audio_format: { const: "aac" } }, required: ["audio_format"] },
+                then: { properties: { audio_bitrate_kbps: { enum: [96, 128, 160, 192, 256] } } },
+              },
+              {
+                if: { properties: { audio_format: { const: "opus" } }, required: ["audio_format"] },
+                then: { properties: { audio_bitrate_kbps: { enum: [64, 96, 128, 160, 192] } } },
+              },
+            ],
+            properties: {
+              extract_audio: { type: "boolean", default: true },
+              audio_format: {
+                type: "string",
+                enum: ["wav", "flac", "mp3", "aac", "opus"],
+                default: "wav",
+              },
+              audio_stream_index: {
+                anyOf: [{ type: "integer", minimum: 0, maximum: 15 }, { type: "null" }],
+                default: null,
+              },
+              thumbnail_count: { type: "integer", enum: [0, 1, 3, 6, 9], default: 1 },
+              audio_bitrate_kbps: {
+                type: "integer",
+                enum: [64, 96, 128, 160, 192, 256, 320],
+                default: 192,
+              },
+              trim_start_ms: { type: "integer", minimum: 0, maximum: 300000, default: 0 },
+              trim_end_ms: {
+                anyOf: [{ type: "integer", minimum: 1, maximum: 300000 }, { type: "null" }],
+                default: null,
+              },
+              thumbnail_positions_pct: {
+                anyOf: [
+                  {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 9,
+                    items: { type: "integer", minimum: 0, maximum: 100 },
+                  },
+                  { type: "null" },
+                ],
+                default: null,
+              },
+              thumbnail_format: {
+                type: "string",
+                enum: ["jpeg", "webp", "png"],
+                default: "jpeg",
+              },
+              thumbnail_max_side_px: {
+                type: "integer",
+                enum: [320, 640, 960, 1280],
+                default: 640,
+              },
+              contact_sheet: { type: "boolean", default: false },
+              audio_channels: {
+                type: "string",
+                enum: ["preserve", "mono", "stereo"],
+                default: "preserve",
+              },
+              audio_sample_rate_hz: {
+                anyOf: [{ type: "integer", enum: [44100, 48000] }, { type: "null" }],
+                default: null,
+              },
+              normalize_loudness: { type: "boolean", default: false },
+              transcode_video: { type: "boolean", default: false },
+              video_max_height: { type: "integer", enum: [360, 480, 720], default: 720 },
+              video_quality: {
+                type: "string",
+                enum: ["compact", "balanced", "high"],
+                default: "balanced",
               },
             },
           },

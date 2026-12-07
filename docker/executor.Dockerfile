@@ -23,24 +23,25 @@ RUN uv export --locked --only-group executor --no-emit-project --format requirem
 # verificado com a assinatura GPG da chave de releases do FFmpeg, FCF9 86EA 15E6 E293 A564 4F10
 # B432 2F04 D676 58D8, ao fixar a versão). `--disable-everything` e só o que o Media Mill usa:
 # os demuxers mov e matroska, os decoders da allowlist, os encoders de JPEG, WAV, FLAC, AAC (o
-# nativo), MP3 e Opus e os protocolos file e pipe. hls, concat, image2 como entrada, http e afins
-# nem existem no binário; as flags de cada chamada (-protocol_whitelist file, -f forçado)
-# continuam valendo por cima. As únicas bibliotecas externas são o LAME (LGPL 2+) e o Opus
-# (BSD-3), estáticas (ADR 063): sem `--enable-gpl` nem `--enable-nonfree`, o binário continua
-# LGPL 2.1 e autocontido, com a licença copiada para a imagem.
+# nativo), MP3, Opus e VP9, os muxers correspondentes (incluindo webm), o filtro loudnorm e os
+# protocolos file e pipe. hls, concat, image2 como entrada, http e afins nem existem no binário; as
+# flags de cada chamada (-protocol_whitelist file, -f forçado) continuam valendo por cima. As
+# únicas bibliotecas externas são o LAME (LGPL 2+), o Opus (BSD-3) e o libvpx (BSD-3 + Patents),
+# estáticas (ADR 063 e ADR 078): sem `--enable-gpl`, `--enable-nonfree` nem `--enable-version3`,
+# o binário continua LGPL 2.1 e autocontido, com as licenças copiadas para a imagem.
 # Mesma base da imagem final, para o binário ligar contra a mesma glibc.
 FROM python:3.14.10-slim-trixie@sha256:930e1abba7c4e8f96ed93e8012c35d174d7732752731bbd5e8e757d7ec6f3966 AS ffmpeg
 # Cada ARG fica logo antes do RUN que o usa: subir uma versão não invalida o cache das camadas
 # anteriores (o apt e as outras bibliotecas).
 # nasm só no amd64 (assembly x86 do decoder H.264); no arm64 o NEON vem do próprio compilador.
 RUN apt-get update -q \
- && apt-get install -yq --no-install-recommends gcc libc6-dev make pkg-config xz-utils curl \
+ && apt-get install -yq --no-install-recommends gcc g++ libc6-dev make pkg-config xz-utils curl \
         ca-certificates $(if [ "$(dpkg --print-architecture)" = amd64 ]; then echo nasm; fi) \
  && rm -rf /var/lib/apt/lists/*
 # Mesmo padrão do FFmpeg: origem oficial, o `.orig` do Debian só se o download falhar, e o
 # SHA-256 conferido depois, venha de onde vier; hash que não confere derruba o build.
-# LAME e Opus (ADR 063): o Trivy não os vê dentro do binário, então as CVEs se acompanham por
-# estas versões.
+# LAME, Opus (ADR 063) e libvpx (ADR 078): o Trivy não os vê dentro do binário, então as CVEs se
+# acompanham por estas versões.
 # Estáticos em /opt/codecs, que não vai para a imagem final; as licenças vão junto das do FFmpeg,
 # que a imagem e o worker de desenvolvimento já copiam. Do LAME, só a biblioteca de codificação:
 # sem o executável e sem o decoder de MP3 (o mpg123 embutido), que ninguém chama.
@@ -77,6 +78,22 @@ RUN { curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 
  && make -j"$(nproc)" \
  && make install \
  && install -D -m 0644 COPYING /opt/ffmpeg/share/doc/ffmpeg/opus/COPYING
+WORKDIR /build/libvpx
+# O SHA-256 do libvpx 1.15.2 é o mesmo na tag do GitHub e no `.orig.tar.gz` do Debian.
+ARG LIBVPX_VERSION=1.15.2
+ARG LIBVPX_SHA256=26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa
+RUN { curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o libvpx.tar.gz "https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX_VERSION}.tar.gz" \
+      || curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o libvpx.tar.gz "https://deb.debian.org/debian/pool/main/libv/libvpx/libvpx_${LIBVPX_VERSION}.orig.tar.gz"; } \
+ && echo "${LIBVPX_SHA256}  libvpx.tar.gz" | sha256sum -c - \
+ && tar -xzf libvpx.tar.gz --strip-components=1 \
+ && rm libvpx.tar.gz \
+ && ./configure --disable-shared --enable-static --prefix=/opt/codecs \
+        --disable-examples --disable-tools --disable-docs --disable-unit-tests \
+        --disable-vp8 --disable-vp9-decoder --enable-vp9-encoder \
+ && make -j"$(nproc)" \
+ && make install \
+ && install -D -m 0644 LICENSE /opt/ffmpeg/share/doc/ffmpeg/libvpx/LICENSE \
+ && install -D -m 0644 PATENTS /opt/ffmpeg/share/doc/ffmpeg/libvpx/PATENTS
 WORKDIR /build/ffmpeg
 # Segunda origem: o ffmpeg.org já ficou fora do ar e travou CI e release. O Debian publica o mesmo
 # tarball, e o SHA-256 abaixo é o que garante a integridade, venha de onde vier.
@@ -91,16 +108,16 @@ RUN PKG_CONFIG_PATH=/opt/codecs/lib/pkgconfig ./configure --prefix=/opt/ffmpeg \
         --disable-everything --disable-autodetect --disable-network --disable-doc \
         --disable-debug --disable-ffplay --disable-avdevice --disable-shared --enable-static \
         --enable-ffmpeg --enable-ffprobe --enable-avfilter --enable-swscale --enable-swresample \
-        --enable-libmp3lame --enable-libopus --pkg-config-flags=--static \
+        --enable-libmp3lame --enable-libopus --enable-libvpx --pkg-config-flags=--static \
         --extra-cflags=-I/opt/codecs/include --extra-ldflags=-L/opt/codecs/lib \
         --enable-protocol=file,pipe \
         --enable-demuxer=mov,matroska \
         --enable-decoder=h264,vp8,vp9,aac,opus,vorbis,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be \
         --enable-parser=h264,vp8,vp9,aac,opus,vorbis \
         --enable-bsf=vp9_superframe_split \
-        --enable-encoder=mjpeg,pcm_s16le,flac,aac,libmp3lame,libopus \
-        --enable-muxer=wav,flac,image2,mp3,ipod,opus \
-        --enable-filter=scale,format,aformat,aresample,asetpts,showinfo,ashowinfo,transpose,hflip,vflip,null,anull,trim,atrim \
+        --enable-encoder=mjpeg,pcm_s16le,flac,aac,libmp3lame,libopus,libvpx_vp9 \
+        --enable-muxer=wav,flac,image2,mp3,ipod,opus,webm \
+        --enable-filter=scale,format,aformat,aresample,asetpts,showinfo,ashowinfo,transpose,hflip,vflip,null,anull,trim,atrim,loudnorm \
  && make -j"$(nproc)" \
  && make install \
  && install -D -m 0644 COPYING.LGPLv2.1 /opt/ffmpeg/share/doc/ffmpeg/COPYING.LGPLv2.1 \

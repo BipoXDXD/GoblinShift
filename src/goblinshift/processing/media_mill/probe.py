@@ -109,16 +109,20 @@ def inspect(info: MediaInfo, container: Container, plan: MillPlan, limits: Limit
     _require_size_within(video, limits)
     frame_rate = _checked_frame_rate(video, limits)
     _require_square_pixels(video)
+    rotation = _checked_rotation(video)
+    audio: AudioStream | None = None
+    if plan.extract_audio or (plan.transcode_video and info.audios):
+        audio = _chosen_audio(info.audios, plan, limits)
     return Inspected(
         container=container,
         codec=video.codec,
         width=video.width,
         height=video.height,
-        rotation=_checked_rotation(video),
+        rotation=rotation,
         frame_rate=frame_rate,
         duration_s=duration,
         video_duration_s=video.duration_s or duration,
-        audio=_chosen_audio(info.audios, plan, limits) if plan.extract_audio else None,
+        audio=audio,
     )
 
 

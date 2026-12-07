@@ -62,7 +62,7 @@ import { DeletionFailures } from "./DeletionFailures";
 import { saveDraft } from "./draft";
 import { loadSample } from "./samples";
 import { SavePreset } from "./SavePreset";
-import { SystemPresets } from "./SystemPresets";
+import { SystemPresets, systemPresetName } from "./SystemPresets";
 import { UpdatePreset } from "./UpdatePreset";
 import type { FolderPick } from "../upload/folderFiles";
 import { UploadEntryView } from "./UploadEntryView";
@@ -320,7 +320,7 @@ export function Workbench({
     setForm(next);
     setDraft(next.initialDraft);
     setApplied({ key: preset.key, count: (applied?.count ?? 0) + 1 });
-    setPresetNotice(TEXT.workbench.systemPresets.applied(preset.name));
+    setPresetNotice(TEXT.workbench.systemPresets.applied(systemPresetName(preset)));
   };
   const onSubmit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();

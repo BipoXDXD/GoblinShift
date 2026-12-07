@@ -1069,7 +1069,7 @@ export interface components {
          *     para `succeeded_with_warnings`). Lista fechada: vão para o banco e para a API.
          * @enum {string}
          */
-        ItemNoticeCode: "IMAGE_P3_CONVERTED" | "AUDIO_RESAMPLED" | "MEDIA_TRIM_CLAMPED";
+        ItemNoticeCode: "IMAGE_P3_CONVERTED" | "AUDIO_RESAMPLED" | "MEDIA_TRIM_CLAMPED" | "MEDIA_AUDIO_ALREADY_MONO";
         /**
          * ItemRejectionCode
          * @description Códigos de rejeição por item do catálogo de 1.6: lista fechada.
@@ -1078,7 +1078,7 @@ export interface components {
          *     código, porque o relatório vem do sandbox e o código vai para o banco e para a API.
          * @enum {string}
          */
-        ItemRejectionCode: "UNSUPPORTED_FORMAT" | "UNSUPPORTED_BIT_DEPTH" | "UNSUPPORTED_COLOR_PROFILE" | "IMAGE_TOO_LARGE" | "CSV_STRUCTURE_INVALID" | "FIELD_LIMIT_EXCEEDED" | "MEDIA_TOO_LARGE" | "AUDIO_LIMIT_EXCEEDED" | "AUDIO_STREAM_NOT_FOUND" | "TRIM_OUT_OF_RANGE";
+        ItemRejectionCode: "UNSUPPORTED_FORMAT" | "UNSUPPORTED_BIT_DEPTH" | "UNSUPPORTED_COLOR_PROFILE" | "IMAGE_TOO_LARGE" | "CSV_STRUCTURE_INVALID" | "FIELD_LIMIT_EXCEEDED" | "MEDIA_TOO_LARGE" | "AUDIO_LIMIT_EXCEEDED" | "AUDIO_STREAM_NOT_FOUND" | "TRIM_OUT_OF_RANGE" | "VIDEO_TRANSCODE_TOO_LONG";
         /**
          * ItemStatus
          * @enum {string}
@@ -5183,6 +5183,90 @@ export interface operations {
                         /** Trim End Ms */
                         trim_end_ms?: number | null;
                     } & (unknown & unknown & unknown);
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** MediaMillV3Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3 | 6 | 9;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                        /** Thumbnail Positions Pct */
+                        thumbnail_positions_pct?: number[] | null;
+                        /**
+                         * ThumbnailFormat
+                         * @default jpeg
+                         * @enum {string}
+                         */
+                        thumbnail_format?: "jpeg" | "webp" | "png";
+                        /**
+                         * @default 640
+                         * @enum {integer}
+                         */
+                        thumbnail_max_side_px?: 320 | 640 | 960 | 1280;
+                        /**
+                         * Contact Sheet
+                         * @default false
+                         */
+                        contact_sheet?: boolean;
+                        /**
+                         * AudioChannels
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        audio_channels?: "preserve" | "mono" | "stereo";
+                        audio_sample_rate_hz?: (44100 | 48000) | null;
+                        /**
+                         * Normalize Loudness
+                         * @default false
+                         */
+                        normalize_loudness?: boolean;
+                        /**
+                         * Transcode Video
+                         * @default false
+                         */
+                        transcode_video?: boolean;
+                        /**
+                         * @default 720
+                         * @enum {integer}
+                         */
+                        video_max_height?: 360 | 480 | 720;
+                        /**
+                         * VideoQuality
+                         * @default balanced
+                         * @enum {string}
+                         */
+                        video_quality?: "compact" | "balanced" | "high";
+                    } & (unknown & unknown & unknown);
                 });
             };
         };
@@ -6060,6 +6144,90 @@ export interface operations {
                         trim_start_ms?: number;
                         /** Trim End Ms */
                         trim_end_ms?: number | null;
+                    } & (unknown & unknown & unknown);
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** MediaMillV3Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3 | 6 | 9;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                        /** Thumbnail Positions Pct */
+                        thumbnail_positions_pct?: number[] | null;
+                        /**
+                         * ThumbnailFormat
+                         * @default jpeg
+                         * @enum {string}
+                         */
+                        thumbnail_format?: "jpeg" | "webp" | "png";
+                        /**
+                         * @default 640
+                         * @enum {integer}
+                         */
+                        thumbnail_max_side_px?: 320 | 640 | 960 | 1280;
+                        /**
+                         * Contact Sheet
+                         * @default false
+                         */
+                        contact_sheet?: boolean;
+                        /**
+                         * AudioChannels
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        audio_channels?: "preserve" | "mono" | "stereo";
+                        audio_sample_rate_hz?: (44100 | 48000) | null;
+                        /**
+                         * Normalize Loudness
+                         * @default false
+                         */
+                        normalize_loudness?: boolean;
+                        /**
+                         * Transcode Video
+                         * @default false
+                         */
+                        transcode_video?: boolean;
+                        /**
+                         * @default 720
+                         * @enum {integer}
+                         */
+                        video_max_height?: 360 | 480 | 720;
+                        /**
+                         * VideoQuality
+                         * @default balanced
+                         * @enum {string}
+                         */
+                        video_quality?: "compact" | "balanced" | "high";
                     } & (unknown & unknown & unknown);
                 });
             };
@@ -7086,6 +7254,90 @@ export interface operations {
                         trim_start_ms?: number;
                         /** Trim End Ms */
                         trim_end_ms?: number | null;
+                    } & (unknown & unknown & unknown);
+                } | {
+                    /** @constant */
+                    recipe_id: "media-mill";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** MediaMillV3Parameters */
+                    parameters: {
+                        /**
+                         * Extract Audio
+                         * @default true
+                         */
+                        extract_audio?: boolean;
+                        /**
+                         * AudioFormatV2
+                         * @default wav
+                         * @enum {string}
+                         */
+                        audio_format?: "wav" | "flac" | "mp3" | "aac" | "opus";
+                        /** Audio Stream Index */
+                        audio_stream_index?: number | null;
+                        /**
+                         * @default 1
+                         * @enum {integer}
+                         */
+                        thumbnail_count?: 0 | 1 | 3 | 6 | 9;
+                        /**
+                         * @default 192
+                         * @enum {integer}
+                         */
+                        audio_bitrate_kbps?: 64 | 96 | 128 | 160 | 192 | 256 | 320;
+                        /**
+                         * Trim Start Ms
+                         * @default 0
+                         */
+                        trim_start_ms?: number;
+                        /** Trim End Ms */
+                        trim_end_ms?: number | null;
+                        /** Thumbnail Positions Pct */
+                        thumbnail_positions_pct?: number[] | null;
+                        /**
+                         * ThumbnailFormat
+                         * @default jpeg
+                         * @enum {string}
+                         */
+                        thumbnail_format?: "jpeg" | "webp" | "png";
+                        /**
+                         * @default 640
+                         * @enum {integer}
+                         */
+                        thumbnail_max_side_px?: 320 | 640 | 960 | 1280;
+                        /**
+                         * Contact Sheet
+                         * @default false
+                         */
+                        contact_sheet?: boolean;
+                        /**
+                         * AudioChannels
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        audio_channels?: "preserve" | "mono" | "stereo";
+                        audio_sample_rate_hz?: (44100 | 48000) | null;
+                        /**
+                         * Normalize Loudness
+                         * @default false
+                         */
+                        normalize_loudness?: boolean;
+                        /**
+                         * Transcode Video
+                         * @default false
+                         */
+                        transcode_video?: boolean;
+                        /**
+                         * @default 720
+                         * @enum {integer}
+                         */
+                        video_max_height?: 360 | 480 | 720;
+                        /**
+                         * VideoQuality
+                         * @default balanced
+                         * @enum {string}
+                         */
+                        video_quality?: "compact" | "balanced" | "high";
                     } & (unknown & unknown & unknown);
                 });
             };

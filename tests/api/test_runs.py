@@ -1370,6 +1370,7 @@ def test_openapi_publica_a_variante_do_catalogo(client: TestClient) -> None:
         ("pdf-press", 3),
         ("media-mill", 1),
         ("media-mill", 2),
+        ("media-mill", 3),
     ]
     assert schema["unevaluatedProperties"] is False
     assert operation["operationId"] == "createRun"

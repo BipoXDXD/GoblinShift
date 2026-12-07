@@ -1115,6 +1115,7 @@ describe("Bancada", () => {
     await screen.findByRole("heading", { level: 1, name: "Execução" });
     expect(await bodyOf(runRequests(api.requests)[0])).toMatchObject({
       recipe_id: "media-mill",
+      recipe_version: 3,
       parameters: {
         extract_audio: true,
         audio_format: "flac",
@@ -1136,7 +1137,9 @@ describe("Bancada", () => {
     await user.click(screen.getByRole("button", { name: "Executar" }));
 
     expect(
-      await screen.findByRole("link", { name: /^Extrair o áudio: peça ao menos uma saída/ }),
+      await screen.findByRole("link", {
+        name: /^Extrair o áudio: peça ao menos uma saída/,
+      }),
     ).toHaveAttribute("href", "#media-mill-extract_audio");
     expect(runRequests(api.requests)).toHaveLength(0);
   });

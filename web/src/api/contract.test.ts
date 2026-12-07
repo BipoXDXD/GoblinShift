@@ -23,7 +23,7 @@ describe("contrato gerado de POST /runs", () => {
     expectTypeOf<Variant<"image-forge">["recipe_version"]>().toEqualTypeOf<1 | 2 | 3>();
     expectTypeOf<Variant<"downloads-detox">["recipe_version"]>().toEqualTypeOf<1 | 2 | 3>();
     expectTypeOf<Variant<"pdf-press">["recipe_version"]>().toEqualTypeOf<1 | 2 | 3>();
-    expectTypeOf<Variant<"media-mill">["recipe_version"]>().toEqualTypeOf<1 | 2>();
+    expectTypeOf<Variant<"media-mill">["recipe_version"]>().toEqualTypeOf<1 | 2 | 3>();
   });
 
   it("dá à CSV Janitor v1 os próprios parâmetros, sem index signature", () => {
@@ -216,6 +216,53 @@ describe("contrato gerado de POST /runs", () => {
       | "audio_bitrate_kbps"
       | "trim_start_ms"
       | "trim_end_ms"
+    >();
+  });
+
+  it("dá ao Media Mill v3 os da v2 mais miniaturas, áudio v3 e vídeo WebM VP9", () => {
+    type Parameters = Extract<Variant<"media-mill">, { recipe_version: 3 }>["parameters"];
+
+    expectTypeOf<Parameters["thumbnail_count"]>().toEqualTypeOf<0 | 1 | 3 | 6 | 9 | undefined>();
+    expectTypeOf<Parameters["thumbnail_positions_pct"]>().toEqualTypeOf<
+      number[] | null | undefined
+    >();
+    expectTypeOf<Parameters["thumbnail_format"]>().toEqualTypeOf<
+      "jpeg" | "webp" | "png" | undefined
+    >();
+    expectTypeOf<Parameters["thumbnail_max_side_px"]>().toEqualTypeOf<
+      320 | 640 | 960 | 1280 | undefined
+    >();
+    expectTypeOf<Parameters["contact_sheet"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<Parameters["audio_channels"]>().toEqualTypeOf<
+      "preserve" | "mono" | "stereo" | undefined
+    >();
+    expectTypeOf<Parameters["audio_sample_rate_hz"]>().toEqualTypeOf<
+      44100 | 48000 | null | undefined
+    >();
+    expectTypeOf<Parameters["normalize_loudness"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<Parameters["transcode_video"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<Parameters["video_max_height"]>().toEqualTypeOf<360 | 480 | 720 | undefined>();
+    expectTypeOf<Parameters["video_quality"]>().toEqualTypeOf<
+      "compact" | "balanced" | "high" | undefined
+    >();
+    expectTypeOf<keyof Parameters>().toEqualTypeOf<
+      | "extract_audio"
+      | "audio_format"
+      | "audio_stream_index"
+      | "thumbnail_count"
+      | "audio_bitrate_kbps"
+      | "trim_start_ms"
+      | "trim_end_ms"
+      | "thumbnail_positions_pct"
+      | "thumbnail_format"
+      | "thumbnail_max_side_px"
+      | "contact_sheet"
+      | "audio_channels"
+      | "audio_sample_rate_hz"
+      | "normalize_loudness"
+      | "transcode_video"
+      | "video_max_height"
+      | "video_quality"
     >();
   });
 

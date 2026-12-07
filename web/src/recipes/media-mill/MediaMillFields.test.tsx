@@ -1,7 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { I18nProvider } from "../../i18n/context";
+import { setLocale } from "../../i18n/locale";
 import { axeViolations } from "../../test/axe";
 import type { RecipeDraft } from "../types";
 import { MediaMillFields } from "./MediaMillFields";
@@ -16,6 +18,30 @@ const SETTINGS: MediaMillSettings = {
     audio_bitrate_kbps: 192,
     trim_start: "",
     trim_end: "",
+    thumbnail_positions_pct: "",
+    thumbnail_format: "jpeg",
+    thumbnail_max_side_px: 640,
+    contact_sheet: false,
+    audio_channels: "preserve",
+    audio_sample_rate_hz: null,
+    normalize_loudness: false,
+    transcode_video: false,
+    video_max_height: 720,
+    video_quality: "balanced",
+  },
+  disabledValues: {
+    audio_format: "wav",
+    audio_stream_index: "",
+    audio_bitrate_kbps: 192,
+    thumbnail_positions_pct: "",
+    thumbnail_format: "jpeg",
+    thumbnail_max_side_px: 640,
+    contact_sheet: false,
+    audio_channels: "preserve",
+    audio_sample_rate_hz: null,
+    normalize_loudness: false,
+    video_max_height: 720,
+    video_quality: "balanced",
   },
   limits: {
     maxStreamIndex: 15,
@@ -23,6 +49,7 @@ const SETTINGS: MediaMillSettings = {
     maxSampleRateHz: 48000,
     maxChannels: 2,
     maxTrimMs: 300000,
+    maxVideoTranscodeS: 60,
   },
   bitratesByFormat: {
     mp3: [128, 160, 192, 256, 320],
@@ -35,12 +62,14 @@ function setup(errors: ReadonlyMap<string, string> = new Map()) {
   const onDraftChange = vi.fn<(draft: RecipeDraft<"media-mill">) => void>();
   const user = userEvent.setup();
   const view = render(
-    <MediaMillFields
-      settings={SETTINGS}
-      errors={errors}
-      onDraftChange={onDraftChange}
-      inputs={[]}
-    />,
+    <I18nProvider>
+      <MediaMillFields
+        settings={SETTINGS}
+        errors={errors}
+        onDraftChange={onDraftChange}
+        inputs={[]}
+      />
+    </I18nProvider>,
   );
   const lastDraft = (): RecipeDraft<"media-mill"> => {
     const draft = onDraftChange.mock.lastCall?.[0];
@@ -49,8 +78,12 @@ function setup(errors: ReadonlyMap<string, string> = new Map()) {
     }
     return draft;
   };
-  return { user, lastDraft, container: view.container };
+  return { user, lastDraft, onDraftChange, container: view.container };
 }
+
+afterEach(async () => {
+  await setLocale("pt-BR");
+});
 
 const extract = () => screen.getByRole("checkbox", { name: "Extrair o áudio" });
 const flac = () => screen.getByRole("radio", { name: "FLAC (compressão sem perdas)" });
@@ -60,34 +93,59 @@ const aac = () =>
 const opus = () =>
   screen.getByRole("radio", { name: "Opus (com perda, menor tamanho; sai em 48 kHz)" });
 const bitrate = () => screen.getByRole("combobox", { name: "Qualidade do áudio, em kbps" });
+const channels = () => screen.getByRole("combobox", { name: "Canais do áudio" });
+const sampleRate = () => screen.getByRole("combobox", { name: "Taxa de amostragem" });
+const normalizeLoudness = () =>
+  screen.getByRole("checkbox", { name: "Normalizar volume (EBU R128)" });
 const formatGroup = () => screen.getByRole("group", { name: "Formato do áudio" });
 const track = () => screen.getByRole("textbox", { name: "Faixa de áudio" });
 const trimStart = () => screen.getByRole("textbox", { name: "Início do trecho" });
 const trimEnd = () => screen.getByRole("textbox", { name: "Fim do trecho" });
 const three = () => screen.getByRole("radio", { name: "Três, em 10%, 50% e 90% da duração" });
+const nine = () => screen.getByRole("radio", { name: "Nove, distribuídas na duração" });
 const none = () => screen.getByRole("radio", { name: "Nenhuma" });
+const thumbPositions = () => screen.getByRole("textbox", { name: "Instantes personalizados (%)" });
+const thumbFormat = () => screen.getByRole("combobox", { name: "Formato das miniaturas" });
+const thumbMaxSide = () => screen.getByRole("combobox", { name: "Lado máximo da miniatura" });
+const contactSheet = () =>
+  screen.getByRole("checkbox", { name: "Montar tira de contato (grade única)" });
+const transcodeVideo = () =>
+  screen.getByRole("checkbox", { name: "Converter vídeo curto para WebM (VP9)" });
+const videoMaxHeight = () => screen.getByRole("combobox", { name: "Altura máxima do vídeo" });
+const videoQuality = () => screen.getByRole("combobox", { name: "Qualidade do vídeo WebM" });
 const bitrateOptions = () =>
   within(bitrate())
     .getAllByRole("option")
     .map((option) => option.textContent);
 
 describe("MediaMillFields", () => {
-  it("mostra os defaults e os limites do catálogo", () => {
+  it("mostra os defaults, seções, aviso de 60 s e limites do catálogo", () => {
     setup();
 
     expect(extract()).toBeChecked();
     expect(extract()).toHaveAccessibleDescription(/acima de 48 kHz ou de 2 canais/);
     expect(screen.getByRole("radio", { name: "WAV (PCM, sem compressão)" })).toBeChecked();
+    expect(channels()).toHaveValue("preserve");
+    expect(sampleRate()).toHaveValue("");
+    expect(normalizeLoudness()).not.toBeChecked();
     expect(track()).toHaveValue("");
     expect(track()).toHaveAccessibleDescription(/de 0 a 15/);
     expect(screen.getByRole("radio", { name: "Uma, em 10% da duração" })).toBeChecked();
     expect(screen.getByRole("group", { name: "Miniaturas" })).toHaveAccessibleDescription(
       /640 pixels/,
     );
+    expect(thumbPositions()).toBeEnabled();
+    expect(thumbFormat()).toHaveValue("jpeg");
+    expect(thumbMaxSide()).toHaveValue("640");
+    expect(contactSheet()).not.toBeChecked();
+    expect(transcodeVideo()).not.toBeChecked();
+    expect(transcodeVideo()).toHaveAccessibleDescription(/teto de 60 s pós-recorte/);
+    expect(videoMaxHeight()).toBeDisabled();
+    expect(videoQuality()).toBeDisabled();
     expect(trimStart()).toHaveValue("");
     expect(trimEnd()).toHaveValue("");
     expect(trimEnd()).toHaveAccessibleDescription(
-      "Vazio no fim vai até o final do vídeo. O trecho vale para o áudio e para as miniaturas.",
+      "Vazio no fim vai até o final do vídeo. O trecho vale para o áudio, para as miniaturas e para o vídeo WebM.",
     );
   });
 
@@ -152,55 +210,110 @@ describe("MediaMillFields", () => {
     expect(bitrate()).toHaveValue("128");
   });
 
-  it("o Opus avisa que sai em 48 kHz", async () => {
-    const { user } = setup();
+  it("o Opus avisa que sai em 48 kHz e recusa 44100 Hz", async () => {
+    const { user, lastDraft } = setup();
 
     await user.click(opus());
-
     expect(formatGroup()).toHaveAccessibleDescription(/O Opus sai sempre em 48 kHz\./);
+
+    await user.selectOptions(sampleRate(), "44100");
+    expect(lastDraft()).toEqual({
+      ok: false,
+      issues: [
+        {
+          fieldId: "media-mill-audio_sample_rate_hz",
+          label: "Taxa de amostragem",
+          message: "Opus opera apenas a 48 kHz; escolha Original ou 48 kHz.",
+        },
+      ],
+    });
   });
 
-  it("cada mudança entrega o comando atualizado", async () => {
+  it("cada mudança entrega o comando v3 atualizado", async () => {
     const { user, lastDraft } = setup();
 
     await user.click(flac());
+    await user.selectOptions(channels(), "mono");
+    await user.selectOptions(sampleRate(), "48000");
+    await user.click(normalizeLoudness());
     await user.type(track(), "2");
-    await user.click(three());
+    await user.click(nine());
+    await user.selectOptions(thumbFormat(), "webp");
+    await user.selectOptions(thumbMaxSide(), "1280");
+    await user.click(contactSheet());
+    await user.click(transcodeVideo());
+    await user.selectOptions(videoMaxHeight(), "480");
+    await user.selectOptions(videoQuality(), "high");
     await user.type(trimStart(), "0:05");
-    await user.type(trimEnd(), "1:15,5");
+    await user.type(trimEnd(), "0:45,5");
 
     expect(lastDraft()).toEqual({
       ok: true,
       command: {
         recipe_id: "media-mill",
-        recipe_version: 2,
+        recipe_version: 3,
         parameters: {
           extract_audio: true,
           audio_format: "flac",
           audio_stream_index: 2,
-          thumbnail_count: 3,
+          thumbnail_count: 9,
           audio_bitrate_kbps: 192,
           trim_start_ms: 5000,
-          trim_end_ms: 75500,
+          trim_end_ms: 45500,
+          thumbnail_positions_pct: null,
+          thumbnail_format: "webp",
+          thumbnail_max_side_px: 1280,
+          contact_sheet: true,
+          audio_channels: "mono",
+          audio_sample_rate_hz: 48000,
+          normalize_loudness: true,
+          transcode_video: true,
+          video_max_height: 480,
+          video_quality: "high",
         },
       },
     });
   });
 
-  it("sem extrair áudio, formato, faixa e bitrate ficam visíveis mas desabilitados", async () => {
+  it("sem extrair áudio, controles de áudio ficam visíveis e desabilitados com hint", async () => {
     const { user } = setup();
 
     await user.click(mp3());
+    await user.selectOptions(channels(), "stereo");
+    await user.click(normalizeLoudness());
     await user.click(extract());
 
     expect(flac()).toBeDisabled();
     expect(track()).toBeDisabled();
     expect(bitrate()).toBeDisabled();
+    expect(channels()).toBeDisabled();
+    expect(channels()).toHaveValue("preserve");
+    expect(sampleRate()).toBeDisabled();
+    expect(normalizeLoudness()).toBeDisabled();
+    expect(normalizeLoudness()).not.toBeChecked();
     expect(trimStart()).toBeEnabled();
     expect(formatGroup()).toHaveAccessibleDescription(/Marque Extrair o áudio/);
     expect(bitrate()).toHaveAccessibleDescription(
       "Marque Extrair o áudio para escolher formato, qualidade e faixa.",
     );
+  });
+
+  it("sem miniaturas, opções de miniaturas ficam desabilitadas; com 3/6/9 só posições ficam desabilitadas", async () => {
+    const { user } = setup();
+
+    await user.click(three());
+    expect(thumbPositions()).toBeDisabled();
+    expect(thumbPositions()).toHaveAccessibleDescription(/opção “Uma, em 10% da duração”/);
+    expect(thumbFormat()).toBeEnabled();
+    expect(thumbMaxSide()).toBeEnabled();
+    expect(contactSheet()).toBeEnabled();
+
+    await user.click(none());
+    expect(thumbPositions()).toBeDisabled();
+    expect(thumbFormat()).toBeDisabled();
+    expect(thumbMaxSide()).toBeDisabled();
+    expect(contactSheet()).toBeDisabled();
+    expect(thumbFormat()).toHaveAccessibleDescription(/Escolha ao menos 1 miniatura/);
   });
 
   it("sem nenhuma saída o rascunho é inválido na extração", async () => {
@@ -215,7 +328,32 @@ describe("MediaMillFields", () => {
         {
           fieldId: "media-mill-extract_audio",
           label: "Extrair o áudio",
-          message: "Peça ao menos uma saída: extraia o áudio ou escolha uma ou três miniaturas.",
+          message:
+            "Peça ao menos uma saída: extraia o áudio, escolha miniaturas ou ative a conversão para WebM.",
+        },
+      ],
+    });
+  });
+
+  it("recalcula rascunho no idioma novo ao trocar PT-BR -> EN ao vivo", async () => {
+    const { user, onDraftChange, lastDraft } = setup();
+
+    await user.click(contactSheet());
+    expect(lastDraft()).toMatchObject({
+      ok: false,
+      issues: [{ label: "Montar tira de contato (grade única)" }],
+    });
+
+    const beforeCount = onDraftChange.mock.calls.length;
+    await setLocale("en");
+    expect(onDraftChange.mock.calls.length).toBeGreaterThan(beforeCount);
+    expect(lastDraft()).toEqual({
+      ok: false,
+      issues: [
+        {
+          fieldId: "media-mill-contact_sheet",
+          label: "Build contact sheet (single grid)",
+          message: "Contact sheet requires at least 2 thumbnails.",
         },
       ],
     });

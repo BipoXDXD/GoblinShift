@@ -1,9 +1,9 @@
-"""Estágio `ffmpeg` do docker/executor.Dockerfile lido como texto (ADR 036 e ADR 063).
+"""Estágio `ffmpeg` do docker/executor.Dockerfile lido como texto (ADR 036, ADR 063 e ADR 078).
 
 Os testes `executor_image` (tests/test_executor_image.py) conferem o binário, mas só rodam no
 job `gvisor` da CI, porque constroem a imagem. Estes leem o `configure` e os `ARG` do estágio e
-rodam em qualquer lugar: LGPL sem `--enable-gpl` nem `--enable-nonfree`, LAME e Opus fixados por
-versão e SHA-256, estáticos, e só os encoders e muxers que as receitas usam.
+rodam em qualquer lugar: LGPL sem `--enable-gpl` nem `--enable-nonfree`, LAME, Opus e libvpx
+fixados por versão e SHA-256, estáticos, e só os encoders, muxers e filtros que as receitas usam.
 """
 
 import re
@@ -47,22 +47,35 @@ def test_ffmpeg_continua_sem_gpl_nem_nonfree() -> None:
     assert "--enable-version3" not in options
 
 
-def test_lame_e_opus_tem_versao_e_sha256_fixados() -> None:
+def test_lame_opus_e_libvpx_tem_versao_e_sha256_fixados() -> None:
     args = _args(_ffmpeg_stage())
 
     assert args["LAME_VERSION"] == "3.100"
     assert args["OPUS_VERSION"] == "1.6.1"
-    for name in ("LAME_SHA256", "OPUS_SHA256", "OPUS_DEBIAN_SHA256"):
+    assert args["LIBVPX_VERSION"] == "1.15.2"
+    for name in ("LAME_SHA256", "OPUS_SHA256", "OPUS_DEBIAN_SHA256", "LIBVPX_SHA256"):
         assert SHA256_HEX.fullmatch(args[name]), name
 
 
-def test_lame_e_opus_entram_estaticos_no_ffmpeg() -> None:
+def test_lame_opus_e_libvpx_entram_estaticos_no_ffmpeg() -> None:
     stage = _ffmpeg_stage()
     options = _ffmpeg_configure(stage)
 
-    assert stage.count("--disable-shared --enable-static --prefix=/opt/codecs") == 2
-    assert {"--enable-libmp3lame", "--enable-libopus"} <= set(options)
+    assert stage.count("--disable-shared --enable-static --prefix=/opt/codecs") == 3
+    assert {"--enable-libmp3lame", "--enable-libopus", "--enable-libvpx"} <= set(options)
     assert "--extra-ldflags=-L/opt/codecs/lib" in options
+    for flag in (
+        "--disable-examples",
+        "--disable-tools",
+        "--disable-docs",
+        "--disable-unit-tests",
+        "--disable-vp8",
+        "--disable-vp9-decoder",
+        "--enable-vp9-encoder",
+    ):
+        assert flag in stage, flag
+    assert "/opt/ffmpeg/share/doc/ffmpeg/libvpx/LICENSE" in stage
+    assert "/opt/ffmpeg/share/doc/ffmpeg/libvpx/PATENTS" in stage
 
 
 def test_ffmpeg_so_habilita_os_encoders_e_muxers_das_receitas() -> None:
@@ -75,9 +88,10 @@ def test_ffmpeg_so_habilita_os_encoders_e_muxers_das_receitas() -> None:
         "aac",
         "libmp3lame",
         "libopus",
+        "libvpx_vp9",
     }
-    assert _enabled(options, "muxer") == {"wav", "flac", "image2", "mp3", "ipod", "opus"}
-    assert "asetpts" in _enabled(options, "filter")
+    assert _enabled(options, "muxer") == {"wav", "flac", "image2", "mp3", "ipod", "opus", "webm"}
+    assert {"asetpts", "loudnorm"} <= _enabled(options, "filter")
 
 
 def _runs(stage: str) -> list[str]:
@@ -90,7 +104,7 @@ def test_todo_download_e_conferido_pelo_sha256_depois_de_todas_as_origens() -> N
     # build, em vez de cair na outra origem.
     downloads = [run for run in _runs(_ffmpeg_stage()) if "curl -" in run]
 
-    assert len(downloads) == 3, "FFmpeg, LAME e Opus"
+    assert len(downloads) == 4, "FFmpeg, LAME, Opus e libvpx"
     for run in downloads:
         last_curl = run.rindex("curl -")
         assert "sha256sum -c" in run[last_curl:], run

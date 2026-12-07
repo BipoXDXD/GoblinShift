@@ -131,7 +131,7 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
       "pdf-press":
         "Merges, splits, or selects PDF pages with a live page map, without opening the file in the browser.",
       "media-mill":
-        "Extracts audio from short videos to WAV or FLAC and captures thumbnails, without editing the video.",
+        "Extracts audio from short videos, generates thumbnails or a contact sheet, and transcodes short clips to WebM VP9.",
     },
   },
   share: {
@@ -201,6 +201,12 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
       title: "Quick presets",
       hint: "Fill in the form; you can adjust anything before running.",
       applied: (name) => `Preset ${name} applied.`,
+      names: {
+        "podcast-mp3-mono": "Mono MP3 podcast",
+        "storyboard-3x3-webp": "3x3 WebP storyboard",
+        "clip-webm-720p": "720p WebM clip",
+        "audio-lossless-flac": "Lossless FLAC audio",
+      },
     },
     olderVersionLoaded: (version) =>
       `Loaded from recipe version ${String(version)} and opened in the current version with the same settings.`,
@@ -378,6 +384,8 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
         AUDIO_LIMIT_EXCEEDED: "The audio track exceeds 48 kHz or 2 channels.",
         AUDIO_STREAM_NOT_FOUND: "The video does not contain the requested audio stream.",
         TRIM_OUT_OF_RANGE: "The trim start is past the end of the video.",
+        VIDEO_TRANSCODE_TOO_LONG:
+          "The video segment exceeds 60 s after trimming, the cap for WebM VP9 transcoding. Trim to 60 s or less and try again.",
       },
       warnings: {
         CSV_ALL_RECORDS_FILTERED: "Your filters removed all rows from this table.",
@@ -407,6 +415,8 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
         IMAGE_P3_CONVERTED: "The image was in Display P3 and was converted to sRGB.",
         AUDIO_RESAMPLED: "The audio was resampled to 48 kHz as required by the format.",
         MEDIA_TRIM_CLAMPED: "The trim end exceeded the video length and was clamped.",
+        MEDIA_AUDIO_ALREADY_MONO:
+          "The source audio was already mono (1 channel) and was kept as 1 channel without upmixing.",
       },
       unknownNotice: (code) => `Unknown notice (${code}).`,
       duplicateOf: (position) =>
@@ -879,9 +889,15 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
   },
   mediaMill: {
     title: "Media Mill",
+    sections: {
+      audio: "Audio",
+      thumbnails: "Thumbnails",
+      video: "WebM video (VP9)",
+      trim: "Trim",
+    },
     extractAudio: "Extract audio",
     extractAudioHint: (maxRateKhz, maxChannels) =>
-      `One audio track per video, keeping source channels without downmixing. Videos with audio above ${maxRateKhz} kHz or ${String(maxChannels)} channels are rejected.`,
+      `One audio track per video, keeping source channels by default. Videos with audio above ${maxRateKhz} kHz or ${String(maxChannels)} channels are rejected.`,
     audioFormat: "Audio format",
     audioFormatHint:
       "Both output 16-bit samples, a declared conversion: FLAC does not restore quality already lost in the video.",
@@ -896,31 +912,99 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
       opus: "Opus (lossy, smallest size; outputs at 48 kHz)",
     },
     audioDisabledHint: "Check Extract audio to choose format and track.",
+    audioControlDisabledHint: "Check Extract audio to adjust this setting.",
     audioBitrate: "Audio quality, in kbps",
     audioBitrateLosslessHint: "Applies only to MP3, AAC, and Opus.",
     audioBitrateDisabledHint: "Check Extract audio to choose format, quality, and track.",
+    audioChannels: "Audio channels",
+    audioChannelsHint:
+      "With “Stereo”, tracks that are already mono stay 1-channel and add a note to the result.",
+    audioChannelOptions: {
+      preserve: "Keep original",
+      mono: "Mono (1 channel)",
+      stereo: "Stereo (2 channels)",
+    },
+    audioSampleRate: "Sample rate",
+    audioSampleRateHint:
+      "Original keeps the track rate (or 48 kHz when required by the format). Opus only accepts 48 kHz.",
+    audioSampleRates: {
+      auto: "Original / format default",
+      44100: "44.1 kHz (44100 Hz)",
+      48000: "48 kHz (48000 Hz)",
+    },
+    normalizeLoudness: "Normalize loudness (EBU R128)",
+    normalizeLoudnessHint:
+      "Applies the single-pass loudnorm filter to level loudness across videos.",
     trimStart: "Trim start",
     trimStartHint:
       "Leave empty to start at the beginning. Use m:ss like 1:15, or seconds like 75; tenths after decimal, like 1:15.5.",
     trimEnd: "Trim end",
     trimEndHint:
-      "Leave empty to go to the end of the video. The trim applies to both audio and thumbnails.",
+      "Leave empty to go to the end of the video. The trim applies to audio, thumbnails, and WebM video.",
     audioStreamIndex: "Audio track",
     audioStreamIndexHint: (max) =>
       `Leave empty to use the first audio track of each video. Otherwise enter a number from 0 to ${String(max)}, counting only audio tracks from 0.`,
     thumbnailCount: "Thumbnails",
     thumbnailCountHint: (maxSide) =>
-      `JPEGs up to ${String(maxSide)} pixels on the longest side, without upscaling small videos.`,
+      `Up to ${String(maxSide)} pixels on the longest side by default, without upscaling small videos.`,
     thumbnailCounts: {
       0: "None",
       1: "One, at 10% of duration",
       3: "Three, at 10%, 50%, and 90% of duration",
+      6: "Six, evenly spaced across duration",
+      9: "Nine, evenly spaced across duration",
     },
+    thumbnailPositions: "Custom positions (%)",
+    thumbnailPositionsHint:
+      "Optional, when 1 thumbnail is selected: 1 to 9 strictly increasing integers from 0 to 100, comma-separated (e.g., 10, 50, 90).",
+    thumbnailPositionsDisabledHint: "Available only when “One, at 10% of duration” is selected.",
+    thumbnailFormat: "Thumbnail format",
+    thumbnailFormats: {
+      jpeg: "JPEG (universally compatible)",
+      webp: "WebP (smaller modern format)",
+      png: "PNG (lossless)",
+    },
+    thumbnailMaxSide: "Thumbnail max side",
+    thumbnailMaxSides: {
+      320: "320 px",
+      640: "640 px",
+      960: "960 px",
+      1280: "1280 px",
+    },
+    contactSheet: "Build contact sheet (single grid)",
+    contactSheetHint:
+      "Combines all thumbnails into a single grid image. Requires at least 2 thumbnails.",
+    thumbnailsDisabledHint: "Choose at least 1 thumbnail to adjust this setting.",
+    transcodeVideo: "Transcode short video to WebM (VP9)",
+    transcodeVideoHint: (maxSeconds) =>
+      `Outputs .webm (VP9 + Opus) with a strict ${String(maxSeconds)} s post-trim cap. Videos longer than ${String(maxSeconds)} s after trimming are rejected per item.`,
+    videoMaxHeight: "Maximum video height",
+    videoMaxHeightHint: "Videos smaller than the chosen height are never upscaled.",
+    videoMaxHeights: {
+      360: "360p (up to 360 px tall)",
+      480: "480p (up to 480 px tall)",
+      720: "720p (up to 720 px tall)",
+    },
+    videoQuality: "WebM video quality",
+    videoQualities: {
+      compact: "Compact (smaller file)",
+      balanced: "Balanced (default)",
+      high: "High (sharper)",
+    },
+    videoDisabledHint: "Check Transcode short video to WebM (VP9) to adjust this setting.",
     errors: {
       streamIndex: (max) => `Leave empty or enter a whole number from 0 to ${String(max)}.`,
-      noOutput: "Request at least one output: extract audio or choose 1 or 3 thumbnails.",
+      noOutput:
+        "Request at least one output: extract audio, choose thumbnails, or enable WebM video transcoding.",
       trim: (max) => `Use m:ss like 1:15, or seconds like 75. Maximum is ${max}.`,
       trimEndBeforeStart: "Trim end must come after trim start.",
+      opusSampleRate: "Opus operates only at 48 kHz; choose Original or 48 kHz.",
+      contactSheetNeedsTwo: "Contact sheet requires at least 2 thumbnails.",
+      thumbnailPositionsFormat:
+        "Enter 1 to 9 integers between 0 and 100 separated by commas (e.g., 10, 50, 90).",
+      thumbnailPositionsMax: (max) => `Enter at most ${String(max)} positions.`,
+      thumbnailPositionsRange: "Each position must be a whole number from 0 to 100.",
+      thumbnailPositionsOrder: "Positions must be in strictly increasing order (no duplicates).",
     },
   },
   retention: {

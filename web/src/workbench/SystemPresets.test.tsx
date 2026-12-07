@@ -1,13 +1,19 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SystemPreset } from "../catalog/api";
+import { setLocale } from "../i18n/locale";
 import { axeViolations } from "../test/axe";
 import { catalogVersion } from "../test/catalog";
 import { SystemPresets } from "./SystemPresets";
 
 const PRESETS: readonly SystemPreset[] = catalogVersion("image-forge").system_presets;
+const MEDIA_MILL_PRESETS: readonly SystemPreset[] = catalogVersion("media-mill").system_presets;
+
+afterEach(async () => {
+  await setLocale("pt-BR");
+});
 
 describe("SystemPresets", () => {
   it("uma linha de botões com o título e a dica", () => {
@@ -22,6 +28,28 @@ describe("SystemPresets", () => {
       "E-mail 1024",
       "Redes 1080",
       "AVIF 1600",
+    ]);
+  });
+
+  it("mostra os 4 ajustes prontos do Media Mill v3 em PT-BR e EN", async () => {
+    const { rerender } = render(<SystemPresets presets={MEDIA_MILL_PRESETS} onApply={vi.fn()} />);
+
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Podcast MP3 mono",
+      "Grade 3x3 WebP",
+      "Clipe WebM 720p",
+      "Áudio FLAC sem perdas",
+    ]);
+
+    await setLocale("en");
+    rerender(<SystemPresets presets={MEDIA_MILL_PRESETS} onApply={vi.fn()} />);
+
+    expect(screen.getByRole("group", { name: "Quick presets" })).toBeVisible();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Mono MP3 podcast",
+      "3x3 WebP storyboard",
+      "720p WebM clip",
+      "Lossless FLAC audio",
     ]);
   });
 

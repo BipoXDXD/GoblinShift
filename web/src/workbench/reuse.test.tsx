@@ -210,7 +210,7 @@ describe("Bancada aberta pela execução (reutilizar parâmetros)", () => {
     ).toEqual([]);
   });
 
-  it("parâmetros da v1 do Media Mill abrem na v2 com aviso", async () => {
+  it("parâmetros da v1 do Media Mill abrem na v3 com aviso", async () => {
     setup(
       () =>
         jsonResponse(
@@ -235,6 +235,43 @@ describe("Bancada aberta pela execução (reutilizar parâmetros)", () => {
     expect(screen.getByRole("textbox", { name: "Faixa de áudio" })).toHaveValue("1");
     expect(screen.getByRole("radio", { name: "Três, em 10%, 50% e 90% da duração" })).toBeChecked();
     expect(screen.getByRole("textbox", { name: "Fim do trecho" })).toHaveValue("");
+  });
+
+  it("parâmetros da v2 do Media Mill abrem na v3 com aviso", async () => {
+    setup(
+      () =>
+        jsonResponse(
+          runBody({
+            recipe_id: "media-mill",
+            recipe_version: 2,
+            status: "succeeded",
+            parameters: {
+              extract_audio: true,
+              audio_format: "mp3",
+              audio_bitrate_kbps: 256,
+              audio_stream_index: null,
+              thumbnail_count: 3,
+              trim_start_ms: 5000,
+              trim_end_ms: 45000,
+            },
+          }),
+        ),
+      `/bancada/media-mill?execucao=${RUN_ID}`,
+    );
+
+    const notice = await screen.findByText(/^Parâmetros da execução de /);
+    expect(notice).toHaveTextContent(TEXT.workbench.olderVersionLoaded(2));
+    expect(
+      screen.getByRole("radio", { name: "MP3 (com perda, toca em qualquer lugar)" }),
+    ).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Qualidade do áudio, em kbps" })).toHaveValue(
+      "256",
+    );
+    expect(screen.getByRole("textbox", { name: "Início do trecho" })).toHaveValue("0:05");
+    expect(screen.getByRole("textbox", { name: "Fim do trecho" })).toHaveValue("0:45");
+    expect(
+      screen.getByRole("checkbox", { name: "Converter vídeo curto para WebM (VP9)" }),
+    ).not.toBeChecked();
   });
 });
 

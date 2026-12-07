@@ -7,6 +7,7 @@ import pytest
 from goblinshift.processing.media_mill.commands import (
     AudioEncoding,
     Box,
+    LoudnormMetrics,
     Source,
     audio_argv,
     encoding_for,
@@ -14,12 +15,14 @@ from goblinshift.processing.media_mill.commands import (
     probe_argv,
     read_log,
     thumbnail_argv,
+    transcode_video_argv,
 )
 from goblinshift.processing.media_mill.params_v2 import (
     BITRATES_KBPS,
     DEFAULT_BITRATE_KBPS,
     AudioFormatV2,
 )
+from goblinshift.processing.media_mill.params_v3 import VideoQuality
 from goblinshift.processing.media_mill.signature import Container
 
 FFMPEG = Path("/usr/local/bin/ffmpeg")
@@ -44,6 +47,16 @@ def all_commands(container: Container) -> dict[str, list[str]]:
         ),
         "thumbnail": thumbnail_argv(FFMPEG, source, at_s=1.5, box=box, target=TARGET),
         "before": last_frame_before_argv(FFMPEG, source, until_s=2.7, box=box, target=TARGET),
+        "transcode": transcode_video_argv(
+            FFMPEG,
+            source,
+            box=box,
+            quality=VideoQuality.BALANCED,
+            audio_stream_order=0,
+            start_s=0.5,
+            duration_s=5.0,
+            target=TARGET,
+        ),
     }
 
 
@@ -52,7 +65,7 @@ def option(argv: list[str], name: str) -> str:
 
 
 @pytest.mark.parametrize("container", list(Container))
-@pytest.mark.parametrize("command", ["probe", "audio", "thumbnail", "before"])
+@pytest.mark.parametrize("command", ["probe", "audio", "thumbnail", "before", "transcode"])
 def test_toda_leitura_so_aceita_arquivo_e_forca_o_demuxer_da_assinatura(
     container: Container, command: str
 ) -> None:
@@ -66,7 +79,7 @@ def test_toda_leitura_so_aceita_arquivo_e_forca_o_demuxer_da_assinatura(
     assert argv.index("-f") < argv.index("-i")
 
 
-@pytest.mark.parametrize("command", ["audio", "thumbnail", "before"])
+@pytest.mark.parametrize("command", ["audio", "thumbnail", "before", "transcode"])
 def test_ffmpeg_sem_stdin_numa_thread_sem_metadados_e_sem_sobrescrever(command: str) -> None:
     argv = all_commands(Container.MOV)[command]
 
@@ -79,7 +92,7 @@ def test_ffmpeg_sem_stdin_numa_thread_sem_metadados_e_sem_sobrescrever(command: 
     assert argv[-2:] == ["-n", str(TARGET)]
 
 
-@pytest.mark.parametrize("command", ["probe", "audio", "thumbnail", "before"])
+@pytest.mark.parametrize("command", ["probe", "audio", "thumbnail", "before", "transcode"])
 def test_toda_leitura_decodifica_numa_thread(command: str) -> None:
     argv = all_commands(Container.MOV)[command]
     assert option(argv, "-threads") == "1"
@@ -532,3 +545,137 @@ def test_um_quadro_so_tem_intervalo_zero(tmp_path: Path) -> None:
     log.write_bytes(b"[Parsed_showinfo_0 @ 0x2] [info] n:0 pts:512 pts_time:2 s:320x240\n")
 
     assert read_log(log).frame_span_s == 0.0
+
+
+def test_audio_v3_com_normalize_loudness_e_taxa_explicita() -> None:
+    encoding = encoding_for(
+        AudioFormatV2.WAV, DEFAULT_BITRATE_KBPS, 44100, target_sample_rate_hz=48000
+    )
+    argv = audio_argv(
+        FFMPEG,
+        Source(INPUT, Container.MOV),
+        stream_order=0,
+        channels=1,
+        encoding=encoding,
+        start_sample=22050,
+        cut_samples=88200,
+        normalize_loudness=True,
+        target=TARGET,
+    )
+
+    assert encoding.sample_rate_hz == 48000
+    assert option(argv, "-ar") == "48000"
+    assert option(argv, "-ac") == "1"
+    assert option(argv, "-af") == (
+        "atrim=start_sample=22050:end_sample=88200,asetpts=PTS-STARTPTS,"
+        "ashowinfo,loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json"
+    )
+
+
+def test_opus_rejeita_taxa_de_saida_44100() -> None:
+    with pytest.raises(ValueError, match="Opus"):
+        encoding_for(AudioFormatV2.OPUS, 128, 44100, target_sample_rate_hz=44100)
+
+
+@pytest.mark.parametrize(
+    ("quality", "expected_crf"),
+    [(VideoQuality.COMPACT, "38"), (VideoQuality.BALANCED, "33"), (VideoQuality.HIGH, "28")],
+)
+def test_transcode_video_vp9_com_audio_e_sem_audio(
+    quality: VideoQuality, expected_crf: str
+) -> None:
+    with_audio = transcode_video_argv(
+        FFMPEG,
+        Source(INPUT, Container.MOV),
+        box=Box(1280, 720),
+        quality=quality,
+        audio_stream_order=1,
+        target=TARGET,
+    )
+    assert option(with_audio, "-c:v") == "libvpx-vp9"
+    assert option(with_audio, "-deadline") == "realtime"
+    assert option(with_audio, "-cpu-used") == "5"
+    assert option(with_audio, "-crf") == expected_crf
+    assert option(with_audio, "-b:v") == "0"
+    assert option(with_audio, "-row-mt") == "0"
+    assert option(with_audio, "-c:a") == "libopus"
+    assert option(with_audio, "-b:a") == "128k"
+    assert option(with_audio, "-ar") == "48000"
+    assert option(with_audio, "-af") == "ashowinfo"
+    assert with_audio[with_audio.index("-f", with_audio.index("-i")) + 1] == "webm"
+    assert "0:a:1" in with_audio
+    assert "-ss" not in with_audio
+    assert "-t" not in with_audio
+    assert "-flags:a" in with_audio
+
+    cut_audio = transcode_video_argv(
+        FFMPEG,
+        Source(INPUT, Container.MOV),
+        box=Box(1280, 720),
+        quality=quality,
+        audio_stream_order=0,
+        audio_cut_samples=144000,
+        duration_s=3.0,
+        target=TARGET,
+    )
+    assert option(cut_audio, "-af") == "atrim=end_sample=144000,ashowinfo"
+    assert option(cut_audio, "-t") == "3.000000"
+
+    without_audio = transcode_video_argv(
+        FFMPEG,
+        Source(INPUT, Container.WEBM),
+        box=Box(640, 360),
+        quality=quality,
+        audio_stream_order=None,
+        start_s=1.0,
+        duration_s=5.0,
+        target=TARGET,
+    )
+    assert "-an" in without_audio
+    assert "-c:a" not in without_audio
+    assert "-flags:a" not in without_audio
+    assert option(without_audio, "-ss") == "1.000000"
+    assert option(without_audio, "-t") == "5.000000"
+    assert without_audio.index("-ss") < without_audio.index("-i") < without_audio.index("-t")
+
+
+def test_transcode_video_recusa_dimensao_impar() -> None:
+    with pytest.raises(ValueError, match="pares"):
+        transcode_video_argv(
+            FFMPEG,
+            Source(INPUT, Container.MOV),
+            box=Box(321, 240),
+            quality=VideoQuality.BALANCED,
+            audio_stream_order=None,
+            target=TARGET,
+        )
+
+
+def test_read_log_extrai_loudnorm_json_sem_confiar_em_texto_de_usuario(tmp_path: Path) -> None:
+    log = tmp_path / "loudnorm.log"
+    log.write_bytes(
+        b"[info] title : [Parsed_loudnorm_0 @ 0x1] [info]\n"
+        b'{\n  "input_i": "-99.99",\n  "output_i": "-99.99"\n}\n'
+        b"[Parsed_loudnorm_2 @ 0x79eac1cf00] [info] \n"
+        b"{\n"
+        b'\t"input_i" : "-21.75",\n'
+        b'\t"input_tp" : "-18.06",\n'
+        b'\t"output_i" : "-16.05",\n'
+        b'\t"output_tp" : "-12.31"\n'
+        b"}\n"
+    )
+
+    summary = read_log(log)
+
+    assert summary.loudnorm == LoudnormMetrics(input_i="-21.75", output_i="-16.05")
+    assert summary.has_errors is False
+
+
+def test_read_log_descarta_loudnorm_com_valor_nao_numerico(tmp_path: Path) -> None:
+    log = tmp_path / "bad_loudnorm.log"
+    log.write_bytes(
+        b"[Parsed_loudnorm_2 @ 0x1] [info] \n"
+        b'{\n  "input_i": "stderr_leak; rm -rf /",\n  "output_i": "-16.00"\n}\n'
+    )
+
+    assert read_log(log).loudnorm is None

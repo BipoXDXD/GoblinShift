@@ -148,12 +148,12 @@ const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   },
   "media-mill": {
     id: "media-mill",
-    version: 2,
+    version: 3,
     title: RECIPE_TITLES["media-mill"],
     // Só os contêineres da allowlist (1.5); o conteúdo é conferido pelo ffprobe no executor.
     accept: ".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm",
-    // A v2 é superconjunto da v1 (catalog/media_mill_v2.py): os mesmos campos, faixas e defaults.
-    reusableVersions: [1],
+    // A v3 é superconjunto de v1 e v2 (catalog/media_mill_v3.py): mesmos campos base e defaults.
+    reusableVersions: [1, 2],
     formFor: catalogForm({
       settingsOf: mediaMillSettings,
       initialDraft: (settings) => parseMediaMill(settings.defaults, settings),
