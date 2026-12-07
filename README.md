@@ -251,6 +251,14 @@ Na interface, a Bancada tem "Salvar preset", que pede o nome e guarda os parâme
 
 **Remoção de resultados:** `DELETE /api/v1/runs/{id}/artifacts` (escopo `files:write`) apaga antes das 48 h as saídas, o relatório, o manifesto, o pacote e os previews de uma execução terminal. Responde `202` e repetir também é `202`: os artefatos ficam indisponíveis na hora e a manutenção remove os arquivos quando nenhum download aberto os usa. Execução que ainda não terminou dá `409`; inexistente ou de outra conta, `404`. Os originais enviados não mudam. Na Execução, "Excluir resultados" pede confirmação.
 
+## Webhooks assinados
+
+Os endpoints de webhook (`/api/v1/webhooks`, [ADR 076](docs/adr/076-webhooks-assinados-e-egress-anti-ssrf.md)) notificam eventos terminais das execuções (`run.succeeded`, `run.failed`, `run.canceled`), com até 5 endpoints ativos por conta. A gestão funciona apenas pela sessão web (na página `/acesso` e na API); criar endpoint (`POST /api/v1/webhooks`) e rotacionar o segredo (`POST /api/v1/webhooks/{id}/rotate-secret`) exigem login recente e devolvem `signing_secret` (`whsec_*`) uma única vez com `Cache-Control: no-store`. Também há edição (`PATCH`), exclusão lógica (`DELETE`), envio de teste (`POST /test`, `webhook.test`) e histórico das últimas 20 entregas (`GET /deliveries`).
+
+- **Outbox e despacho no `gs-maintenance`:** as entregas entram em `webhook_delivery` na mesma transação terminal da execução e são despachadas em sub-ciclos curtos (`GS_WEBHOOK_DISPATCH_INTERVAL_S=2.0`) pelo serviço `maintenance`, com até 5 tentativas (backoff de `30s`, `120s`, `600s` e `3600s`) e cancelamento automático se o endpoint for pausado/excluído ou a conta pedir exclusão.
+- **Anti-SSRF e IP pinning:** aceita apenas `https://` na porta `443` (até 512 caracteres), sem credenciais, fragmento, literais IP nem sufixos internos (`.localhost`, `.local`, `.internal`, `.arpa`, `.localdomain`). O DNS é resolvido no cadastro e novamente antes de cada tentativa (rejeitando faixas privadas, loopback, link-local/metadata, CGNAT e IPv4-mapped IPv6), e a conexão TCP vai pinada no IP validado preservando `sni_hostname` e `Host`, com `follow_redirects=False` (`3xx` bloqueado), timeout de conexão de `3s` / total de `10s` e descarte integral da resposta após `4096` bytes.
+- **Assinatura HMAC-SHA256 e repouso:** cada requisição envia `X-GoblinShift-Signature: v1=<hex>` (HMAC-SHA256 sobre `<unix_timestamp>.<raw_json_body>`), além de `X-GoblinShift-Delivery`, `X-GoblinShift-Event` e `X-GoblinShift-Timestamp`, com payload restrito a metadados e contagens da execução. Os segredos ficam cifrados no banco com AES-256-GCM e AAD ligado a `(owner_id, endpoint_id)`, usando a chave em `GS_WEBHOOK_SECRET_KEY_FILE`.
+
 ## Contas e chaves de API (administrador)
 
 O login web (Google ou GitHub) cria a conta no primeiro acesso, e a sessão emite chaves em `POST /api/v1/api-keys`. O administrador também cria contas e emite chaves pela CLI, que lê as mesmas variáveis `GS_*` da API:
@@ -354,6 +362,7 @@ Em produção, o login web ([plano, 3.6](docs/GoblinShiftPlan.md#s3-6)) lê a co
 | `otlp_token`, `openobserve_basic_auth`, `openobserve_env` | arquivo, da observabilidade | operador ([deploy/openobserve](deploy/openobserve/README.md#segredos)) |
 | `cursor_secret` | arquivo, lido pela API | operador, com `openssl rand -hex 32`, ou o valor antigo (abaixo) |
 | `user_hash_secret` | arquivo, compartilhado pela API, pelo worker e pela manutenção | operador, com `openssl rand -hex 32`, ou o valor antigo (abaixo) |
+| `webhook_secret_key` | arquivo, compartilhado pela API e pela manutenção (`GS_WEBHOOK_SECRET_KEY_FILE`) | operador, com `openssl rand -hex 32` (abaixo); montado de `/srv/goblinshift/secrets/webhook_secret_key` em `/run/secrets/webhook_secret_key` |
 
 Se uma variável obrigatória estiver ausente ou vazia, a interpolação do Compose falha antes da execução. Se a API iniciar sem um segredo obrigatório, ela sai na partida com um erro que identifica a configuração ausente.
 
@@ -372,13 +381,16 @@ read -rs GH && printf '%s' "$GH" > github_client_secret && unset GH
 # `openssl rand -hex 32 | tr -d '\n' > cursor_secret` (idem user_hash_secret).
 read -rs CUR && printf '%s' "$CUR" > cursor_secret && unset CUR
 read -rs UH && printf '%s' "$UH" > user_hash_secret && unset UH
-chmod 644 google_client_secret github_client_secret cursor_secret user_hash_secret
+# Chave mestra AES-256-GCM dos segredos de webhook (ADR 076):
+openssl rand -hex 32 | tr -d '\n' > webhook_secret_key
+chmod 644 google_client_secret github_client_secret cursor_secret user_hash_secret webhook_secret_key
 ```
 
 Rotação:
 - *client secrets*: gerar um novo no console do provedor, sobrescrever o arquivo (mantendo o modo 644), rodar `sudo docker restart goblinshift-api-1`, conferir um login e só então revogar o antigo;
 - `csrf_secret`: sobrescrever o arquivo com `openssl rand -hex 32` (mantendo o modo 644) e rodar `sudo docker restart goblinshift-api-1`. A API só lê esses arquivos na partida. Não apague o arquivo: nada o recria na publicação. Invalida os tokens CSRF em uso: a próxima mutação de cada sessão falha até um novo login;
-- `login_cookie_secret`: o mesmo procedimento. Só derruba os logins em andamento.
+- `login_cookie_secret`: o mesmo procedimento. Só derruba os logins em andamento;
+- `webhook_secret_key`: mantenha o valor entre publicações (trocá-lo sem transição impede decifrar os segredos de webhook já gravados). Para rotacionar sem queda, mantenha a chave antiga em `GS_WEBHOOK_SECRET_KEY_PREVIOUS_FILE` enquanto regrava `/srv/goblinshift/secrets/webhook_secret_key` (modo `644`) e reinicie `api` e `maintenance`.
 
 ### Senha do banco
 
@@ -595,6 +607,7 @@ src/goblinshift/
   catalog/           receitas e versões publicadas, schemas e defaults
   identity/          contas e chaves de API
   presets/           presets privados da conta, com revisão (criar, listar, substituir, excluir)
+  webhooks/          endpoints assinados (HMAC-SHA256), criptografia AES-256-GCM, anti-SSRF e despachante
 migrations/          Alembic (expand/contract)
 docker/              imagens da aplicação, do executor e do Nginx com a SPA; OpenTelemetry Collector
 deploy/              provisionamento da VPS, gVisor, publicação pelo Coolify, backup do banco, SLOs e alertas e teste de aceitação do ambiente

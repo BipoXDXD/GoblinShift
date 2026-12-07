@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
+import type { components } from "../api/schema";
 import { fakeApi, jsonResponse, problemResponse } from "../test/fakeApi";
 import {
   createWebhook,
@@ -14,9 +15,28 @@ import {
   updateWebhook,
   validateWebhookUrlInput,
   withoutNewWebhookChoices,
+  type CreatedWebhook,
+  type RotatedWebhookSecret,
+  type WebhookDeliveryStatus,
   type WebhookDeliverySummary,
   type WebhookEndpointSummary,
+  type WebhookEvent,
 } from "./webhooksApi";
+
+type Schemas = components["schemas"];
+
+describe("tipos dos webhooks", () => {
+  it("são os da spec", () => {
+    expectTypeOf<WebhookEvent>().toEqualTypeOf<Schemas["WebhookEvent"]>();
+    expectTypeOf<WebhookDeliveryStatus>().toEqualTypeOf<
+      Schemas["WebhookDeliveryResponse"]["status"]
+    >();
+    expectTypeOf<WebhookDeliverySummary>().toEqualTypeOf<Schemas["WebhookDeliveryResponse"]>();
+    expectTypeOf<WebhookEndpointSummary>().toEqualTypeOf<Schemas["WebhookEndpointResponse"]>();
+    expectTypeOf<CreatedWebhook>().toEqualTypeOf<Schemas["CreatedWebhookResponse"]>();
+    expectTypeOf<RotatedWebhookSecret>().toEqualTypeOf<Schemas["RotatedWebhookSecretResponse"]>();
+  });
+});
 
 const WEBHOOK_ID = "019a0000-0000-7000-8000-000000000011";
 const DELIVERY_ID = "019a0000-0000-7000-8000-000000000022";
