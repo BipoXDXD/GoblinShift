@@ -71,6 +71,13 @@
         "traefik.tcp.services.migrated-sites-tls.loadbalancer.proxyprotocol.version=2"
       ],
       "restart": "unless-stopped",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      },
       "healthcheck": {
         "test": [
           "CMD",
