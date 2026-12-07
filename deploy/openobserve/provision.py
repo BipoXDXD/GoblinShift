@@ -18,6 +18,7 @@ from typing import Any
 
 from openobserve.catalog import CAUSE_COLUMNS, SLOS, Alert, DestinationKey
 from openobserve.client import OpenObserve, OpenObserveError
+from openobserve.dashboards import Dashboard
 
 SEED_SPAN_NAME = "goblinshift.schema-seed"
 SEED_SERVICE = "goblinshift-slo-provision"
@@ -45,6 +46,9 @@ LOG_SEED_RECORD: Mapping[str, object] = {
 LOG_COLUMNS = tuple(sorted(LOG_SEED_RECORD))
 
 
+_SERVER_DASHBOARD_FIELDS = frozenset({"dashboardId", "created", "owner", "role", "version"})
+
+
 class ProvisionError(Exception):
     """O provisionamento parou antes de mudar alertas e destinos."""
 
@@ -55,9 +59,10 @@ def provision(
     alerts: Sequence[Alert],
     destinations: Mapping[DestinationKey, str],
     prefix: str,
+    dashboards: Sequence[Dashboard] = (),
     log: Callable[[str], None] = lambda _line: None,
 ) -> None:
-    """Converge os alertas com `prefix` para `alerts`; `destinations` dá a URL de cada destino."""
+    """Converge alertas e dashboards com `prefix`; `destinations` dá a URL de cada destino."""
     if alerts:
         _check_destinations(alerts, destinations)
         for stream in sorted({a.stream_name for a in alerts if a.stream_type == "traces"}):
@@ -73,6 +78,7 @@ def provision(
                 log, "destino", name, _save_destination(api, name, destinations[key], template)
             )
     _converge_alerts(api, alerts, prefix, log)
+    _converge_dashboards(api, dashboards, prefix, log)
 
 
 def _save_destination(api: OpenObserve, name: str, url: str, template: str) -> bool:
@@ -215,6 +221,56 @@ def _payload(alert: Alert, prefix: str) -> dict[str, Any]:
         },
         "destinations": [f"{prefix}{alert.destination.value}"],
     }
+
+
+def _converge_dashboards(
+    api: OpenObserve, dashboards: Sequence[Dashboard], prefix: str, log: Callable[[str], None]
+) -> None:
+    existing = api.dashboards_named(prefix)
+    for dash in dashboards:
+        desired = dash.payload()
+        if dash.title in existing:
+            dashboard_id = existing[dash.title]
+            current = api.dashboard(dashboard_id)
+            if _dashboard_spec(current) == _dashboard_spec(desired):
+                log(f"dashboard sem alterações: {dash.title}")
+            else:
+                api.update_dashboard(
+                    dashboard_id,
+                    desired,
+                    dashboard_hash=str(current["hash"]),
+                )
+                _log_change(log, "dashboard", dash.title, created=False)
+        else:
+            api.create_dashboard(desired)
+            _log_change(log, "dashboard", dash.title, created=True)
+    wanted = {dash.title for dash in dashboards}
+    for title, dashboard_id in sorted(existing.items()):
+        if title not in wanted:
+            api.delete_dashboard(dashboard_id)
+            log(f"dashboard removido: {title}")
+
+
+def _dashboard_spec(data: Mapping[str, Any]) -> dict[str, Any]:
+    v8 = data.get("v8")
+    raw: Mapping[str, Any] = v8 if isinstance(v8, Mapping) else data
+    cleaned = {
+        str(key): value for key, value in raw.items() if str(key) not in _SERVER_DASHBOARD_FIELDS
+    }
+    normalized: dict[str, Any] = _normalize_dashboard_value(cleaned)
+    return normalized
+
+
+def _normalize_dashboard_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _normalize_dashboard_value(item)
+            for key, item in value.items()
+            if item is not None
+        }
+    if isinstance(value, list):
+        return [_normalize_dashboard_value(item) for item in value]
+    return value
 
 
 def _log_change(log: Callable[[str], None], kind: str, name: str, created: bool) -> None:

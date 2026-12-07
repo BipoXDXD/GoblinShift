@@ -10,7 +10,8 @@ import pytest
 from opentelemetry.util.types import AttributeValue
 
 from openobserve.catalog import SLOS, alerts, slo_named
-from openobserve.provision import declare_columns
+from openobserve.dashboards import dashboards
+from openobserve.provision import declare_columns, declare_log_columns
 from tests.openobserve.conftest import (
     EMPTY_MOUNT,
     FULL_MOUNT,
@@ -762,3 +763,224 @@ def test_ausencia_devolve_linha_num_periodo_sem_nenhum_dado(
     )
 
     assert len(rows) == 1
+
+
+# --- Webhooks (causas, isolamento dos SLOs e consultas dos dashboards) ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("cycles", "fires"),
+    [
+        ((1, 1, 1), True),  # três voltas com overdue > 0
+        ((1, 1, 0), False),  # só duas voltas
+        ((0, 0, 0), False),
+    ],
+)
+def test_webhooks_atrasados_dispara_em_tres_voltas_por_overdue(
+    telemetry: Telemetry, cycles: tuple[int, ...], fires: bool
+) -> None:
+    stream = unique_stream("wh_overdue")
+    traces = telemetry.traces(stream)
+    for index, overdue in enumerate(cycles):
+        traces.maintenance_cycle(
+            webhooks_pending=overdue,
+            webhooks_overdue=overdue,
+            webhooks_dispatch_failed=0,
+            age_s=(index + 1) * MINUTE_S,
+        )
+    traces.flush()
+    declare_columns(telemetry.api, stream)
+
+    assert bool(cause_rows(telemetry, "causa-webhooks-atrasados", stream)) is fires
+
+
+def test_webhooks_atrasados_tambem_dispara_por_falha_de_despacho_e_ignora_outro_span(
+    telemetry: Telemetry,
+) -> None:
+    stream = unique_stream("wh_dispatch")
+    traces = telemetry.traces(stream)
+    for index in range(3):
+        traces.maintenance_cycle(
+            webhooks_pending=0,
+            webhooks_overdue=0,
+            webhooks_dispatch_failed=1,
+            age_s=(index + 1) * MINUTE_S,
+        )
+        # Span fora de maintenance.cycle não conta mesmo com o atributo.
+        traces.span(
+            "webhook.delivery",
+            (index + 1) * MINUTE_S,
+            {"main": True, "maintenance.webhooks_overdue": 9},
+            1.0,
+        )
+    traces.flush()
+    declare_columns(telemetry.api, stream)
+
+    rows = cause_rows(telemetry, "causa-webhooks-atrasados", stream)
+    assert len(rows) == 1
+    assert int(str(rows[0]["cycles"])) == 3
+
+
+@pytest.mark.parametrize(
+    ("failed", "ssrf", "fires"),
+    [
+        (4, 0, False),  # abaixo do mínimo de 5
+        (5, 0, True),  # 5 falhas não-SSRF disparam
+        (4, 3, False),  # ssrf_blocked fica fora de causa-webhooks-falhando
+    ],
+)
+def test_webhooks_falhando_exige_cinco_falhas_exceto_ssrf(
+    telemetry: Telemetry, failed: int, ssrf: int, fires: bool
+) -> None:
+    stream = unique_stream("wh_fail")
+    traces = telemetry.traces(stream)
+    for _ in range(failed):
+        traces.span(
+            "webhook.delivery",
+            MINUTE_S,
+            {
+                "main": True,
+                "event.kind": "webhook_delivery",
+                "service.role": "maintenance",
+                "webhook.outcome": "failed",
+                "webhook.error_code": "http_410",
+                "webhook.event_type": "run.succeeded",
+                "webhook.duration_ms": 120,
+            },
+            120.0,
+        )
+    for _ in range(ssrf):
+        traces.span(
+            "webhook.delivery",
+            MINUTE_S,
+            {
+                "main": True,
+                "event.kind": "webhook_delivery",
+                "service.role": "maintenance",
+                "webhook.outcome": "failed",
+                "webhook.error_code": "ssrf_blocked",
+                "webhook.event_type": "run.succeeded",
+                "webhook.duration_ms": 5,
+            },
+            5.0,
+        )
+    traces.span(
+        "webhook.delivery",
+        MINUTE_S,
+        {
+            "main": False,
+            "webhook.outcome": "failed",
+            "webhook.error_code": "http_500",
+            "webhook.event_type": "run.succeeded",
+            "webhook.duration_ms": 50,
+        },
+        50.0,
+    )
+    traces.flush()
+    declare_columns(telemetry.api, stream)
+
+    assert bool(cause_rows(telemetry, "causa-webhooks-falhando", stream)) is fires
+
+
+@pytest.mark.parametrize(("blocked", "fires"), [(2, False), (3, True)])
+def test_webhooks_ssrf_bloqueado_dispara_a_partir_de_tres(
+    telemetry: Telemetry, blocked: int, fires: bool
+) -> None:
+    stream = unique_stream("wh_ssrf")
+    traces = telemetry.traces(stream)
+    for _ in range(blocked):
+        traces.span(
+            "webhook.delivery",
+            MINUTE_S,
+            {
+                "main": True,
+                "event.kind": "webhook_delivery",
+                "service.role": "maintenance",
+                "webhook.outcome": "failed",
+                "webhook.error_code": "ssrf_blocked",
+                "webhook.event_type": "run.failed",
+                "webhook.duration_ms": 3,
+            },
+            3.0,
+        )
+    traces.span(
+        "webhook.delivery",
+        MINUTE_S,
+        {
+            "main": True,
+            "webhook.outcome": "retry",
+            "webhook.error_code": "timeout",
+            "webhook.event_type": "run.failed",
+            "webhook.duration_ms": 10000,
+        },
+        10000.0,
+    )
+    traces.flush()
+    declare_columns(telemetry.api, stream)
+
+    assert bool(cause_rows(telemetry, "causa-webhooks-ssrf-bloqueado", stream)) is fires
+
+
+def test_webhook_delivery_com_main_true_nao_altera_os_tres_slos(telemetry: Telemetry) -> None:
+    stream = unique_stream("wh_iso")
+    traces = telemetry.traces(stream)
+    traces.acceptance(202, duration_ms=100)
+    traces.acceptance(500, error_code="INTERNAL_ERROR", duration_ms=100)
+    traces.run_finished(run_duration_ms=1000)
+    traces.run_finished(error_code="INFRA_POISON")
+    traces.download(200, first_byte_ms=20)
+    traces.download(500, completed=False)
+    for outcome, code in (
+        ("delivered", None),
+        ("retry", "timeout"),
+        ("failed", "ssrf_blocked"),
+        ("failed", "http_500"),
+        ("canceled", None),
+    ):
+        attrs: dict[str, AttributeValue] = {
+            "main": True,
+            "event.kind": "webhook_delivery",
+            "service.role": "maintenance",
+            "webhook.event_type": "run.succeeded",
+            "webhook.outcome": outcome,
+            "webhook.duration_ms": 50,
+        }
+        if code is not None:
+            attrs["webhook.error_code"] = code
+        traces.span("webhook.delivery", MINUTE_S, attrs, 50.0)
+    traces.flush()
+    declare_columns(telemetry.api, stream)
+
+    assert sli(telemetry, "aceitacao", stream) == (2, 1)
+    assert sli(telemetry, "execucao", stream) == (2, 1)
+    assert sli(telemetry, "download", stream) == (2, 1)
+
+
+def test_consultas_dos_dashboards_executam_no_openobserve_real(telemetry: Telemetry) -> None:
+    stream = unique_stream("dash_traces")
+    edge_stream = unique_stream("dash_edge")
+    ci_stream = unique_stream("dash_ci")
+    declare_columns(telemetry.api, stream)
+    declare_log_columns(telemetry.api, edge_stream)
+    telemetry.api.ingest_logs(ci_stream, [{"service_name": "goblinshift-ci", "message": "seed"}])
+
+    def ci_ready() -> bool | None:
+        return True if "service_name" in telemetry.api.stream_fields(ci_stream, "logs") else None
+
+    wait_until(ci_ready, "schema de logs da CI")
+    end_us = now_us() + MINUTE_S * US_PER_S
+    start_us = end_us - 2 * HOUR_S * US_PER_S
+
+    for dash in dashboards(
+        stream=stream, prefix="gs-", edge_stream=edge_stream, ci_stream=ci_stream
+    ):
+        for tab in dash.payload()["tabs"]:
+            for panel in tab["panels"]:
+                for query in panel["queries"]:
+                    rows = telemetry.api.search(
+                        query["query"],
+                        query["fields"]["stream_type"],
+                        start_us,
+                        end_us,
+                    )
+                    assert isinstance(rows, list)

@@ -1,11 +1,14 @@
 """Linha de comando: `python -m openobserve provision|sli`, com segredos só em arquivo."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+import openobserve.__main__ as cli_module
 from openobserve.__main__ import main
 from openobserve.catalog import alerts
+from openobserve.dashboards import dashboards
 from openobserve.provision import declare_columns, provision
 from tests.openobserve.conftest import CREDENTIALS, Telemetry, unique_stream
 from tests.openobserve.test_provision import destination_url
@@ -66,6 +69,33 @@ def test_openobserve_inacessivel_sai_com_1_e_mensagem_sem_senha(
     assert CREDENTIALS.password not in err
 
 
+def test_provision_encaminha_os_dashboards_de_producao(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_provision(api: Any, **kwargs: Any) -> None:
+        captured["api"] = api
+        captured.update(kwargs)
+
+    monkeypatch.setattr(cli_module, "provision", fake_provision)
+    code = main(
+        [
+            "provision",
+            "--secrets-file",
+            str(secrets_file(tmp_path)),
+            "--url",
+            "http://127.0.0.1:5080",
+            "--stream",
+            "meu_stream",
+        ]
+    )
+
+    assert code == 0
+    assert captured["prefix"] == PRODUCTION_PREFIX
+    assert captured["dashboards"] == dashboards(stream="meu_stream", prefix=PRODUCTION_PREFIX)
+
+
 @pytest.mark.openobserve
 def test_provision_cria_os_alertas_de_producao_e_e_idempotente(
     telemetry: Telemetry, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -82,8 +112,12 @@ def test_provision_cria_os_alertas_de_producao_e_e_idempotente(
         assert (first, second) == (0, 0)
         expected = {a.name for a in alerts(stream=stream, prefix=PRODUCTION_PREFIX)}
         assert set(telemetry.api.alerts_named(PRODUCTION_PREFIX)) == expected
+        expected_dashboards = {d.title for d in dashboards(stream=stream, prefix=PRODUCTION_PREFIX)}
+        assert set(telemetry.api.dashboards_named(PRODUCTION_PREFIX)) == expected_dashboards
         assert "alerta criado: gs-slo-aceitacao-urgente" in first_out
+        assert "dashboard criado: gs-slos-e-queima" in first_out
         assert "alerta atualizado: gs-slo-aceitacao-urgente" in second_out
+        assert "dashboard sem alterações: gs-slos-e-queima" in second_out
         assert "criado" not in second_out
         assert destination_url(telemetry, "gs-aviso") == "https://ntfy.example.invalid/gs-urgente"
     finally:

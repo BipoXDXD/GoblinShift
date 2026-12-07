@@ -148,6 +148,58 @@ class OpenObserve:
     def delete_alert(self, alert_id: str) -> None:
         self._request("DELETE", f"/api/v2/{self._org}/alerts/{_segment(alert_id)}")
 
+    # --- Dashboards (/api/{org}/dashboards da v1.1.2; atualização exige folder e hash) --------
+
+    def dashboards_named(self, prefix: str, *, folder: str = "default") -> dict[str, str]:
+        """Título → id dos dashboards na pasta cujo título começa com o prefixo."""
+        query: dict[str, str] = {"folder": folder}
+        if prefix:
+            query["title"] = prefix
+            query["pageSize"] = str(SEARCH_SIZE)
+        result = self._request("GET", f"/api/{self._org}/dashboards", query)
+        return {
+            str(item["title"]): str(item["dashboard_id"])
+            for item in result.get("dashboards", [])
+            if str(item["title"]).startswith(prefix)
+        }
+
+    def dashboard(self, dashboard_id: str, *, folder: str = "default") -> dict[str, Any]:
+        return self._request(
+            "GET", f"/api/{self._org}/dashboards/{_segment(dashboard_id)}", {"folder": folder}
+        )
+
+    def create_dashboard(
+        self, payload: dict[str, Any], *, folder: str = "default"
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/api/{self._org}/dashboards", {"folder": folder}, body=payload
+        )
+
+    def update_dashboard(
+        self,
+        dashboard_id: str,
+        payload: dict[str, Any],
+        *,
+        folder: str = "default",
+        dashboard_hash: str | None = None,
+    ) -> dict[str, Any]:
+        if dashboard_hash is None:
+            dashboard_hash = str(self.dashboard(dashboard_id, folder=folder)["hash"])
+        body = {**payload, "dashboardId": dashboard_id}
+        return self._request(
+            "PUT",
+            f"/api/{self._org}/dashboards/{_segment(dashboard_id)}",
+            {"folder": folder, "hash": dashboard_hash},
+            body=body,
+        )
+
+    def delete_dashboard(self, dashboard_id: str, *, folder: str = "default") -> None:
+        self._request(
+            "DELETE",
+            f"/api/{self._org}/dashboards/{_segment(dashboard_id)}",
+            {"folder": folder},
+        )
+
     # --- HTTP ----------------------------------------------------------------------------------
 
     def _upsert(self, collection: str, name: str, payload: dict[str, Any]) -> bool:

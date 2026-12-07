@@ -40,7 +40,20 @@ Todos os nomes começam com `gs-`. O que tem esse prefixo e saiu do catálogo é
 | `gs-causa-sem-traces` | `causa-sem-traces.sql` (ausência de eventos no stream) | 30 min / a cada 5 min | `gs-urgente` |
 | `gs-causa-borda-sem-ip-real` | `causa-borda-sem-ip-real.sql` (stream de logs `edge_refusals`, 429 da borda com IP privado ou faixa da Cloudflare) | 10 min / a cada 5 min | `gs-urgente` |
 | `gs-causa-borda-limitando` | `causa-borda-limitando.sql` (stream de logs `edge_refusals`, 5+ clientes distintos em 3+ min) | 10 min / a cada 5 min | `gs-aviso` |
+| `gs-causa-webhooks-atrasados` | `causa-webhooks-atrasados.sql` (span da manutenção, backlog atrasado ou falha de despacho em 3+ voltas) | 10 min / a cada 5 min | `gs-aviso` |
+| `gs-causa-webhooks-falhando` | `causa-webhooks-falhando.sql` (span `webhook.delivery`, 5+ falhas definitivas exceto SSRF) | 15 min / a cada 5 min | `gs-aviso` |
+| `gs-causa-webhooks-ssrf-bloqueado` | `causa-webhooks-ssrf-bloqueado.sql` (span `webhook.delivery`, 3+ bloqueios SSRF) | 15 min / a cada 5 min | `gs-aviso` |
 | `gs-heartbeat` | `heartbeat.sql`, sempre verdadeiro (stream de métricas) | 60 min / a cada 60 min | `gs-heartbeat` |
+
+### Dashboards provisionados (`dashboards.py`)
+
+O `provision` também converge os dashboards com prefixo `gs-` via API `/api/{org}/dashboards` (cria, atualiza no lugar quando o conteúdo muda, mantém intacto na 2ª execução idempotente, remove órfãos `gs-*` e nunca toca dashboards sem o prefixo). Todos os painéis leem apenas colunas declaradas no schema (`TRACE_COLUMNS`, `LOG_COLUMNS` e `service_name='goblinshift-ci'`).
+
+| Dashboard | Conteúdo |
+|---|---|
+| `gs-slos-e-queima` | SLIs dos três SLOs (`aceitacao`, `execucao`, `download`), séries de bons/ruins e falhas por `error_code` |
+| `gs-borda-e-pos-abertura` | Recusas 429 na borda (`edge_refusals`), saturação da API (`503`), tetos de login/auth, capacidade global e ciclos falhando |
+| `gs-webhooks-e-ci` | Desfechos/latência/SSRF de `webhook.delivery`, backlog de webhooks na manutenção e eventos OTLP da CI (`goblinshift-ci`) |
 
 `<slo>` é `aceitacao` (meta 99,5%), `execucao` (99%) ou `download` (99,5%). Os critérios de elegível e bom estão comentados em cada `<slo>.eventos.sql`.
 
@@ -102,6 +115,7 @@ As causas da manutenção leem o span `maintenance.cycle` (`goblinshift.entrypoi
 | `maintenance.candidates_left_on_disk` | candidatos descartados que o disco recusou apagar na volta; cada um no log `arquivo não removido do disco`, com a chave, e na outbox, como os do expurgo |
 | `maintenance.file_removals_retried`, `maintenance.file_removals_retry_failed` | chaves da outbox de remoção (`file_removal`, com mais de 1 min) que a volta tirou do disco, e as que o disco recusou de novo |
 | `maintenance.file_removals_pending` | chaves na outbox de remoção depois da volta: arquivos que saíram do banco e ainda não do disco. Três voltas ou mais com pendência no período disparam `gs-causa-arquivos-nao-removidos` |
+| `maintenance.webhooks_pending`, `maintenance.webhooks_overdue`, `maintenance.webhooks_dispatch_failed` | backlog de entregas de webhooks (`PENDING`), entregas vencidas há mais de 5 min e falhas do sub-tick de despacho na volta; três voltas ou mais com atraso ou falha disparam `gs-causa-webhooks-atrasados` |
 | `maintenance.<etapa>` | o que cada etapa fez na volta (`runs_deleted`, `runs_anonymized`, `file_rows_deleted`, `objects_purged`, `leases_reconciled`, …) |
 | `duration_ms` | duração da volta |
 
@@ -162,6 +176,7 @@ Fora de span: a Run encerrada por `INFRA_POISON` no claim (`runs/worker/claim.py
 - **Sonda da imagem falhando** (`gs-causa-sonda-imagem-falhou`). Dez voltas ou mais sem resposta, uns 5 min. O log `sonda da imagem do executor falhou` traz em `error_reason` o motivo: `docker_unavailable` (Docker parado), `unavailable` (`executor-ctl` parado ou socket ausente), `image_not_allowed` (imagem fora da allowlist) ou `not_found` (`executor-ctl` instalado é anterior à rota: rode `deploy/executor-ctl/install.sh` numa janela drenada). Enquanto durar, `gs-causa-imagem-executor-ausente` não tem como disparar.
 - **Manutenção sem ciclo** (`gs-causa-manutencao-sem-ciclo`). Nenhuma volta terminou em 30 min. Se `gs-causa-sem-traces` não disparou junto, os traces chegam e o problema é a manutenção: `sudo docker ps --all --filter name=goblinshift-maintenance` e `sudo docker logs --tail 100 goblinshift-maintenance-1`. Container parado por uma aceitação interrompida à força volta com `sudo docker start goblinshift-maintenance-1` (ADR 017). Log parado no meio da volta com o container de pé é volta travada: registre o que ela fazia e reinicie o container.
 - **Sem traces** (`gs-causa-sem-traces`). Nenhum evento chegou ao stream, e a manutenção sem ciclo costuma disparar junto. Comece pela exportação: `sudo docker logs --tail 100 goblinshift-otel-collector-1` e `OTEL_EXPORTER_OTLP_ENDPOINT` nos processos da aplicação. 503 repetido no log do Collector depois de um pico é o limite de ingestão descrito em "Atualizar o OpenObserve". Enquanto isso, os SLOs ficam sem dados, então confira o serviço pelos monitores externos.
+- **Webhooks atrasados / falhando / SSRF bloqueado** (`gs-causa-webhooks-atrasados`, `gs-causa-webhooks-falhando`, `gs-causa-webhooks-ssrf-bloqueado`). Os spans `webhook.delivery` (`main = true`, `event.kind = webhook_delivery`, `service.role = maintenance`) registram `webhook.event_type`, `webhook.outcome`, `webhook.error_code` e `webhook.duration_ms`, sem URL, segredo ou payload, e não entram nos três SLOs. Em `gs-causa-webhooks-atrasados`, confira o log de `goblinshift-maintenance-1` para ver se a tabela `webhook_delivery` acumula pendências ou se `_safe_dispatch_tick` está falhando. Em `gs-causa-webhooks-falhando`, veja os `webhook.error_code` no painel de webhooks para distinguir endpoints externos fora do ar de erros permanentes (410/invalid_webhook_url). Em `gs-causa-webhooks-ssrf-bloqueado`, investigue endpoints com DNS apontando para faixa privada/reservada ou possível tentativa de abuso.
 
 ### Span `attempt`
 

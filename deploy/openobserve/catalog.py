@@ -160,6 +160,13 @@ CAUSE_COLUMNS: tuple[str, ...] = (
     "maintenance_failed_cycles",
     "maintenance_executor_image_missing",
     "maintenance_executor_image_probe_failed",
+    "maintenance_webhooks_pending",
+    "maintenance_webhooks_overdue",
+    "maintenance_webhooks_dispatch_failed",
+    "webhook_outcome",
+    "webhook_error_code",
+    "webhook_event_type",
+    "webhook_duration_ms",
     "alert_purge_file_not_removed",
     "alert_capacity_divergence",
     "alert_capacity_over_max",
@@ -413,6 +420,32 @@ SPAN_CAUSES: tuple[_SpanCause, ...] = (
         period_minutes=ABSENCE_PERIOD_MINUTES,
         silence_minutes=60,
         destination=DestinationKey.URGENT,
+    ),
+    _SpanCause(
+        "causa-webhooks-atrasados",
+        "Fila de webhooks com entregas atrasadas há mais de 5 min ou falhas de despacho na "
+        "manutenção em três voltas ou mais nos últimos 10 min. Veja o runbook em "
+        "deploy/openobserve/README.md.",
+        period_minutes=10,
+        silence_minutes=180,
+        destination=DestinationKey.WARNING,
+    ),
+    _SpanCause(
+        "causa-webhooks-falhando",
+        "Cinco ou mais entregas de webhook falharam em definitivo nos últimos 15 min (excluindo "
+        "bloqueios SSRF). Veja o runbook em deploy/openobserve/README.md.",
+        period_minutes=15,
+        silence_minutes=180,
+        destination=DestinationKey.WARNING,
+    ),
+    _SpanCause(
+        "causa-webhooks-ssrf-bloqueado",
+        "Três ou mais entregas de webhook bloqueadas pelo filtro anti-SSRF nos últimos 15 min "
+        "(possível abuso ou destino resolvendo para IP interno). Veja o runbook em "
+        "deploy/openobserve/README.md.",
+        period_minutes=15,
+        silence_minutes=180,
+        destination=DestinationKey.WARNING,
     ),
 )
 
