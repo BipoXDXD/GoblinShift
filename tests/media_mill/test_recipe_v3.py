@@ -415,3 +415,49 @@ def test_executor_v3_empacota_webm_stored_contact_sheet_e_previews_jpg(
     assert methods["audio/clipe.opus"] == zipfile.ZIP_STORED
     assert methods["report.json"] == zipfile.ZIP_DEFLATED
     assert not any(name.startswith("previews/") for name in methods)
+
+
+@pytest.mark.parametrize(
+    "clip",
+    [
+        "webm_fps_beyond_declared",
+        "webm_audio_beyond_duration",
+        "webm_audio_timestamps_compressed",
+    ],
+)
+def test_transcode_video_recusa_fps_ou_faixa_alem_da_duracao_declarada(
+    workspace: Workspace, clips: ClipLibrary, clip: str
+) -> None:
+    workspace.add("hostil.webm", clips.bytes(clip))
+
+    item = run_v3(
+        workspace,
+        {
+            "extract_audio": False,
+            "thumbnail_count": 0,
+            "transcode_video": True,
+        },
+    ).items[0]
+
+    assert isinstance(item, ItemRejected)
+    assert item.code == "MEDIA_TOO_LARGE"
+    assert workspace.files() == []
+
+
+def test_transcode_video_com_trim_start_ate_o_fim_aceita_clipe_valido(
+    workspace: Workspace, clips: ClipLibrary
+) -> None:
+    workspace.add("clip.mp4", clips.bytes("mp4"))
+
+    item = ok_item(
+        workspace,
+        {
+            "extract_audio": False,
+            "thumbnail_count": 0,
+            "transcode_video": True,
+            "trim_start_ms": 500,
+        },
+    )
+
+    assert item.outputs == ("video/clip.webm",)
+    assert duration_s(workspace.path("video/clip.webm")) == pytest.approx(1.5, abs=0.3)

@@ -581,8 +581,12 @@ class _Mill:
         target = self._work / "video.webm"
         audio_order = media.audio.order if media.audio is not None else None
         start_s = window.start_s if self._plan.trimmed and window.start_s > 0 else None
-        duration_s = (
-            window.end_s - window.start_s if self._plan.trimmed and not window.to_end else None
+        accepted_s = window.end_s - window.start_s
+        duration_s = accepted_s + AUDIO_CUT_MARGIN_S if window.to_end else accepted_s
+        audio_cut_samples = (
+            math.ceil((accepted_s + AUDIO_CUT_MARGIN_S) * media.audio.sample_rate)
+            if window.to_end and media.audio is not None
+            else None
         )
         argv = transcode_video_argv(
             self._tools.ffmpeg,
@@ -590,6 +594,7 @@ class _Mill:
             box=box,
             quality=self._plan.video_quality,
             audio_stream_order=audio_order,
+            audio_cut_samples=audio_cut_samples,
             start_s=start_s,
             duration_s=duration_s,
             target=target,
@@ -597,6 +602,17 @@ class _Mill:
         outcome = self._runner.run(argv, cap_s=self._timeouts.transcode_s, name="transcode")
         log = read_log(outcome.log)
         require_dimensions_within(log.max_long_side_px, log.max_short_side_px, self._limits)
+        require_observed_frame_rate(log.frame_count, log.frame_span_s, self._limits)
+        if window.to_end:
+            _require_video_within_duration(accepted_s, log.frame_span_s, log.last_frame_s)
+            if media.audio is not None and audio_cut_samples is not None:
+                require_audio_within_duration(
+                    accepted_s,
+                    last_start_s=log.last_audio_s,
+                    last_start_by_samples_s=log.last_audio_by_samples_s,
+                    samples=log.audio_samples,
+                    cut_samples=audio_cut_samples,
+                )
         if (
             not outcome.succeeded
             or log.has_errors
@@ -605,6 +621,20 @@ class _Mill:
         ):
             raise _damaged("não foi possível transcodificar o vídeo")
         return _TranscodedVideo(path=target, box=box, has_audio=audio_order is not None)
+
+
+def _require_video_within_duration(
+    accepted_s: float, frame_span_s: float, last_frame_s: float | None
+) -> None:
+    """Recusa vídeo cuja faixa decodificada ultrapassa a duração aceita (contêiner mentiroso)."""
+    tolerance_s = 0.5
+    if frame_span_s > accepted_s + tolerance_s or (
+        last_frame_s is not None and last_frame_s > accepted_s + tolerance_s
+    ):
+        raise MediaRejected(
+            RejectionCode.MEDIA_TOO_LARGE,
+            "a faixa de vídeo passa da duração declarada do arquivo",
+        )
 
 
 def _publish(

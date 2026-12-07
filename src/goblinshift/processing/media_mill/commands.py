@@ -299,6 +299,7 @@ def transcode_video_argv(
     box: Box,
     quality: VideoQuality,
     audio_stream_order: int | None,
+    audio_cut_samples: int | None = None,
     start_s: float | None = None,
     duration_s: float | None = None,
     target: Path,
@@ -310,11 +311,24 @@ def transcode_video_argv(
         raise ValueError(f"início de trecho inválido: {start_s!r}")
     if duration_s is not None and duration_s <= 0:
         raise ValueError(f"duração de trecho inválida: {duration_s!r}")
+    if audio_cut_samples is not None and (
+        isinstance(audio_cut_samples, bool)
+        or not isinstance(audio_cut_samples, int)
+        or audio_cut_samples <= 0
+    ):
+        raise ValueError(f"corte de áudio inválido: {audio_cut_samples!r}")
     seek_args = ["-ss", _seconds(start_s)] if start_s is not None and start_s > 0 else []
     duration_args = ["-t", _seconds(duration_s)] if duration_s is not None else []
     audio_map = ["-map", f"0:a:{audio_stream_order}"] if audio_stream_order is not None else []
     if audio_stream_order is not None:
+        audio_filter = (
+            f"atrim=end_sample={audio_cut_samples},ashowinfo"
+            if audio_cut_samples is not None
+            else "ashowinfo"
+        )
         audio_args = [
+            "-af",
+            audio_filter,
             "-c:a",
             "libopus",
             "-b:a",

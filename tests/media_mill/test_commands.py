@@ -601,11 +601,25 @@ def test_transcode_video_vp9_com_audio_e_sem_audio(
     assert option(with_audio, "-c:a") == "libopus"
     assert option(with_audio, "-b:a") == "128k"
     assert option(with_audio, "-ar") == "48000"
+    assert option(with_audio, "-af") == "ashowinfo"
     assert with_audio[with_audio.index("-f", with_audio.index("-i")) + 1] == "webm"
     assert "0:a:1" in with_audio
     assert "-ss" not in with_audio
     assert "-t" not in with_audio
     assert "-flags:a" in with_audio
+
+    cut_audio = transcode_video_argv(
+        FFMPEG,
+        Source(INPUT, Container.MOV),
+        box=Box(1280, 720),
+        quality=quality,
+        audio_stream_order=0,
+        audio_cut_samples=144000,
+        duration_s=3.0,
+        target=TARGET,
+    )
+    assert option(cut_audio, "-af") == "atrim=end_sample=144000,ashowinfo"
+    assert option(cut_audio, "-t") == "3.000000"
 
     without_audio = transcode_video_argv(
         FFMPEG,
