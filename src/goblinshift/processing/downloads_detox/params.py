@@ -81,9 +81,7 @@ def _validate_name_template(template: str) -> None:
     if not template:
         raise InvalidParametersError("name_template vazio")
     if len(template) > MAX_NAME_TEMPLATE_CHARS:
-        raise InvalidParametersError(
-            f"name_template passa de {MAX_NAME_TEMPLATE_CHARS} caracteres"
-        )
+        raise InvalidParametersError(f"name_template passa de {MAX_NAME_TEMPLATE_CHARS} caracteres")
     if any(separator in template for separator in _SEPARATORS):
         raise InvalidParametersError("name_template não pode ter separador de caminho")
     if ".." in template:

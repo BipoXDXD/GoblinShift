@@ -123,9 +123,7 @@ def _serialize_column_stats(stats: tuple[ColumnStats, ...]) -> str:
             "non_empty_count": stat.non_empty_count,
             "empty_count": stat.empty_count,
             "distinct_count": stat.distinct_count,
-            "top_values": [
-                {"value": top.value, "count": top.count} for top in stat.top_values
-            ],
+            "top_values": [{"value": top.value, "count": top.count} for top in stat.top_values],
         }
         serialized = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
         item_bytes = len(serialized.encode("utf-8")) + (1 if parts else 0)
