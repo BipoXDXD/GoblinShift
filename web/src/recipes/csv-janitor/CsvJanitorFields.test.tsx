@@ -21,10 +21,15 @@ const SETTINGS: CsvJanitorSettings = {
     case_rules: [],
     filters: [],
     deduplicate_by: "",
+    deduplicate_normalized: false,
     output_columns: "",
     formula_guard: "none",
+    sort_by: [],
+    rename_columns: [],
+    drop_empty_columns: false,
+    fill_short_rows: false,
   },
-  limits: { maxColumns: 100, maxFilters: MAX_FILTERS },
+  limits: { maxColumns: 100, maxFilters: MAX_FILTERS, maxSortKeys: 3 },
 };
 
 function setup(errors: ReadonlyMap<string, string> = new Map()) {
@@ -51,9 +56,6 @@ function setup(errors: ReadonlyMap<string, string> = new Map()) {
 function parametersOf(draft: RecipeDraft<"csv-janitor">) {
   if (!draft.ok) {
     throw new Error("rascunho inválido");
-  }
-  if (draft.command.recipe_version !== 2) {
-    throw new Error("o formulário deveria montar a versão 2");
   }
   return draft.command.parameters;
 }
@@ -207,7 +209,51 @@ describe("CsvJanitorFields", () => {
     const { user } = setup();
     await user.click(screen.getByRole("button", { name: "Adicionar regra de caixa" }));
     await user.click(screen.getByRole("button", { name: "Adicionar filtro" }));
+    await user.click(screen.getByRole("button", { name: "Adicionar ordenação" }));
+    await user.click(screen.getByRole("button", { name: "Adicionar renomeação" }));
 
     expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it("opções v3: deduplicação normalizada habilita com coluna, sort_by até o teto e renomeação", async () => {
+    const { user, lastDraft } = setup();
+    const dedupNorm = screen.getByRole("checkbox", {
+      name: TEXT.csvJanitor.deduplicateNormalized,
+    });
+    expect(dedupNorm).toBeDisabled();
+
+    await user.type(screen.getByRole("textbox", { name: TEXT.csvJanitor.deduplicateBy }), "email");
+    expect(dedupNorm).toBeEnabled();
+    await user.click(dedupNorm);
+    await user.click(screen.getByRole("checkbox", { name: TEXT.csvJanitor.dropEmptyColumns }));
+    await user.click(screen.getByRole("checkbox", { name: TEXT.csvJanitor.fillShortRows }));
+
+    const addSort = screen.getByRole("button", { name: TEXT.csvJanitor.addSortKey });
+    await user.click(addSort);
+    await user.keyboard("valor");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Ordem (linha 1)" }), "desc");
+    await user.click(screen.getByRole("checkbox", { name: "Ordenar como número (linha 1)" }));
+    await user.click(addSort);
+    await user.keyboard("nome");
+    await user.click(addSort);
+    await user.keyboard("id");
+    expect(addSort).toHaveAttribute("aria-disabled", "true");
+
+    await user.click(screen.getByRole("button", { name: TEXT.csvJanitor.addRenameColumn }));
+    await user.keyboard("nome");
+    await user.type(screen.getByRole("textbox", { name: "Novo nome (linha 1)" }), "nome_completo");
+
+    expect(parametersOf(lastDraft())).toMatchObject({
+      deduplicate_by: ["email"],
+      deduplicate_normalized: true,
+      drop_empty_columns: true,
+      fill_short_rows: true,
+      sort_by: [
+        { column: "valor", direction: "desc", numeric: true },
+        { column: "nome", direction: "asc", numeric: false },
+        { column: "id", direction: "asc", numeric: false },
+      ],
+      rename_columns: { nome: "nome_completo" },
+    });
   });
 });

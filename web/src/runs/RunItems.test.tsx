@@ -386,10 +386,16 @@ describe("Execução: detalhe por arquivo", () => {
       ]);
     });
 
-    it("imagem do Image Forge v2: WebP e GIF têm rótulo", async () => {
+    it("imagem do Image Forge v2/v3: WebP, GIF e AVIF têm rótulo", async () => {
       const group = await comparisonOf({ ...image, format_before: "gif", format_after: "webp" });
 
       expect(definitions(group)).toContainEqual(["Formato", "GIF → para WebP"]);
+    });
+
+    it("imagem do Image Forge v3: AVIF tem rótulo", async () => {
+      const group = await comparisonOf({ ...image, format_before: "png", format_after: "avif" });
+
+      expect(definitions(group)).toContainEqual(["Formato", "PNG → para AVIF"]);
     });
 
     it("CSV: registros antes e depois, e a linha de contagens só com o que explica a diferença", async () => {
@@ -532,7 +538,7 @@ describe("Execução: detalhe por arquivo", () => {
 
     it.each([
       ["tipo", { kind: "zip" }],
-      ["formato", { ...image, format_after: "avif" }],
+      ["formato", { ...image, format_after: "heic" }],
     ])(
       "comparação com %s que a interface não conhece não derruba a tela",
       async (_, comparison) => {
@@ -549,5 +555,33 @@ describe("Execução: detalhe por arquivo", () => {
 
       expect(await axeViolations(await itemsRegion())).toEqual([]);
     });
+  });
+
+  it("exibe os novos avisos das receitas v3", async () => {
+    setup({
+      summary,
+      items: [
+        item(0, { warnings: ["IMAGE_TARGET_SIZE_UNMET"] }),
+        item(1, { warnings: ["CSV_SHORT_ROWS_FILLED"] }),
+        item(2, { warnings: ["DETOX_EXTENSION_MISMATCH", "DETOX_EMPTY_FILE"] }),
+      ],
+    });
+
+    const list = within(await itemsRegion()).getByRole("list", {
+      name: "Arquivos, na ordem de entrada",
+    });
+    const entries = [...list.querySelectorAll(":scope > li")];
+    expect(entries[0]).toHaveTextContent(
+      "O tamanho-alvo pedido não pôde ser atingido nem na qualidade mínima; o menor arquivo encontrado foi gravado.",
+    );
+    expect(entries[1]).toHaveTextContent(
+      "Havia linhas com menos colunas que o cabeçalho; os campos faltantes foram preenchidos como vazios.",
+    );
+    expect(entries[2]).toHaveTextContent(
+      "A extensão do arquivo original difere do formato detectado pelo conteúdo.",
+    );
+    expect(entries[2]).toHaveTextContent(
+      "O arquivo de texto estava vazio (0 bytes) e foi mantido assim.",
+    );
   });
 });

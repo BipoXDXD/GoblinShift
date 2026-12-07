@@ -387,6 +387,13 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
         INPUT_NOT_SELECTED: "No pages from this PDF were selected; it was left out of the output.",
         THUMBNAIL_BEFORE_TARGET:
           "There was no video frame at the requested timestamp; the thumbnail uses the previous frame.",
+        IMAGE_TARGET_SIZE_UNMET:
+          "The requested target file size could not be met even at minimum quality; the smallest output found was saved.",
+        CSV_SHORT_ROWS_FILLED:
+          "Some rows had fewer columns than the header; missing fields were filled as empty values.",
+        DETOX_EXTENSION_MISMATCH:
+          "The original file extension differs from the format detected by content.",
+        DETOX_EMPTY_FILE: "The text file was empty (0 bytes) and was kept as is.",
       },
       formulaCells: {
         columnsLabel: "Formula-like cells by column",
@@ -416,7 +423,7 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
         records: "Records",
         pages: "Pages",
         audio: "Audio",
-        formats: { jpeg: "JPEG", png: "PNG", mpo: "MPO", webp: "WebP", gif: "GIF" },
+        formats: { jpeg: "JPEG", png: "PNG", mpo: "MPO", webp: "WebP", gif: "GIF", avif: "AVIF" },
         codecs: {
           aac: "AAC",
           pcm_s16le: "PCM 16-bit",
@@ -628,6 +635,15 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
       "Replaces runs of spaces and tabs inside a value with a single space; line breaks are kept.",
     deduplicateBy: "Deduplicate by columns",
     deduplicateByHint: "Keeps the first occurrence. Leave empty to skip deduplication.",
+    deduplicateNormalized: "Compare duplicates ignoring letter case and outer spaces",
+    deduplicateNormalizedHint: "Treats “ Ana ” and “ana” as equal when removing duplicates.",
+    deduplicateNormalizedDisabledHint:
+      "Enter at least one column in Deduplicate by columns to use this option.",
+    dropEmptyColumns: "Drop completely empty columns",
+    dropEmptyColumnsHint: "Removes columns where every row is empty after filtering.",
+    fillShortRows: "Fill rows with fewer columns than the header",
+    fillShortRowsHint:
+      "Pads missing cells with empty values instead of rejecting the table (longer rows are still rejected).",
     outputColumns: "Final columns, in order",
     outputColumnsHint: "Leave empty to keep all columns in their original order.",
     formulaGuard: "Spreadsheet formula-like cells",
@@ -648,6 +664,20 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
       is_empty: "is empty",
     },
     addFilter: "Add filter",
+    sortBy: "Sort rows by",
+    sortByHint: (max) => `Up to ${String(max)} columns, in priority order. Empty values sort last.`,
+    sortDirections: {
+      asc: "Ascending (A–Z / lowest–highest)",
+      desc: "Descending (Z–A / highest–lowest)",
+    },
+    addSortKey: "Add sort column",
+    sortDirection: (row) => `Direction (row ${String(row)})`,
+    sortNumeric: (row) => `Sort numerically (row ${String(row)})`,
+    renameColumns: "Rename columns",
+    renameColumnsHint: "Renames columns in the final header without duplicate names.",
+    addRenameColumn: "Add rename rule",
+    renameFrom: (row) => `Current name (row ${String(row)})`,
+    renameTo: (row) => `New name (row ${String(row)})`,
     column: (row) => `Column (row ${String(row)})`,
     mode: (row) => `Mode (row ${String(row)})`,
     op: (row) => `Condition (row ${String(row)})`,
@@ -656,8 +686,13 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     inRow: (list, field) => `${list}, ${field.toLocaleLowerCase("en-US")}`,
     errors: {
       columnRequired: "Enter the column name.",
+      newColumnRequired: "Enter the new column name.",
       tooManyColumns: (max) => `Enter at most ${String(max)} columns.`,
       tooManyRows: (max) => `Use at most ${String(max)} rows.`,
+      duplicateSortColumn: "This column is already in the sort list.",
+      duplicateRenameSource: "This source column is already being renamed.",
+      duplicateRenameTarget: "Another column already uses this new name.",
+      renameOutputCollision: "Renaming creates duplicate names in the output columns.",
     },
   },
   imageForge: {
@@ -671,6 +706,7 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
       jpeg: "JPEG",
       png: "PNG",
       webp: "WebP",
+      avif: "AVIF",
     },
     fit: "Fit",
     fitModes: {
@@ -681,17 +717,30 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     },
     fitHints: {
       cover: "Crops excess edges to fill the box; never upscales.",
-      pad: "Padding is transparent in PNG and WebP, and uses the background color in JPEG.",
+      pad: "Padding is transparent in PNG, WebP, and AVIF, and uses the background color in JPEG.",
     },
     scalePercent: "Scale, in %",
     scaleHint: (min, max) => `From ${String(min)} to ${String(max)}.`,
     webpQuality: "WebP quality",
     webpQualityHint: (min, max) => `From ${String(min)} to ${String(max)}.`,
     webpLossless: "Lossless WebP",
+    avifQuality: "AVIF quality",
+    avifQualityHint: (min, max) => `From ${String(min)} to ${String(max)}.`,
+    pngOptimize: "Optimize PNG compression",
+    pngOptimizeHint: "Reduces PNG file size without losing quality.",
+    pngQuantizeColors: "Reduce PNG colors (quantization)",
+    pngQuantizeColorsHint: (min, max) =>
+      `Optional, from ${String(min)} to ${String(max)} colors. Leave empty to keep all colors.`,
+    targetMaxBytes: "Target max size per image, in bytes",
+    targetMaxBytesHint: (min, max) =>
+      `Optional, from ${min} to ${max}. Leave empty to use quality only.`,
     disabledHints: {
       box: "Choose another fit mode to use this field.",
       mode: (mode) => `Choose ${mode} to use this field.`,
       webpOnly: "Applies only with WebP or Keep format output.",
+      avifOnly: "Applies only with AVIF or Keep format output.",
+      pngOnly: "Applies only with PNG or Keep format output.",
+      targetLossyOnly: "Applies only with JPEG, WebP, or AVIF output.",
       lossless: "Uncheck Lossless WebP to use this field.",
     },
     jpegQuality: "JPEG quality",
@@ -721,15 +770,32 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
       preserve: "Keep original names",
       indexed: "Number in input order",
     },
+    nameCase: "File name casing",
+    nameCases: {
+      preserve: "Keep original casing and spaces",
+      slug: "Lowercase with hyphens (slug)",
+    },
+    nameCaseHint: "In slug mode, names like “Final Report” become “final-report”.",
     namePrefix: "Numbering prefix",
     namePrefixHint: (max) =>
       `Up to ${String(max)} characters. With prefix file, names become file-001, file-002, and so on.`,
+    nameTemplate: "Custom name template",
+    nameTemplateHint: (max) =>
+      `Optional, up to ${String(max)} characters. Allowed placeholders: {index}, {name}, and {kind}. Leave empty to use the default.`,
+    nameTemplateDisabledHint: "Available only when File naming is set to Keep original names.",
     errors: {
       prefixRequired: "Enter a prefix.",
       prefixTooLong: (max) => `Use at most ${String(max)} characters.`,
       prefixSeparator: "The prefix cannot contain / or \\.",
       prefixInvisible: "The prefix cannot contain invisible or control characters.",
       prefixDot: "The prefix cannot start with a dot.",
+      templateTooLong: (max) => `Use at most ${String(max)} characters in the template.`,
+      templateSeparator: "The template cannot contain / or \\.",
+      templateParentRef: "The template cannot contain “..”.",
+      templateInvisible: "The template cannot contain invisible or control characters.",
+      templateDot: "The template cannot start with a dot.",
+      templateUnknownPlaceholder: "Use only the placeholders {index}, {name}, and {kind}.",
+      templateInvalidBraces: "Close all braces in the name template.",
     },
   },
   pdfPress: {
@@ -742,9 +808,17 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     },
     mergeHint:
       "The file order in the list is the order in the final PDF. Use the Move up and Move down buttons to change it.",
+    splitMode: "How to split pages",
+    splitModes: {
+      pages: "By fixed page count",
+      ranges: "By free page ranges",
+    },
     pagesPerDocument: "Pages per part",
     pagesPerDocumentHint: (max) =>
       `From 1 to ${String(max)}. With 1, each page becomes a PDF; with 3, parts have 3 pages and the last may have fewer.`,
+    splitRanges: "Page ranges",
+    splitRangesHint: (max) =>
+      `Like 1-3, 5, 8- (from 8 to the end). Each range produces one PDF per uploaded file, up to ${String(max)} ranges.`,
     rotation: "Rotate pages",
     rotations: {
       0: "Do not rotate",

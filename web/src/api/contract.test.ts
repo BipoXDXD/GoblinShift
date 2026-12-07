@@ -19,15 +19,15 @@ describe("contrato gerado de POST /runs", () => {
   });
 
   it("fixa a versão de cada variante como literal", () => {
-    expectTypeOf<Variant<"csv-janitor">["recipe_version"]>().toEqualTypeOf<1 | 2>();
-    expectTypeOf<Variant<"image-forge">["recipe_version"]>().toEqualTypeOf<1 | 2>();
-    expectTypeOf<Variant<"downloads-detox">["recipe_version"]>().toEqualTypeOf<1 | 2>();
-    expectTypeOf<Variant<"pdf-press">["recipe_version"]>().toEqualTypeOf<1 | 2>();
+    expectTypeOf<Variant<"csv-janitor">["recipe_version"]>().toEqualTypeOf<1 | 2 | 3>();
+    expectTypeOf<Variant<"image-forge">["recipe_version"]>().toEqualTypeOf<1 | 2 | 3>();
+    expectTypeOf<Variant<"downloads-detox">["recipe_version"]>().toEqualTypeOf<1 | 2 | 3>();
+    expectTypeOf<Variant<"pdf-press">["recipe_version"]>().toEqualTypeOf<1 | 2 | 3>();
     expectTypeOf<Variant<"media-mill">["recipe_version"]>().toEqualTypeOf<1 | 2>();
   });
 
-  it("dá à CSV Janitor os próprios parâmetros, sem index signature", () => {
-    type Parameters = Variant<"csv-janitor">["parameters"];
+  it("dá à CSV Janitor v1 os próprios parâmetros, sem index signature", () => {
+    type Parameters = VersionOf<"csv-janitor", 1>["parameters"];
 
     expectTypeOf<Parameters["input_delimiter"]>().toEqualTypeOf<"," | ";" | "\t" | undefined>();
     expectTypeOf<keyof Parameters>().toEqualTypeOf<
@@ -39,6 +39,29 @@ describe("contrato gerado de POST /runs", () => {
       | "deduplicate_by"
       | "output_columns"
       | "formula_guard"
+    >();
+  });
+
+  it("dá à CSV Janitor v3 os da v2 mais ordenação, renomeação e limpeza", () => {
+    type Parameters = VersionOf<"csv-janitor", 3>["parameters"];
+
+    expectTypeOf<keyof Parameters>().toEqualTypeOf<
+      | "input_delimiter"
+      | "output_delimiter"
+      | "trim_columns"
+      | "case_rules"
+      | "filters"
+      | "deduplicate_by"
+      | "output_columns"
+      | "formula_guard"
+      | "input_encoding"
+      | "output_bom"
+      | "collapse_whitespace_columns"
+      | "sort_by"
+      | "rename_columns"
+      | "drop_empty_columns"
+      | "fill_short_rows"
+      | "deduplicate_normalized"
     >();
   });
 
@@ -82,13 +105,35 @@ describe("contrato gerado de POST /runs", () => {
     >();
   });
 
-  it("dá ao Downloads Detox os próprios parâmetros, sem index signature", () => {
-    type Parameters = Variant<"downloads-detox">["parameters"];
+  it("dá ao Image Forge v3 os da v2 mais AVIF, PNG e target_max_bytes", () => {
+    type Parameters = Extract<Variant<"image-forge">, { recipe_version: 3 }>["parameters"];
+
+    expectTypeOf<Parameters["output_format"]>().toEqualTypeOf<
+      "preserve" | "jpeg" | "png" | "webp" | "avif" | undefined
+    >();
+    expectTypeOf<Parameters["avif_quality"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<Parameters["png_optimize"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<Parameters["png_quantize_colors"]>().toEqualTypeOf<number | null | undefined>();
+    expectTypeOf<Parameters["target_max_bytes"]>().toEqualTypeOf<number | null | undefined>();
+  });
+
+  it("dá ao Downloads Detox v1 os próprios parâmetros, sem index signature", () => {
+    type Parameters = VersionOf<"downloads-detox", 1>["parameters"];
 
     expectTypeOf<Parameters["group_by"]>().toEqualTypeOf<"kind" | "none" | undefined>();
     expectTypeOf<Parameters["name_mode"]>().toEqualTypeOf<"preserve" | "indexed" | undefined>();
     expectTypeOf<keyof Parameters>().toEqualTypeOf<
       "deduplicate" | "group_by" | "name_mode" | "name_prefix"
+    >();
+  });
+
+  it("dá ao Downloads Detox v3 name_case e name_template", () => {
+    type Parameters = VersionOf<"downloads-detox", 3>["parameters"];
+
+    expectTypeOf<Parameters["name_case"]>().toEqualTypeOf<"preserve" | "slug" | undefined>();
+    expectTypeOf<Parameters["name_template"]>().toEqualTypeOf<string | null | undefined>();
+    expectTypeOf<keyof Parameters>().toEqualTypeOf<
+      "deduplicate" | "group_by" | "name_mode" | "name_prefix" | "name_case" | "name_template"
     >();
   });
 
@@ -122,6 +167,23 @@ describe("contrato gerado de POST /runs", () => {
     expectTypeOf<Parameters["strip_metadata"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<keyof Parameters>().toEqualTypeOf<
       "operation" | "pages_per_document" | "select" | "rotation" | "compression" | "strip_metadata"
+    >();
+  });
+
+  it("dá ao PDF Press v3 split_ranges sobre a v2", () => {
+    type Parameters = VersionOf<"pdf-press", 3>["parameters"];
+
+    expectTypeOf<Parameters["split_ranges"]>().toEqualTypeOf<
+      { first_page: number; last_page: number | null }[] | null | undefined
+    >();
+    expectTypeOf<keyof Parameters>().toEqualTypeOf<
+      | "operation"
+      | "pages_per_document"
+      | "select"
+      | "split_ranges"
+      | "rotation"
+      | "compression"
+      | "strip_metadata"
     >();
   });
 

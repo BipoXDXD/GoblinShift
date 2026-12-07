@@ -1,7 +1,14 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import type { RecipeParametersAt } from "../types";
-import type { CASE_MODES, DELIMITERS, ENCODINGS, FILTER_OPS, FORMULA_GUARDS } from "./schema";
+import type { RecipeParameters } from "../types";
+import type {
+  CASE_MODES,
+  DELIMITERS,
+  ENCODINGS,
+  FILTER_OPS,
+  FORMULA_GUARDS,
+  SORT_DIRECTIONS,
+} from "./schema";
 import {
   csvJanitorField,
   parseCsvJanitor as parseWithLimits,
@@ -9,11 +16,12 @@ import {
   type CsvJanitorLimits,
 } from "./schema";
 
-type Parameters = RecipeParametersAt<"csv-janitor", 2>;
+type Parameters = RecipeParameters<"csv-janitor">;
 
-const LIMITS: CsvJanitorLimits = { maxColumns: 100, maxFilters: 5 };
+const LIMITS: CsvJanitorLimits = { maxColumns: 100, maxFilters: 5, maxSortKeys: 3 };
 const MAX_LIST_COLUMNS = LIMITS.maxColumns;
 const MAX_FILTERS = LIMITS.maxFilters;
+const MAX_SORT_KEYS = LIMITS.maxSortKeys;
 
 const DEFAULT_VALUES: CsvJanitorFormValues = {
   input_delimiter: ",",
@@ -25,8 +33,13 @@ const DEFAULT_VALUES: CsvJanitorFormValues = {
   case_rules: [],
   filters: [],
   deduplicate_by: "",
+  deduplicate_normalized: false,
   output_columns: "",
   formula_guard: "none",
+  sort_by: [],
+  rename_columns: [],
+  drop_empty_columns: false,
+  fill_short_rows: false,
 };
 
 function values(overrides: Partial<CsvJanitorFormValues> = {}): CsvJanitorFormValues {
@@ -44,9 +57,6 @@ function lines(count: number): string {
 function parametersOf(draft: ReturnType<typeof parseCsvJanitor>) {
   if (!draft.ok) {
     throw new Error(`rascunho inválido: ${JSON.stringify(draft.issues)}`);
-  }
-  if (draft.command.recipe_version !== 2) {
-    throw new Error("o formulário deveria montar a versão 2");
   }
   return draft.command.parameters;
 }
@@ -75,6 +85,9 @@ describe("constantes espelham os tipos gerados", () => {
     expectTypeOf<(typeof FILTER_OPS)[number]>().toEqualTypeOf<
       NonNullable<Parameters["filters"]>[number]["op"]
     >();
+    expectTypeOf<(typeof SORT_DIRECTIONS)[number]>().toEqualTypeOf<
+      NonNullable<NonNullable<Parameters["sort_by"]>[number]["direction"]>
+    >();
   });
 });
 
@@ -86,7 +99,7 @@ describe("parseCsvJanitor", () => {
       ok: true,
       command: {
         recipe_id: "csv-janitor",
-        recipe_version: 2,
+        recipe_version: 3,
         parameters: {
           input_delimiter: ",",
           input_encoding: "utf-8",
@@ -97,14 +110,19 @@ describe("parseCsvJanitor", () => {
           case_rules: [],
           filters: [],
           deduplicate_by: [],
+          deduplicate_normalized: false,
           output_columns: null,
           formula_guard: "none",
+          sort_by: [],
+          rename_columns: {},
+          drop_empty_columns: false,
+          fill_short_rows: false,
         },
       },
     });
   });
 
-  it("monta o comando v2 com codificação, BOM e colapso", () => {
+  it("monta o comando v3 com codificação, BOM e colapso", () => {
     const draft = parseCsvJanitor(
       values({
         input_encoding: "windows-1252",
@@ -117,7 +135,7 @@ describe("parseCsvJanitor", () => {
       ok: true,
       command: {
         recipe_id: "csv-janitor",
-        recipe_version: 2,
+        recipe_version: 3,
         parameters: expect.objectContaining({
           input_encoding: "windows-1252",
           output_bom: true,
@@ -289,11 +307,144 @@ describe("parseCsvJanitor", () => {
 
     expect(parseCsvJanitor(values({ filters })).ok).toBe(valid);
   });
+
+  it("monta sort_by, rename_columns, drop_empty_columns, fill_short_rows e deduplicate_normalized", () => {
+    const parameters = parametersOf(
+      parseCsvJanitor(
+        values({
+          deduplicate_by: "email",
+          deduplicate_normalized: true,
+          drop_empty_columns: true,
+          fill_short_rows: true,
+          sort_by: [
+            { key: "s1", column: "valor", direction: "desc", numeric: true },
+            { key: "s2", column: "nome", direction: "asc", numeric: false },
+          ],
+          rename_columns: [
+            { key: "r1", from: "nome", to: "nome_completo" },
+            { key: "r2", from: "email", to: "contato" },
+          ],
+        }),
+      ),
+    );
+
+    expect(parameters).toMatchObject({
+      deduplicate_by: ["email"],
+      deduplicate_normalized: true,
+      drop_empty_columns: true,
+      fill_short_rows: true,
+      sort_by: [
+        { column: "valor", direction: "desc", numeric: true },
+        { column: "nome", direction: "asc", numeric: false },
+      ],
+      rename_columns: { nome: "nome_completo", email: "contato" },
+    });
+  });
+
+  it("com deduplicate_by vazio, deduplicate_normalized vai como false", () => {
+    const parameters = parametersOf(
+      parseCsvJanitor(values({ deduplicate_by: "  \n ", deduplicate_normalized: true })),
+    );
+
+    expect(parameters.deduplicate_normalized).toBe(false);
+  });
+
+  it("sort_by recusa coluna repetida e limite acima de maxSortKeys", () => {
+    expect(
+      issuesOf(
+        parseCsvJanitor(
+          values({
+            sort_by: [
+              { key: "a", column: "nome", direction: "asc", numeric: false },
+              { key: "b", column: "nome", direction: "desc", numeric: true },
+            ],
+          }),
+        ),
+      ),
+    ).toEqual([
+      {
+        fieldId: "csv-janitor-sort_by-1-column",
+        label: "Ordenar linhas por, coluna (linha 2)",
+        message: "Esta coluna já está na lista de ordenação.",
+      },
+    ]);
+
+    const tooMany = Array.from({ length: MAX_SORT_KEYS + 1 }, (_, index) => ({
+      key: String(index),
+      column: `col${String(index)}`,
+      direction: "asc" as const,
+      numeric: false,
+    }));
+    expect(issuesOf(parseCsvJanitor(values({ sort_by: tooMany })))).toEqual([
+      {
+        fieldId: "csv-janitor-sort_by-adicionar",
+        label: "Ordenar linhas por",
+        message: "Use no máximo 3 linhas.",
+      },
+    ]);
+  });
+
+  it("rename_columns recusa origem repetida, destino repetido e colisão com output_columns", () => {
+    expect(
+      issuesOf(
+        parseCsvJanitor(
+          values({
+            rename_columns: [
+              { key: "a", from: "x", to: "y" },
+              { key: "b", from: "x", to: "z" },
+            ],
+          }),
+        ),
+      ),
+    ).toEqual([
+      {
+        fieldId: "csv-janitor-rename_columns-1-from",
+        label: "Renomear colunas, nome atual (linha 2)",
+        message: "Esta coluna de origem já foi renomeada.",
+      },
+    ]);
+
+    expect(
+      issuesOf(
+        parseCsvJanitor(
+          values({
+            rename_columns: [
+              { key: "a", from: "x", to: "y" },
+              { key: "b", from: "w", to: "y" },
+            ],
+          }),
+        ),
+      ),
+    ).toEqual([
+      {
+        fieldId: "csv-janitor-rename_columns-1-to",
+        label: "Renomear colunas, novo nome (linha 2)",
+        message: "Já existe outra coluna com este novo nome.",
+      },
+    ]);
+
+    expect(
+      issuesOf(
+        parseCsvJanitor(
+          values({
+            output_columns: "a\nb",
+            rename_columns: [{ key: "r", from: "a", to: "b" }],
+          }),
+        ),
+      ),
+    ).toEqual([
+      {
+        fieldId: "csv-janitor-rename_columns-adicionar",
+        label: "Renomear colunas",
+        message: "A renomeação gera nomes repetidos nas colunas finais.",
+      },
+    ]);
+  });
 });
 
 describe("parseCsvJanitor com outros limites do catálogo", () => {
   it("usa os máximos recebidos", () => {
-    const limits: CsvJanitorLimits = { maxColumns: 2, maxFilters: 1 };
+    const limits: CsvJanitorLimits = { maxColumns: 2, maxFilters: 1, maxSortKeys: 1 };
     const filter = { key: "a", column: "c", op: "eq" as const, value: "x" };
 
     expect(parseWithLimits(values({ trim_columns: lines(2) }), limits).ok).toBe(true);
@@ -327,6 +478,44 @@ describe("csvJanitorField", () => {
     [["filters", "0"], "csv-janitor-filters-0-op", "Filtros, condição (linha 1)"],
     [["filters", "0", "desconhecido"], "csv-janitor-filters-0-op", "Filtros, condição (linha 1)"],
     [["filters", "x"], "csv-janitor-filters-adicionar", "Filtros"],
+    [["sort_by"], "csv-janitor-sort_by-adicionar", "Ordenar linhas por"],
+    [
+      ["sort_by", "1", "direction"],
+      "csv-janitor-sort_by-1-direction",
+      "Ordenar linhas por, ordem (linha 2)",
+    ],
+    [
+      ["sort_by", "0", "numeric"],
+      "csv-janitor-sort_by-0-numeric",
+      "Ordenar linhas por, ordenar como número (linha 1)",
+    ],
+    [["rename_columns"], "csv-janitor-rename_columns-adicionar", "Renomear colunas"],
+    [["rename_columns", "old"], "csv-janitor-rename_columns-adicionar", "Renomear colunas"],
+    [
+      ["rename_columns", "0", "from"],
+      "csv-janitor-rename_columns-0-from",
+      "Renomear colunas, nome atual (linha 1)",
+    ],
+    [
+      ["rename_columns", "0", "to"],
+      "csv-janitor-rename_columns-0-to",
+      "Renomear colunas, novo nome (linha 1)",
+    ],
+    [
+      ["drop_empty_columns"],
+      "csv-janitor-drop_empty_columns",
+      "Remover colunas inteiramente vazias",
+    ],
+    [
+      ["fill_short_rows"],
+      "csv-janitor-fill_short_rows",
+      "Preencher linhas com menos colunas que o cabeçalho",
+    ],
+    [
+      ["deduplicate_normalized"],
+      "csv-janitor-deduplicate_normalized",
+      "Comparar duplicatas ignorando maiúsculas e espaços nas pontas",
+    ],
   ])("%j → %s (%s)", (path, fieldId, label) => {
     expect(csvJanitorField(path)).toEqual({ fieldId, label });
   });

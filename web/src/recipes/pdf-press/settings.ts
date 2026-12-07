@@ -1,26 +1,42 @@
 import { z } from "zod";
 
 import type { CatalogVersion } from "../../catalog/api";
+import { formatPageRanges } from "./pageRanges";
 import { COMPRESSIONS, OPERATIONS, ROTATIONS, type PdfPressSettings } from "./schema";
+
+const splitRangeSchema = z.object({
+  first_page: z.int().positive(),
+  last_page: z.int().positive().nullable(),
+});
 
 const defaultsSchema = z.object({
   operation: z.enum(OPERATIONS),
   pages_per_document: z.int().positive(),
   select: z.null(),
+  split_ranges: z.array(splitRangeSchema).nullable(),
   rotation: z.literal(ROTATIONS),
   compression: z.enum(COMPRESSIONS),
   strip_metadata: z.boolean(),
 });
 
+const maxItemsInAnyOf = z
+  .object({ anyOf: z.array(z.unknown()) })
+  .transform((field) => {
+    for (const candidate of field.anyOf) {
+      const parsed = z.object({ maxItems: z.int().positive() }).safeParse(candidate);
+      if (parsed.success) {
+        return parsed.data.maxItems;
+      }
+    }
+    return null;
+  })
+  .refine((max): max is number => max !== null);
+
 const schemaBounds = z.object({
   properties: z.object({
     pages_per_document: z.object({ maximum: z.int().positive() }),
-    select: z.object({
-      anyOf: z.tuple([
-        z.object({ maxItems: z.int().positive() }),
-        z.object({ type: z.literal("null") }),
-      ]),
-    }),
+    select: maxItemsInAnyOf,
+    split_ranges: maxItemsInAnyOf,
   }),
 });
 
@@ -36,11 +52,16 @@ export function pdfPressSettings(
   if (!defaults.success || !bounds.success || !limits.success) {
     return null;
   }
-  const { pages_per_document: group, select } = bounds.data.properties;
+  const { pages_per_document: group, select, split_ranges: splitRanges } = bounds.data.properties;
+  const hasSplitRanges =
+    defaults.data.split_ranges !== null && defaults.data.split_ranges.length > 0;
   return {
     defaults: {
       operation: defaults.data.operation,
+      split_mode: hasSplitRanges ? "ranges" : "pages",
       pages_per_document: String(defaults.data.pages_per_document),
+      split_ranges:
+        defaults.data.split_ranges === null ? "" : formatPageRanges(defaults.data.split_ranges),
       rotation: defaults.data.rotation,
       compression: defaults.data.compression,
       strip_metadata: defaults.data.strip_metadata,
@@ -48,7 +69,8 @@ export function pdfPressSettings(
     },
     limits: {
       maxPages: group.maximum,
-      maxRanges: select.anyOf[0].maxItems,
+      maxRanges: select,
+      maxSplitRanges: splitRanges,
       maxOutputPages: limits.data.max_output_pages,
     },
   };

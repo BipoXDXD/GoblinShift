@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { TEXT } from "../../text";
-import { parsePageRanges } from "./pageRanges";
+import { formatPageRanges, parsePageRanges } from "./pageRanges";
 
 const T = TEXT.pdfPress.ranges;
 
@@ -55,5 +55,17 @@ describe("parsePageRanges", () => {
 
   it("aponta a primeira parte com problema, na ordem do texto", () => {
     expect(parsePageRanges("1, 9-4, x", 200)).toEqual({ ok: false, message: T.reversed("9-4") });
+  });
+});
+
+describe("formatPageRanges", () => {
+  it("formata página avulsa, intervalo fechado e intervalo até o fim", () => {
+    expect(
+      formatPageRanges([
+        { first_page: 1, last_page: 3 },
+        { first_page: 5, last_page: 5 },
+        { first_page: 8, last_page: null },
+      ]),
+    ).toBe("1-3, 5, 8-");
   });
 });

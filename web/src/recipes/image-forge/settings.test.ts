@@ -18,13 +18,25 @@ describe("imageForgeSettings", () => {
       scale_percent: "100",
       webp_quality: "80",
       webp_lossless: false,
+      avif_quality: "65",
+      png_optimize: false,
+      png_quantize_colors: "",
+      target_max_bytes: "",
     });
   });
 
   it("os valores dos controles desabilitados são os defaults do schema", () => {
     const settings = imageForgeSettings({
       ...version,
-      defaults: { ...version.defaults, max_width: 1080, webp_quality: 90 },
+      defaults: {
+        ...version.defaults,
+        max_width: 1080,
+        webp_quality: 90,
+        avif_quality: 80,
+        png_optimize: true,
+        png_quantize_colors: 64,
+        target_max_bytes: 200_000,
+      },
     });
 
     expect(settings?.disabledValues).toEqual({
@@ -35,6 +47,10 @@ describe("imageForgeSettings", () => {
       scale_percent: "100",
       webp_quality: "80",
       webp_lossless: false,
+      avif_quality: "65",
+      png_optimize: false,
+      png_quantize_colors: "",
+      target_max_bytes: "",
     });
   });
 
@@ -45,6 +61,9 @@ describe("imageForgeSettings", () => {
       quality: { min: 60, max: 95 },
       scale: { min: 1, max: 100 },
       webpQuality: { min: 60, max: 95 },
+      avifQuality: { min: 30, max: 95 },
+      pngQuantizeColors: { min: 2, max: 256 },
+      targetMaxBytes: { min: 1024, max: 52_428_800 },
       thumbnailBox: 320,
     });
   });
@@ -68,12 +87,13 @@ describe("imageForgeSettings", () => {
     });
   });
 
-  it("settings devolve null quando o catálogo não traz fit", () => {
+  it("settings devolve null quando o catálogo não traz v3 (v1 e v2)", () => {
     expect(imageForgeSettings(catalogVersion("image-forge", 1))).toBeNull();
+    expect(imageForgeSettings(catalogVersion("image-forge", 2))).toBeNull();
   });
 
   it.each([
-    ["formato desconhecido", { defaults: { ...version.defaults, output_format: "avif" } }],
+    ["formato desconhecido", { defaults: { ...version.defaults, output_format: "heic" } }],
     ["modo de ajuste desconhecido", { defaults: { ...version.defaults, fit: "zoom" } }],
     [
       "schema sem default do lado",

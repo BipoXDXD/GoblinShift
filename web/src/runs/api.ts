@@ -59,6 +59,10 @@ export const ITEM_WARNINGS = [
   "CSV_FORMULA_HEADER",
   "INPUT_NOT_SELECTED",
   "THUMBNAIL_BEFORE_TARGET",
+  "IMAGE_TARGET_SIZE_UNMET",
+  "CSV_SHORT_ROWS_FILLED",
+  "DETOX_EXTENSION_MISMATCH",
+  "DETOX_EMPTY_FILE",
 ] as const;
 export const ITEM_NOTICES = [
   "IMAGE_P3_CONVERTED",
@@ -103,7 +107,7 @@ const formulaCellsSchema = z
   .nullable()
   .catch(null);
 
-const imageFormatSchema = z.enum(["jpeg", "png", "mpo", "webp", "gif"]);
+const imageFormatSchema = z.enum(["jpeg", "png", "mpo", "webp", "gif", "avif"]);
 
 /**
  * Antes e depois de cada entrada, só com números e valores de listas fechadas. Um `kind` ou

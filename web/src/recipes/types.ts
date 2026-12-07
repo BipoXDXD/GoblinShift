@@ -12,11 +12,13 @@ export type RecipeCommand = DistributiveOmit<RunCommand, "input_upload_ids">;
 
 /**
  * Versão que o formulário escreve, nas receitas com mais de uma versão no catálogo. A Bancada só
- * mostra a mais nova; a anterior abre nela (`RecipeModule.reusableVersions`).
+ * mostra a mais nova; as anteriores abrem nela (`RecipeModule.reusableVersions`).
  */
-// `csv-janitor`, `downloads-detox` e `pdf-press` usam `RecipeParametersAt` (e `types.test.ts` trava `1 | 2`).
 type FormVersions = Record<RecipeId, number> & {
-  readonly "image-forge": 2;
+  readonly "csv-janitor": 3;
+  readonly "image-forge": 3;
+  readonly "downloads-detox": 3;
+  readonly "pdf-press": 3;
   readonly "media-mill": 2;
 };
 
@@ -33,8 +35,8 @@ export type RecipeParameters<K extends RecipeId> = RecipeCommandFor<K>["paramete
 /** Parâmetros de uma versão: o formulário escrito para ela monta só essa variante. */
 export type RecipeParametersAt<
   K extends RecipeId,
-  V extends RecipeCommandFor<K>["recipe_version"],
-> = Extract<RecipeCommandFor<K>, { recipe_version: V }>["parameters"];
+  V extends Extract<RecipeCommand, { recipe_id: K }>["recipe_version"],
+> = Extract<RecipeCommand, { recipe_id: K; recipe_version: V }>["parameters"];
 
 /** Estado atual do formulário de uma receita: o comando válido, ou os erros por campo. */
 export type RecipeDraft<K extends RecipeId> =

@@ -74,7 +74,7 @@ describe("findCatalogVersion", () => {
 
   it.each([
     ["receita ausente", "receita-inexistente", 1],
-    ["versão ausente", "image-forge", 3],
+    ["versão ausente", "image-forge", 4],
   ])("%s → null", async (_, recipeId, version) => {
     const catalog = await loadCatalog();
     expect(findCatalogVersion(catalog, recipeId, version)).toBeNull();

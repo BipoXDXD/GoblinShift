@@ -97,7 +97,7 @@ describe("Bancada: Salvar preset", () => {
     expect(await request?.json()).toMatchObject({
       name: "Clientes do mês",
       recipe_id: "csv-janitor",
-      recipe_version: 2,
+      recipe_version: 3,
       parameters: expect.objectContaining({ input_delimiter: "," }) as unknown,
     });
   });
@@ -515,7 +515,7 @@ describe("Bancada aberta com um preset", () => {
 
   it("preset de outra versão da receita abre com os parâmetros padrão e avisa", async () => {
     setup(`/bancada/csv-janitor?preset=${PRESET_ID}`, {
-      [`GET /api/v1/presets/${PRESET_ID}`]: () => jsonResponse(presetBody({ recipe_version: 3 })),
+      [`GET /api/v1/presets/${PRESET_ID}`]: () => jsonResponse(presetBody({ recipe_version: 99 })),
     });
 
     expect(
@@ -585,7 +585,7 @@ describe("Bancada aberta com um preset", () => {
     ).toBeChecked();
   });
 
-  it("preset v1 abre e executa depois da v2", async () => {
+  it("preset v1 abre e executa depois da v3", async () => {
     const api = fakeApi(
       {
         "GET /api/v1/catalog": catalogHandler(),
@@ -629,7 +629,7 @@ describe("Bancada aberta com um preset", () => {
     const [request] = sent(api.requests, "POST /api/v1/runs");
     expect(await request?.json()).toMatchObject({
       recipe_id: "pdf-press",
-      recipe_version: 2,
+      recipe_version: 3,
       parameters: {
         operation: "split",
         pages_per_document: 5,
@@ -706,8 +706,8 @@ describe("Bancada: Atualizar preset", () => {
     expect(await request?.json()).toMatchObject({
       name: "Clientes do mês",
       recipe_id: "csv-janitor",
-      // O preset era da v1 e foi aberto no formulário da v2: atualizar o leva à v2.
-      recipe_version: 2,
+      // O preset era da v1 e foi aberto no formulário da v3: atualizar o leva à v3.
+      recipe_version: 3,
       parameters: expect.objectContaining({
         output_delimiter: ",",
         trim_columns: ["nome"],
@@ -715,7 +715,7 @@ describe("Bancada: Atualizar preset", () => {
     });
   });
 
-  it("atualizar um preset da v1 aberto na v2 grava recipe_version 2", async () => {
+  it("atualizar um preset da v1 aberto na v3 grava recipe_version 3", async () => {
     const { api, user } = setup(`/bancada/image-forge?preset=${PRESET_ID}`, {
       [`GET /api/v1/presets/${PRESET_ID}`]: () =>
         jsonResponse(
@@ -738,7 +738,7 @@ describe("Bancada: Atualizar preset", () => {
     expect(request?.headers.get("If-Match")).toBe('"2"');
     expect(await request?.json()).toMatchObject({
       recipe_id: "image-forge",
-      recipe_version: 2,
+      recipe_version: 3,
       parameters: expect.objectContaining({
         output_format: "png",
         max_width: 800,
@@ -1003,7 +1003,8 @@ describe("Bancada: Atualizar preset", () => {
       "por preset de outra versão da mesma receita",
       PRESET_ROUTE,
       {
-        [`GET /api/v1/presets/${PRESET_ID}`]: () => jsonResponse(presetBody({ recipe_version: 3 })),
+        [`GET /api/v1/presets/${PRESET_ID}`]: () =>
+          jsonResponse(presetBody({ recipe_version: 99 })),
       },
     ],
     [

@@ -21,6 +21,10 @@ const SETTINGS: ImageForgeSettings = {
     scale_percent: "100",
     webp_quality: "80",
     webp_lossless: false,
+    avif_quality: "65",
+    png_optimize: false,
+    png_quantize_colors: "",
+    target_max_bytes: "",
   },
   disabledValues: {
     max_width: "1600",
@@ -30,6 +34,10 @@ const SETTINGS: ImageForgeSettings = {
     scale_percent: "100",
     webp_quality: "80",
     webp_lossless: false,
+    avif_quality: "65",
+    png_optimize: false,
+    png_quantize_colors: "",
+    target_max_bytes: "",
   },
   limits: {
     width: { min: 16, max: 4096 },
@@ -37,11 +45,14 @@ const SETTINGS: ImageForgeSettings = {
     quality: { min: 60, max: 95 },
     scale: { min: 1, max: 100 },
     webpQuality: { min: 60, max: 95 },
+    avifQuality: { min: 30, max: 95 },
+    pngQuantizeColors: { min: 2, max: 256 },
+    targetMaxBytes: { min: 1024, max: 52_428_800 },
     thumbnailBox: 320,
   },
 };
 
-const V2_DEFAULTS = {
+const V3_DEFAULTS = {
   max_width: 1600,
   max_height: 1600,
   output_format: "preserve",
@@ -52,6 +63,10 @@ const V2_DEFAULTS = {
   scale_percent: 100,
   webp_quality: 80,
   webp_lossless: false,
+  avif_quality: 65,
+  png_optimize: false,
+  png_quantize_colors: null,
+  target_max_bytes: null,
 };
 
 function values(overrides: Partial<ImageForgeFormValues> = {}): ImageForgeFormValues {
@@ -87,10 +102,10 @@ describe("constantes espelham os tipos gerados", () => {
 });
 
 describe("parseImageForge", () => {
-  it("produz o comando da versão 2 com os defaults do catálogo", () => {
+  it("produz o comando da versão 3 com os defaults do catálogo", () => {
     expect(parseImageForge(SETTINGS.defaults, SETTINGS)).toEqual({
       ok: true,
-      command: { recipe_id: "image-forge", recipe_version: 2, parameters: V2_DEFAULTS },
+      command: { recipe_id: "image-forge", recipe_version: 3, parameters: V3_DEFAULTS },
     });
   });
 
@@ -149,7 +164,7 @@ describe("parseImageForge", () => {
     ]);
   });
 
-  it.each(["jpeg", "png"] as const)(
+  it.each(["jpeg", "png", "avif"] as const)(
     "com saída %s, as opções de WebP saem nos defaults do catálogo",
     (format) => {
       const parameters = parametersOf(
@@ -287,6 +302,110 @@ describe("parseImageForge", () => {
     ).toBe(true);
   });
 
+  it("com saída AVIF, avif_quality vale e opções de PNG/JPEG/WebP ficam nos defaults", () => {
+    const parameters = parametersOf(
+      parseImageForge(
+        values({
+          output_format: "avif",
+          avif_quality: "72",
+          png_optimize: true,
+          png_quantize_colors: "x",
+          jpeg_quality: "x",
+          webp_quality: "x",
+        }),
+        SETTINGS,
+      ),
+    );
+
+    expect(parameters).toMatchObject({
+      output_format: "avif",
+      avif_quality: 72,
+      png_optimize: false,
+      png_quantize_colors: null,
+      jpeg_quality: 85,
+      webp_quality: 80,
+    });
+  });
+
+  it.each(["29", "96", "abc"])("qualidade AVIF %j é recusada quando ativa", (avifQuality) => {
+    expect(
+      issuesOf(
+        parseImageForge(values({ output_format: "avif", avif_quality: avifQuality }), SETTINGS),
+      ),
+    ).toEqual([
+      {
+        fieldId: "image-forge-avif_quality",
+        label: "Qualidade do AVIF",
+        message: "Informe um número inteiro de 30 a 95.",
+      },
+    ]);
+  });
+
+  it.each(["png", "preserve"] as const)("com saída %s, opções de PNG valem", (format) => {
+    const parameters = parametersOf(
+      parseImageForge(
+        values({ output_format: format, png_optimize: true, png_quantize_colors: "128" }),
+        SETTINGS,
+      ),
+    );
+
+    expect(parameters).toMatchObject({ png_optimize: true, png_quantize_colors: 128 });
+  });
+
+  it("quantização PNG fora da faixa aponta o campo", () => {
+    expect(
+      issuesOf(
+        parseImageForge(values({ output_format: "png", png_quantize_colors: "512" }), SETTINGS),
+      ),
+    ).toEqual([
+      {
+        fieldId: "image-forge-png_quantize_colors",
+        label: "Reduzir cores do PNG (quantização)",
+        message: "Informe um número inteiro de 2 a 256.",
+      },
+    ]);
+  });
+
+  it.each(["jpeg", "webp", "avif"] as const)(
+    "com saída %s, target_max_bytes aceita inteiro válido e vazio vira null",
+    (format) => {
+      expect(
+        parametersOf(
+          parseImageForge(values({ output_format: format, target_max_bytes: "250000" }), SETTINGS),
+        ).target_max_bytes,
+      ).toBe(250_000);
+      expect(
+        parametersOf(
+          parseImageForge(values({ output_format: format, target_max_bytes: "   " }), SETTINGS),
+        ).target_max_bytes,
+      ).toBeNull();
+    },
+  );
+
+  it("target_max_bytes vai null em preserve, png ou webp lossless, mesmo preenchido", () => {
+    for (const override of [
+      { output_format: "preserve", target_max_bytes: "abc" },
+      { output_format: "png", target_max_bytes: "50000" },
+      { output_format: "webp", webp_lossless: true, target_max_bytes: "50000" },
+    ] as const) {
+      expect(parametersOf(parseImageForge(values(override), SETTINGS)).target_max_bytes).toBeNull();
+    }
+  });
+
+  it("target_max_bytes fora da faixa aponta o campo", () => {
+    expect(
+      issuesOf(
+        parseImageForge(values({ output_format: "jpeg", target_max_bytes: "500" }), SETTINGS),
+      ),
+    ).toEqual([
+      {
+        fieldId: "image-forge-target_max_bytes",
+        label: "Tamanho máximo por imagem, em bytes",
+        message: "Informe um número inteiro de 1024 a 52428800.",
+      },
+    ]);
+  });
+
   it("vários erros de uma vez, um por campo", () => {
     const issues = issuesOf(
       parseImageForge(values({ max_width: "0", max_height: "x", jpeg_quality: "1" }), SETTINGS),
@@ -309,6 +428,14 @@ describe("imageForgeField", () => {
     [["scale_percent"], "image-forge-scale_percent", "Escala, em %"],
     [["webp_quality"], "image-forge-webp_quality", "Qualidade do WebP"],
     [["webp_lossless"], "image-forge-webp_lossless", "WebP sem perdas"],
+    [["avif_quality"], "image-forge-avif_quality", "Qualidade do AVIF"],
+    [["png_optimize"], "image-forge-png_optimize", "Otimizar compressão do PNG"],
+    [
+      ["png_quantize_colors"],
+      "image-forge-png_quantize_colors",
+      "Reduzir cores do PNG (quantização)",
+    ],
+    [["target_max_bytes"], "image-forge-target_max_bytes", "Tamanho máximo por imagem, em bytes"],
   ])("%j → %s (%s)", (path, fieldId, label) => {
     expect(imageForgeField(path)).toEqual({ fieldId, label });
   });

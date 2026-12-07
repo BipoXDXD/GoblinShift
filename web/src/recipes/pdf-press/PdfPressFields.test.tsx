@@ -10,13 +10,15 @@ import type { PdfPressSettings } from "./schema";
 const SETTINGS: PdfPressSettings = {
   defaults: {
     operation: "merge",
+    split_mode: "pages",
     pages_per_document: "1",
+    split_ranges: "",
     rotation: 0,
     compression: "none",
     strip_metadata: true,
     cards: [],
   },
-  limits: { maxPages: 200, maxRanges: 2, maxOutputPages: 400 },
+  limits: { maxPages: 200, maxRanges: 2, maxSplitRanges: 5, maxOutputPages: 400 },
 };
 const COMMON = { compression: "none", strip_metadata: true } as const;
 const A: RecipeInput = { uploadId: "4eb3e442-3f30-4d83-8d34-cb18a99a46cb", name: "a.pdf" };
@@ -101,6 +103,30 @@ describe("PdfPressFields", () => {
       rotation: 0,
       ...COMMON,
     });
+  });
+
+  it("separar por intervalos alterna para split_ranges e omite pages_per_document", async () => {
+    const { user, lastDraft } = setup();
+
+    await user.selectOptions(operation(), "split");
+    await user.click(screen.getByRole("radio", { name: "Por intervalos livres de páginas" }));
+    expect(screen.queryByRole("textbox", { name: "Páginas por parte" })).toBeNull();
+    const ranges = screen.getByRole("textbox", { name: "Intervalos de páginas" });
+    await user.type(ranges, "1-3, 5, 8-");
+
+    expect(ranges).toHaveAccessibleDescription(/Como 1-3, 5, 8-.*até 5 intervalos\./);
+    const parameters = parametersOf(lastDraft());
+    expect(parameters).toEqual({
+      operation: "split",
+      split_ranges: [
+        { first_page: 1, last_page: 3 },
+        { first_page: 5, last_page: 5 },
+        { first_page: 8, last_page: null },
+      ],
+      rotation: 0,
+      ...COMMON,
+    });
+    expect(parameters).not.toHaveProperty("pages_per_document");
   });
 
   it("monta a seleção por cartões numerados, com intervalos e rotação por cartão", async () => {
@@ -293,6 +319,14 @@ describe("PdfPressFields", () => {
     expect(screen.getByRole("combobox", { name: "PDF do item 1" })).toHaveAccessibleDescription(
       /Escolha um dos PDFs enviados\./,
     );
+  });
+
+  it("não tem violações de acessibilidade com split por intervalos", async () => {
+    const { user } = setup();
+    await user.selectOptions(operation(), "split");
+    await user.click(screen.getByRole("radio", { name: "Por intervalos livres de páginas" }));
+
+    expect(await axeViolations(document.body)).toEqual([]);
   });
 
   it("não tem violações de acessibilidade com cartões", async () => {

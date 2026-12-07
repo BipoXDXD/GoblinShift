@@ -2,17 +2,19 @@ import { z } from "zod";
 
 import { formIssue, type FormField } from "../../components/a11y/ErrorSummary";
 import { TEXT } from "../../text";
-import type { RecipeDraft, RecipeParametersAt } from "../types";
+import type { RecipeDraft, RecipeParameters } from "../types";
 
-// Formulário da variante csv-janitor v2 (os parâmetros da v1 abrem nele, sobre os defaults da v2).
-// Tipos e opções vêm do código gerado da spec; defaults e limites, que o tipo não carrega, vêm de
-// GET /catalog em tempo de execução (settings.ts).
-type Parameters = RecipeParametersAt<"csv-janitor", 2>;
+// Formulário da variante csv-janitor v3 (os parâmetros de v1 e v2 abrem nele, sobre os defaults da
+// v3). Tipos e opções vêm do código gerado da spec; defaults e limites, que o tipo não carrega,
+// vêm de GET /catalog em tempo de execução (settings.ts).
+type Parameters = RecipeParameters<"csv-janitor">;
 type Delimiter = NonNullable<Parameters["input_delimiter"]>;
 type InputEncoding = NonNullable<Parameters["input_encoding"]>;
 type FormulaGuard = NonNullable<Parameters["formula_guard"]>;
 type CaseRule = NonNullable<Parameters["case_rules"]>[number];
 type Filter = NonNullable<Parameters["filters"]>[number];
+type SortKey = NonNullable<Parameters["sort_by"]>[number];
+type SortDirection = NonNullable<SortKey["direction"]>;
 
 export const DELIMITERS = [",", ";", "\t"] as const satisfies readonly Delimiter[];
 export const ENCODINGS = [
@@ -28,10 +30,13 @@ export const FILTER_OPS = [
   "contains",
   "is_empty",
 ] as const satisfies readonly Filter["op"][];
+export const SORT_DIRECTIONS = ["asc", "desc"] as const satisfies readonly SortDirection[];
+
 export interface CsvJanitorLimits {
   /** Máximo de colunas em cada lista e de regras de caixa (as colunas de uma tabela, 1.7). */
   readonly maxColumns: number;
   readonly maxFilters: number;
+  readonly maxSortKeys: number;
 }
 
 export interface CaseRuleRow {
@@ -49,6 +54,19 @@ export interface FilterRow {
   readonly value: string;
 }
 
+export interface SortKeyRow {
+  readonly key: string;
+  readonly column: string;
+  readonly direction: SortDirection;
+  readonly numeric: boolean;
+}
+
+export interface RenameColumnRow {
+  readonly key: string;
+  readonly from: string;
+  readonly to: string;
+}
+
 /** Valores do formulário com os nomes da API; listas de colunas são texto, uma por linha. */
 export interface CsvJanitorFormValues {
   readonly input_delimiter: Delimiter;
@@ -60,8 +78,20 @@ export interface CsvJanitorFormValues {
   readonly case_rules: readonly CaseRuleRow[];
   readonly filters: readonly FilterRow[];
   readonly deduplicate_by: string;
+  readonly deduplicate_normalized: boolean;
   readonly output_columns: string;
   readonly formula_guard: FormulaGuard;
+  readonly sort_by: readonly SortKeyRow[];
+  readonly rename_columns: readonly RenameColumnRow[];
+  readonly drop_empty_columns: boolean;
+  readonly fill_short_rows: boolean;
+}
+
+/** Indica se a deduplicação normalizada pode ser ligada (exige colunas em `deduplicate_by`). */
+export function hasDeduplicateColumns(
+  values: Pick<CsvJanitorFormValues, "deduplicate_by">,
+): boolean {
+  return splitColumnLines(values.deduplicate_by).length > 0;
 }
 
 const ERRORS = TEXT.csvJanitor.errors;
@@ -70,6 +100,7 @@ const option = <T extends string>(values: readonly [T, ...T[]]) =>
   z.enum(values, { error: TEXT.recipeFields.invalidOption });
 
 const columnName = z.string().min(1, { error: ERRORS.columnRequired });
+const newColumnName = z.string().min(1, { error: ERRORS.newColumnRequired });
 
 const columnList = (maxColumns: number) =>
   z
@@ -90,36 +121,135 @@ const filter = z
     value: op === "is_empty" ? null : value,
   }));
 
+const sortKey = z
+  .object({ column: columnName, direction: option(SORT_DIRECTIONS), numeric: z.boolean() })
+  .transform(
+    ({
+      column,
+      direction,
+      numeric,
+    }): { column: string; direction: SortDirection; numeric: boolean } => ({
+      column,
+      direction,
+      numeric,
+    }),
+  );
+
+const renamePair = z.object({ from: columnName, to: newColumnName });
+
 function parametersSchema({
   maxColumns,
   maxFilters,
+  maxSortKeys,
 }: CsvJanitorLimits): z.ZodType<Required<Parameters>> {
-  return z.object({
-    input_delimiter: option(DELIMITERS),
-    input_encoding: option(ENCODINGS),
-    output_delimiter: option(DELIMITERS),
-    output_bom: z.boolean(),
-    trim_columns: columnList(maxColumns),
-    collapse_whitespace_columns: columnList(maxColumns),
-    case_rules: z.array(caseRule).max(maxColumns, { error: ERRORS.tooManyRows(maxColumns) }),
-    filters: z.array(filter).max(maxFilters, { error: ERRORS.tooManyRows(maxFilters) }),
-    deduplicate_by: columnList(maxColumns),
-    output_columns: columnList(maxColumns).transform((columns) =>
-      columns.length === 0 ? null : columns,
-    ),
-    formula_guard: option(FORMULA_GUARDS),
+  return z
+    .object({
+      input_delimiter: option(DELIMITERS),
+      input_encoding: option(ENCODINGS),
+      output_delimiter: option(DELIMITERS),
+      output_bom: z.boolean(),
+      trim_columns: columnList(maxColumns),
+      collapse_whitespace_columns: columnList(maxColumns),
+      case_rules: z.array(caseRule).max(maxColumns, { error: ERRORS.tooManyRows(maxColumns) }),
+      filters: z.array(filter).max(maxFilters, { error: ERRORS.tooManyRows(maxFilters) }),
+      deduplicate_by: columnList(maxColumns),
+      deduplicate_normalized: z.boolean(),
+      output_columns: columnList(maxColumns).transform((columns) =>
+        columns.length === 0 ? null : columns,
+      ),
+      formula_guard: option(FORMULA_GUARDS),
+      sort_by: z.array(sortKey).max(maxSortKeys, { error: ERRORS.tooManyRows(maxSortKeys) }),
+      rename_columns: z
+        .array(renamePair)
+        .max(maxColumns, { error: ERRORS.tooManyRows(maxColumns) }),
+      drop_empty_columns: z.boolean(),
+      fill_short_rows: z.boolean(),
+    })
+    .superRefine((parsed, context) => {
+      checkDistinctSortColumns(parsed.sort_by, context);
+      checkRenameColumns(parsed.rename_columns, parsed.output_columns, context);
+    })
+    .transform(({ rename_columns, ...rest }) => ({
+      ...rest,
+      rename_columns: Object.fromEntries(rename_columns.map(({ from, to }) => [from, to])),
+    }));
+}
+
+function checkDistinctSortColumns(
+  sortBy: readonly { readonly column: string }[],
+  context: z.RefinementCtx,
+): void {
+  const seen = new Set<string>();
+  sortBy.forEach((entry, index) => {
+    if (seen.has(entry.column)) {
+      context.addIssue({
+        code: "custom",
+        path: ["sort_by", index, "column"],
+        message: ERRORS.duplicateSortColumn,
+      });
+    } else {
+      seen.add(entry.column);
+    }
   });
 }
 
+function checkRenameColumns(
+  rows: readonly { readonly from: string; readonly to: string }[],
+  outputColumns: readonly string[] | null,
+  context: z.RefinementCtx,
+): void {
+  const sources = new Set<string>();
+  const targets = new Set<string>();
+  let hasDuplicate = false;
+  for (const [index, { from, to }] of rows.entries()) {
+    if (sources.has(from)) {
+      hasDuplicate = true;
+      context.addIssue({
+        code: "custom",
+        path: ["rename_columns", index, "from"],
+        message: ERRORS.duplicateRenameSource,
+      });
+    } else {
+      sources.add(from);
+    }
+    if (targets.has(to)) {
+      hasDuplicate = true;
+      context.addIssue({
+        code: "custom",
+        path: ["rename_columns", index, "to"],
+        message: ERRORS.duplicateRenameTarget,
+      });
+    } else {
+      targets.add(to);
+    }
+  }
+  if (hasDuplicate || outputColumns === null || rows.length === 0) {
+    return;
+  }
+  const renameMap = new Map(rows.map(({ from, to }) => [from, to]));
+  const projected = outputColumns.map((column) => renameMap.get(column) ?? column);
+  if (new Set(projected).size < projected.length) {
+    context.addIssue({
+      code: "custom",
+      path: ["rename_columns"],
+      message: ERRORS.renameOutputCollision,
+    });
+  }
+}
+
 /**
- * Valida o formulário e monta o comando com todos os parâmetros explícitos (1.3), ou devolve os
- * erros já apontando o id de cada campo.
+ * Valida o formulário e monta o comando com todos os parâmetros explícitos (1.3 / ADR 077), ou
+ * devolve os erros já apontando o id de cada campo. Quando `deduplicate_by` está vazio,
+ * `deduplicate_normalized` vai como `false` (o controle fica desabilitado).
  */
 export function parseCsvJanitor(
   values: CsvJanitorFormValues,
   limits: CsvJanitorLimits,
 ): RecipeDraft<"csv-janitor"> {
-  const result = parametersSchema(limits).safeParse(values);
+  const effective: CsvJanitorFormValues = hasDeduplicateColumns(values)
+    ? values
+    : { ...values, deduplicate_normalized: false };
+  const result = parametersSchema(limits).safeParse(effective);
   if (!result.success) {
     return {
       ok: false,
@@ -130,14 +260,17 @@ export function parseCsvJanitor(
   }
   return {
     ok: true,
-    command: { recipe_id: "csv-janitor", recipe_version: 2, parameters: result.data },
+    command: { recipe_id: "csv-janitor", recipe_version: 3, parameters: result.data },
   };
 }
 
 const ID_PREFIX = "csv-janitor";
 const T = TEXT.csvJanitor;
-type SingleField = Exclude<keyof CsvJanitorFormValues, "case_rules" | "filters">;
-type RowPart = "column" | "mode" | "op" | "value";
+type SingleField = Exclude<
+  keyof CsvJanitorFormValues,
+  "case_rules" | "filters" | "sort_by" | "rename_columns"
+>;
+type RowPart = "column" | "mode" | "op" | "value" | "direction" | "numeric" | "from" | "to";
 
 // Os mesmos rótulos do formulário (CsvJanitorFields): o resumo de erros cita o campo por eles.
 const SINGLE_LABELS: Readonly<Record<SingleField, string>> = {
@@ -148,14 +281,21 @@ const SINGLE_LABELS: Readonly<Record<SingleField, string>> = {
   trim_columns: T.trimColumns,
   collapse_whitespace_columns: T.collapseColumns,
   deduplicate_by: T.deduplicateBy,
+  deduplicate_normalized: T.deduplicateNormalized,
   output_columns: T.outputColumns,
   formula_guard: T.formulaGuard,
+  drop_empty_columns: T.dropEmptyColumns,
+  fill_short_rows: T.fillShortRows,
 };
 const ROW_PART_LABELS: Readonly<Record<RowPart, (row: number) => string>> = {
   column: T.column,
   mode: T.mode,
   op: T.op,
   value: T.value,
+  direction: T.sortDirection,
+  numeric: T.sortNumeric,
+  from: T.renameFrom,
+  to: T.renameTo,
 };
 
 interface RowList {
@@ -168,6 +308,8 @@ const ROW_LISTS: Readonly<Record<string, RowList>> = {
   case_rules: { label: T.caseRules, parts: ["column", "mode"] },
   // Erro da linha inteira (por exemplo, valor incompatível com a condição) vai para a condição.
   filters: { label: T.filters, parts: ["op", "column", "value"] },
+  sort_by: { label: T.sortBy, parts: ["column", "direction", "numeric"] },
+  rename_columns: { label: T.renameColumns, parts: ["from", "to"] },
 };
 const INDEX = /^\d+$/;
 

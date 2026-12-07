@@ -9,8 +9,15 @@ import { DownloadsDetoxFields } from "./DownloadsDetoxFields";
 import type { DownloadsDetoxSettings } from "./schema";
 
 const SETTINGS: DownloadsDetoxSettings = {
-  defaults: { deduplicate: true, group_by: "kind", name_mode: "preserve", name_prefix: "foto" },
-  limits: { maxPrefixChars: 20 },
+  defaults: {
+    deduplicate: true,
+    group_by: "kind",
+    name_mode: "preserve",
+    name_prefix: "foto",
+    name_case: "preserve",
+    name_template: "",
+  },
+  limits: { maxPrefixChars: 20, maxTemplateChars: 80 },
 };
 
 function setup(errors: ReadonlyMap<string, string> = new Map()) {
@@ -36,6 +43,8 @@ function setup(errors: ReadonlyMap<string, string> = new Map()) {
 
 const prefix = () => screen.queryByRole("textbox", { name: "Prefixo da numeração" });
 const nameMode = () => screen.getByRole("combobox", { name: "Nomes dos arquivos" });
+const nameCase = () => screen.getByRole("combobox", { name: "Padronização dos nomes" });
+const nameTemplate = () => screen.getByRole("textbox", { name: "Modelo de nome personalizado" });
 
 describe("DownloadsDetoxFields", () => {
   it("a opção por tipo cita documentos", () => {
@@ -74,12 +83,43 @@ describe("DownloadsDetoxFields", () => {
       ok: true,
       command: {
         recipe_id: "downloads-detox",
-        recipe_version: 2,
+        recipe_version: 3,
         parameters: {
           deduplicate: true,
           group_by: "kind",
           name_mode: "indexed",
           name_prefix: "foto",
+          name_case: "preserve",
+          name_template: null,
+        },
+      },
+    });
+    expect(nameTemplate()).toBeDisabled();
+    expect(nameTemplate()).toHaveAccessibleDescription(
+      /Disponível apenas quando Nomes dos arquivos está em Manter os nomes originais\./,
+    );
+  });
+
+  it("name_case slug e name_template vão no comando quando preserve", async () => {
+    const { user, lastDraft } = setup();
+    expect(nameTemplate()).toBeEnabled();
+    expect(nameTemplate()).toHaveAccessibleDescription(/\{index\}, \{name\} e \{kind\}/);
+
+    await user.selectOptions(nameCase(), "slug");
+    await user.click(nameTemplate());
+    await user.paste("{kind}-{index}-{name}");
+
+    expect(lastDraft()).toEqual({
+      ok: true,
+      command: {
+        recipe_id: "downloads-detox",
+        recipe_version: 3,
+        parameters: {
+          deduplicate: true,
+          group_by: "kind",
+          name_mode: "preserve",
+          name_case: "slug",
+          name_template: "{kind}-{index}-{name}",
         },
       },
     });

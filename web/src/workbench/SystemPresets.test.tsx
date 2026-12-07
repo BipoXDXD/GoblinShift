@@ -21,6 +21,7 @@ describe("SystemPresets", () => {
       "Web 1600",
       "E-mail 1024",
       "Redes 1080",
+      "AVIF 1600",
     ]);
   });
 

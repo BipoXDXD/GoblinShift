@@ -15,6 +15,7 @@ import {
   pageMapPreview,
   parsePdfPress,
   ROTATIONS,
+  SPLIT_MODES,
   type PageCard,
   type PdfPressFormValues,
   type PdfPressSettings,
@@ -83,23 +84,73 @@ export function PdfPressFields({
       </Field>
       {values.operation === "merge" && <p className={HINT}>{T.mergeHint}</p>}
       {values.operation === "split" && (
-        <Field
-          id={fieldId("pages_per_document")}
-          label={T.pagesPerDocument}
-          description={T.pagesPerDocumentHint(settings.limits.maxPages)}
-          error={errorOf(fieldId("pages_per_document"))}
-        >
-          {(control) => (
-            <input
-              {...control}
-              inputMode="numeric"
-              value={values.pages_per_document}
-              onChange={(event) => {
-                setValues({ ...values, pages_per_document: event.currentTarget.value });
-              }}
-            />
+        <>
+          <FieldGroup
+            id={fieldId("split_mode")}
+            legend={T.splitMode}
+            error={errorOf(fieldId("split_mode"))}
+          >
+            {SPLIT_MODES.map((mode, index) => (
+              <Field
+                key={mode}
+                layout="inline"
+                id={index === 0 ? fieldId("split_mode") : `${fieldId("split_mode")}-${mode}`}
+                label={T.splitModes[mode]}
+              >
+                {(control) => (
+                  <input
+                    {...control}
+                    type="radio"
+                    name={fieldId("split_mode")}
+                    value={mode}
+                    checked={values.split_mode === mode}
+                    onChange={() => {
+                      setValues({ ...values, split_mode: mode });
+                    }}
+                  />
+                )}
+              </Field>
+            ))}
+          </FieldGroup>
+          {values.split_mode === "pages" ? (
+            <Field
+              id={fieldId("pages_per_document")}
+              label={T.pagesPerDocument}
+              description={T.pagesPerDocumentHint(settings.limits.maxPages)}
+              error={errorOf(fieldId("pages_per_document"))}
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  inputMode="numeric"
+                  value={values.pages_per_document}
+                  onChange={(event) => {
+                    setValues({ ...values, pages_per_document: event.currentTarget.value });
+                  }}
+                />
+              )}
+            </Field>
+          ) : (
+            <Field
+              id={fieldId("split_ranges")}
+              label={T.splitRanges}
+              description={T.splitRangesHint(settings.limits.maxSplitRanges)}
+              error={errorOf(fieldId("split_ranges"))}
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  value={values.split_ranges}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setValues({ ...values, split_ranges: event.currentTarget.value });
+                  }}
+                />
+              )}
+            </Field>
           )}
-        </Field>
+        </>
       )}
       {values.operation === "select" && (
         <PageCards

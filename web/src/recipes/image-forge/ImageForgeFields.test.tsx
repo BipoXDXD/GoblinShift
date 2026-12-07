@@ -19,6 +19,10 @@ const SETTINGS: ImageForgeSettings = {
     scale_percent: "100",
     webp_quality: "80",
     webp_lossless: false,
+    avif_quality: "65",
+    png_optimize: false,
+    png_quantize_colors: "",
+    target_max_bytes: "",
   },
   disabledValues: {
     max_width: "1600",
@@ -28,6 +32,10 @@ const SETTINGS: ImageForgeSettings = {
     scale_percent: "100",
     webp_quality: "80",
     webp_lossless: false,
+    avif_quality: "65",
+    png_optimize: false,
+    png_quantize_colors: "",
+    target_max_bytes: "",
   },
   limits: {
     width: { min: 16, max: 4096 },
@@ -35,6 +43,9 @@ const SETTINGS: ImageForgeSettings = {
     quality: { min: 60, max: 95 },
     scale: { min: 1, max: 100 },
     webpQuality: { min: 60, max: 95 },
+    avifQuality: { min: 30, max: 95 },
+    pngQuantizeColors: { min: 2, max: 256 },
+    targetMaxBytes: { min: 1024, max: 52_428_800 },
     thumbnailBox: 320,
   },
 };
@@ -73,6 +84,12 @@ const quality = () => screen.queryByRole("textbox", { name: "Qualidade do JPEG" 
 const scale = () => screen.getByRole("textbox", { name: "Escala, em %" });
 const webpQuality = () => screen.getByRole("textbox", { name: "Qualidade do WebP" });
 const webpLossless = () => screen.getByRole("checkbox", { name: "WebP sem perdas" });
+const avifQuality = () => screen.getByRole("textbox", { name: "Qualidade do AVIF" });
+const pngOptimize = () => screen.getByRole("checkbox", { name: "Otimizar compressão do PNG" });
+const pngQuantize = () =>
+  screen.getByRole("textbox", { name: "Reduzir cores do PNG (quantização)" });
+const targetMaxBytes = () =>
+  screen.getByRole("textbox", { name: "Tamanho máximo por imagem, em bytes" });
 const format = () => screen.getByRole("combobox", { name: "Formato de saída" });
 
 describe("ImageForgeFields", () => {
@@ -110,6 +127,10 @@ describe("ImageForgeFields", () => {
       scale_percent: 100,
       webp_quality: 80,
       webp_lossless: false,
+      avif_quality: 65,
+      png_optimize: false,
+      png_quantize_colors: null,
+      target_max_bytes: null,
     });
   });
 
@@ -136,14 +157,15 @@ describe("ImageForgeFields", () => {
     expect(
       screen.getByRole("radio", { name: "Caixa exata com margem" }),
     ).toHaveAccessibleDescription(
-      "A margem fica transparente em PNG e WebP, e na cor de fundo em JPEG.",
+      "A margem fica transparente em PNG, WebP e AVIF, e na cor de fundo em JPEG.",
     );
   });
 
-  it("WebP entra no formato de saída e Manter diz o que sai", () => {
+  it("WebP e AVIF entram no formato de saída e Manter diz o que sai", () => {
     setup();
 
     expect(screen.getByRole("option", { name: "WebP" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "AVIF" })).toBeInTheDocument();
     expect(
       screen.getByRole("option", {
         name: "Manter o formato (PNG e GIF saem PNG; JPEG sai JPEG; WebP sai WebP)",
@@ -318,6 +340,51 @@ describe("ImageForgeFields", () => {
     expect(
       screen.getByRole("textbox", { name: "Cor de fundo da transparência no JPEG" }),
     ).toHaveAccessibleDescription(/Erro: Cor recusada\./);
+  });
+
+  it("AVIF, PNG e tamanho-alvo respeitam as combinações válidas e dizem o motivo", async () => {
+    const { user, lastDraft } = setup();
+    expect(avifQuality()).toBeEnabled();
+    expect(pngOptimize()).toBeEnabled();
+    expect(pngQuantize()).toBeEnabled();
+    expect(targetMaxBytes()).toBeDisabled();
+    expect(targetMaxBytes()).toHaveAccessibleDescription(/Vale só com saída JPEG, WebP ou AVIF\.$/);
+
+    await user.selectOptions(format(), "avif");
+    expect(avifQuality()).toBeEnabled();
+    expect(pngOptimize()).toBeDisabled();
+    expect(pngQuantize()).toBeDisabled();
+    expect(pngQuantize()).toHaveAccessibleDescription(/Vale só com saída PNG ou Manter\.$/);
+    expect(targetMaxBytes()).toBeEnabled();
+    await user.clear(avifQuality());
+    await user.type(avifQuality(), "70");
+    await user.type(targetMaxBytes(), "120000");
+
+    expect(parametersOf(lastDraft())).toMatchObject({
+      output_format: "avif",
+      avif_quality: 70,
+      target_max_bytes: 120_000,
+    });
+
+    await user.selectOptions(format(), "webp");
+    await user.click(webpLossless());
+    expect(targetMaxBytes()).toBeDisabled();
+    expect(targetMaxBytes()).toHaveAccessibleDescription(
+      /Desmarque WebP sem perdas para usar este campo\.$/,
+    );
+
+    await user.selectOptions(format(), "png");
+    expect(avifQuality()).toBeDisabled();
+    expect(avifQuality()).toHaveAccessibleDescription(/Vale só com saída AVIF ou Manter\.$/);
+    await user.click(pngOptimize());
+    await user.type(pngQuantize(), "64");
+
+    expect(parametersOf(lastDraft())).toMatchObject({
+      output_format: "png",
+      png_optimize: true,
+      png_quantize_colors: 64,
+      target_max_bytes: null,
+    });
   });
 
   it("não tem violações do axe", async () => {
