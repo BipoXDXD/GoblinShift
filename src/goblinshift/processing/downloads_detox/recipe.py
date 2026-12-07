@@ -18,6 +18,7 @@ from goblinshift.processing.downloads_detox.classify import (
     Kind,
     Refusal,
     classify,
+    extension_matches_format,
 )
 from goblinshift.processing.downloads_detox.naming import destination
 from goblinshift.processing.downloads_detox.params import Params
@@ -28,12 +29,14 @@ from goblinshift.processing.recipe import (
     ItemDuplicate,
     ItemOk,
     ItemRejected,
+    ItemWarningCode,
     OutputDir,
     OutputRole,
     Progress,
     RecipeFailure,
     Report,
     ReportItem,
+    ReportWarning,
     require_max_inputs,
 )
 
@@ -41,6 +44,8 @@ RECIPE_ID = "downloads-detox"
 VERSION = 1
 # A v2 aceita também PDF, WebP e GIF; os parâmetros são os mesmos (ADR 067).
 VERSION_2 = 2
+# A v3 adiciona name_case, name_template e avisos de anomalia (ADR 077).
+VERSION_3 = 3
 MIB = 1024 * 1024
 MAX_INPUTS = 100
 # Teto do conteúdo de saída (1.7). Publicado no catálogo para a aceitação impor quando as cotas
@@ -80,10 +85,13 @@ class DownloadsDetox:
         accepted: AcceptedFormats = V1_FORMATS,
         max_inputs: int = MAX_INPUTS,
         max_total_bytes: int = MAX_TOTAL_INPUT_BYTES,
+        *,
+        report_anomalies: bool = False,
     ) -> None:
         self._accepted = accepted
         self._max_inputs = max_inputs
         self._max_total_bytes = max_total_bytes
+        self._report_anomalies = report_anomalies
 
     def run(
         self, params: Params, inputs: Sequence[InputFile], out: OutputDir, progress: Progress
@@ -93,7 +101,7 @@ class DownloadsDetox:
         self._require_within_budget(decisions)
         items: list[ReportItem] = []
         for decision in decisions:
-            items.append(_carry_out(decision, params, out))
+            items.append(_carry_out(decision, params, out, report_anomalies=self._report_anomalies))
             progress.item_done(items[-1].position)
         return Report(items, details=self._report_details())
 
@@ -134,22 +142,51 @@ def _decide(
     return decisions
 
 
-def _carry_out(decision: _Decision, params: Params, out: OutputDir) -> ReportItem:
+def _carry_out(
+    decision: _Decision, params: Params, out: OutputDir, *, report_anomalies: bool = False
+) -> ReportItem:
     match decision:
         case _Accepted(entry, fmt):
-            return _copy(entry, fmt, params, out)
+            return _copy(entry, fmt, params, out, report_anomalies=report_anomalies)
         case ItemRejected() | ItemDuplicate():
             return decision
         case unreachable:
             assert_never(unreachable)
 
 
-def _copy(entry: InputFile, fmt: Format, params: Params, out: OutputDir) -> ItemOk:
+def _copy(
+    entry: InputFile,
+    fmt: Format,
+    params: Params,
+    out: OutputDir,
+    *,
+    report_anomalies: bool = False,
+) -> ItemOk:
     target = destination(entry.original_name, entry.position, fmt, params)
     output = out.create(target.logical_name, OutputRole.CONTENT, entry.position, target.group)
     with entry.path.open("rb") as source, output.stream as sink:
         shutil.copyfileobj(source, sink, COPY_BLOCK_BYTES)
-    return ItemOk(entry.position, (output.name,), details=_details(fmt))
+    warnings = _anomalies(entry, fmt) if report_anomalies else ()
+    return ItemOk(entry.position, (output.name,), warnings=warnings, details=_details(fmt))
+
+
+def _anomalies(entry: InputFile, fmt: Format) -> tuple[ReportWarning, ...]:
+    warnings: list[ReportWarning] = []
+    if not extension_matches_format(entry.original_name, fmt):
+        warnings.append(
+            ReportWarning(
+                ItemWarningCode.DETOX_EXTENSION_MISMATCH,
+                f"a extensão declarada em {entry.original_name!r} diverge do formato {fmt.value}",
+            )
+        )
+    if fmt is Format.TXT and entry.size == 0:
+        warnings.append(
+            ReportWarning(
+                ItemWarningCode.DETOX_EMPTY_FILE,
+                "arquivo texto vazio (0 bytes)",
+            )
+        )
+    return tuple(warnings)
 
 
 def _details(fmt: Format) -> dict[str, DetailValue]:
