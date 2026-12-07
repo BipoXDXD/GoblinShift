@@ -60,7 +60,7 @@ test.beforeEach(async ({ page }) => {
 
 test("Oficina: CLS abaixo de 0,05 até as fontes carregarem", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /CSV Janitor/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Abrir a Bancada da CSV Janitor" })).toBeVisible();
   expect(await cumulativeLayoutShift(page), "[sabotage:cls-regression]").toBeLessThan(MAX_CLS);
 });
 
