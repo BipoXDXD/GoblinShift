@@ -30,6 +30,9 @@ REPLACE_PRESET = "PUT /api/v1/presets/{preset_id}"
 DELETE_PRESET = "DELETE /api/v1/presets/{preset_id}"
 RUN_PRESET = "POST /api/v1/presets/{preset_id}/runs"
 REUSE_ARTIFACT = "POST /api/v1/artifacts/{artifact_id}/reuse"
+CREATE_WEBHOOK = "POST /api/v1/webhooks"
+UPDATE_WEBHOOK = "PATCH /api/v1/webhooks/{webhook_id}"
+TEST_WEBHOOK = "POST /api/v1/webhooks/{webhook_id}/test"
 
 
 def _problem(code: str, *errors: tuple[str, str]) -> dict[str, Any]:
@@ -468,4 +471,92 @@ def test_chave_reutilizada_no_lote_de_uploads_depende_do_estado() -> None:
     ids=["sem-chave", "fora-dos-uploads"],
 )
 def test_chave_reutilizada_so_vale_com_a_chave_e_nos_uploads(rejection: Rejection) -> None:
+    assert not is_expected_rejection(rejection)
+
+
+@pytest.mark.parametrize(
+    "rejection",
+    [
+        _rejection(
+            CREATE_WEBHOOK,
+            422,
+            _problem("VALIDATION_FAILED", ("body.url", "value_error")),
+            body={"url": "http://localhost/hook", "events": ["run.succeeded"]},
+        ),
+        _rejection(
+            CREATE_WEBHOOK,
+            409,
+            _problem("STATE_CONFLICT"),
+            headers={"Idempotency-Key": "k" * 16},
+            body={"url": "https://hooks.example.com/hook", "events": ["run.succeeded"]},
+        ),
+        _rejection(
+            UPDATE_WEBHOOK,
+            422,
+            _problem("VALIDATION_FAILED", ("body", "value_error")),
+            body={},
+        ),
+        _rejection(
+            UPDATE_WEBHOOK,
+            422,
+            _problem("VALIDATION_FAILED", ("body", "value_error")),
+            body={"enabled": None, "events": None},
+        ),
+        _rejection(TEST_WEBHOOK, 409, _problem("STATE_CONFLICT")),
+    ],
+    ids=[
+        "webhook-url-ssrf",
+        "webhook-conflito-estado",
+        "webhook-patch-vazio",
+        "webhook-patch-nulos",
+        "webhook-teste-pausado",
+    ],
+)
+def test_aceita_recusas_de_dominio_dos_webhooks(rejection: Rejection) -> None:
+    assert is_expected_rejection(rejection)
+
+
+@pytest.mark.parametrize(
+    "rejection",
+    [
+        _rejection(
+            CREATE_WEBHOOK,
+            422,
+            _problem("VALIDATION_FAILED", ("body.events", "value_error")),
+        ),
+        _rejection(
+            CREATE_WEBHOOK,
+            422,
+            _problem("VALIDATION_FAILED", ("body.url", "string_too_long")),
+        ),
+        _rejection(
+            UPDATE_WEBHOOK,
+            422,
+            _problem("VALIDATION_FAILED", ("body", "value_error")),
+            body={"enabled": False},
+        ),
+        _rejection(
+            UPDATE_WEBHOOK,
+            422,
+            _problem("VALIDATION_FAILED", ("body.events", "too_short")),
+            body={"events": []},
+        ),
+        _rejection(
+            UPDATE_WEBHOOK,
+            422,
+            _problem("VALIDATION_FAILED", ("body", "value_error")),
+            body=None,
+        ),
+        _rejection(UPDATE_WEBHOOK, 409, _problem("STATE_CONFLICT")),
+    ],
+    ids=[
+        "webhook-erro-fora-da-url",
+        "webhook-url-erro-de-schema",
+        "webhook-patch-com-enabled",
+        "webhook-patch-com-events-vazio",
+        "webhook-patch-sem-objeto",
+        "webhook-409-fora-de-create-e-test",
+    ],
+)
+def test_recusas_de_webhook_fora_das_regras_continuam_falha(rejection: Rejection) -> None:
     assert not is_expected_rejection(rejection)

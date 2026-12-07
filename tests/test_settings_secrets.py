@@ -68,6 +68,7 @@ def _production(tmp_path: Path, **overrides: Any) -> Settings:
         "db_password_file": _secret_file(tmp_path, "db_password", PASSWORD_IN_FILE),
         "cursor_secret": SecretStr(SECRET),
         "user_hash_secret": SecretStr(SECRET),
+        "webhook_secret_key": SecretStr(SECRET),
         "runner": "executor_ctl",
         "executor_image": EXECUTOR_IMAGE,
         "public_origin": ORIGIN,
@@ -92,6 +93,7 @@ def _production_env(settings: Settings) -> dict[str, str]:
         "GS_DB_PORT": str(settings.db_port),
         "GS_CURSOR_SECRET": SECRET,
         "GS_USER_HASH_SECRET": SECRET,
+        "GS_WEBHOOK_SECRET_KEY": SECRET,
         "GS_RUNNER": "executor_ctl",
         "GS_EXECUTOR_IMAGE": EXECUTOR_IMAGE,
         "GS_PUBLIC_ORIGIN": ORIGIN,
@@ -616,3 +618,8 @@ def test_arquivo_da_chave_hmac_curto_nao_sobe(tmp_path: Path, name: str, method:
     with pytest.raises(WebConfigError, match=f"GS_{name.upper()}_SECRET_FILE") as caught:
         getattr(settings, method)()
     assert SHORT_CANARY not in str(caught.value)
+
+
+def test_producao_sem_segredo_de_webhook_nao_sobe(tmp_path: Path) -> None:
+    with pytest.raises(MissingSecretError, match="GS_WEBHOOK_SECRET_KEY_FILE"):
+        create_app(_production(tmp_path, webhook_secret_key=None))

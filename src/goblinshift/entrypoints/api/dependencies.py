@@ -89,6 +89,8 @@ _TERMS_EXEMPT_ROUTES = frozenset(
         ("POST", "/auth/logout-all"),
         ("GET", "/api/v1/api-keys"),
         ("DELETE", "/api/v1/api-keys/{key_id}"),
+        ("GET", "/api/v1/webhooks"),
+        ("DELETE", "/api/v1/webhooks/{webhook_id}"),
     }
 )
 
