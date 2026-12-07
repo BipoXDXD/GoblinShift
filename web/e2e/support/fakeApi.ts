@@ -154,6 +154,8 @@ export interface FakeApi {
   readonly account: FakeAccount;
   /** Segredos de webhook emitidos pela API falsa, para checar ausência de vazamento. */
   readonly issuedWebhookSecrets: readonly string[];
+  /** Fixa o relógio da API falsa para prazos relativos (ex.: capturas determinísticas da vitrine). */
+  setFixedTime(now: Date): void;
   /**
    * Entra com sessão no contexto, como depois do callback do login: com a sessão, a chave do
    * processo de teste deixa de ir (support/apiKey.ts).
@@ -268,6 +270,9 @@ export async function installFakeApi(
     expireResultsSoon: (runId) => state.runsExpiringSoon.add(runId),
     account,
     issuedWebhookSecrets: state.issuedWebhookSecrets,
+    setFixedTime: (now) => {
+      state.nowMs = now.getTime();
+    },
     signIn: (options) => account.signIn(new URL(E2E.baseUrl).origin, options),
   };
 }
@@ -292,6 +297,7 @@ class FakeState {
   readonly presets = new Map<string, Preset>();
   readonly deletedUploads: string[] = [];
   readonly unhandled: string[] = [];
+  nowMs: number | null = null;
   readonly webhooks = new Map<
     string,
     { endpoint: FakeWebhookEndpoint; deliveries: FakeWebhookDelivery[] }
@@ -627,7 +633,7 @@ class FakeState {
       return NOW;
     }
     const left = this.runsExpiringSoon.has(runId) ? RESULTS_URGENT_LEFT_MS : RESULTS_LEFT_MS;
-    return resultsExpiresAt(Date.now(), left);
+    return resultsExpiresAt(this.nowMs ?? Date.now(), left);
   }
 
   /** Como a API: excluídas valem mais que vencidas; as saídas de uma execução andam juntas. */

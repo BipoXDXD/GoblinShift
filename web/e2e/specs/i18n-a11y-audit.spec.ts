@@ -239,27 +239,37 @@ for (const theme of THEMES) {
 
       await expect(page.locator("html")).toHaveAttribute("lang", "en");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(route.enHeading);
+      if (
+        route.name === "Termos de Uso" ||
+        route.name === "Aviso de Privacidade" ||
+        route.name === "Acessibilidade"
+      ) {
+        await expect(page.getByRole("heading", { level: 1 })).toHaveAttribute("lang", "pt-BR");
+      }
       await assertCleanAudit(page, errors, `${testInfo.project.name}-en-${theme}-${route.name}`);
     });
   }
 }
 
-for (const route of AUDIT_ROUTES) {
-  test(`auditoria PT-BR em ${route.name} (desktop e mobile 390×844): axe WCAG 2.2 AA, sem overflow e 0 erros @fake-api`, async ({
-    page,
-    fakeApi,
-  }, testInfo) => {
-    const { errors } = trackErrors(page);
-    if (testInfo.project.name === "mobile") {
-      await page.setViewportSize(MOBILE_390);
-    }
+for (const theme of THEMES) {
+  for (const route of AUDIT_ROUTES) {
+    test(`auditoria PT-BR (${theme}) em ${route.name} (desktop e mobile 390×844): axe WCAG 2.2 AA, sem overflow e 0 erros @fake-api`, async ({
+      page,
+      fakeApi,
+    }, testInfo) => {
+      const { errors } = trackErrors(page);
+      await useTheme(page, theme);
+      if (testInfo.project.name === "mobile") {
+        await page.setViewportSize(MOBILE_390);
+      }
 
-    await route.open(page, fakeApi);
+      await route.open(page, fakeApi);
 
-    await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(route.ptHeading);
-    await assertCleanAudit(page, errors, `${testInfo.project.name}-pt-${route.name}`);
-  });
+      await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(route.ptHeading);
+      await assertCleanAudit(page, errors, `${testInfo.project.name}-pt-${theme}-${route.name}`);
+    });
+  }
 }
 
 test("alternância ao vivo PT-BR <-> EN em desktop e mobile (390×844): sem overflow, 0 axe, 0 erros @fake-api", async ({

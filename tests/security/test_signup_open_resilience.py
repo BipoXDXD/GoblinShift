@@ -116,6 +116,22 @@ def _signup_and_accept_terms(
     return client, headers
 
 
+def _submit_csv_run(client: TestClient, headers: dict[str, str], content: bytes) -> httpx.Response:
+    """Envia um CSV e solicita execução na receita ``csv-janitor`` v1."""
+    item = create_upload(client, headers, size=len(content))
+    send_content(client, headers, item, content)
+    return client.post(
+        "/api/v1/runs",
+        json={
+            "recipe_id": "csv-janitor",
+            "recipe_version": 1,
+            "input_upload_ids": [item["id"]],
+            "parameters": {},
+        },
+        headers={**headers, "Idempotency-Key": uuid.uuid4().hex},
+    )
+
+
 @asynccontextmanager
 async def _saturated(client: httpx.AsyncClient, gate: _ConcurrencyGate) -> AsyncIterator[None]:
     held: list[httpx.Response] = []
@@ -326,33 +342,11 @@ def test_signup_open_aplica_cota_diaria_de_execucoes_e_bytes(
             first_owner = next(a["id"] for a in stored if a["subject"] == "open-quota-1")
 
             content = b"a,b\n1,2\n"  # 8 bytes: 2x cabe em runs=2, mas 8+8=16 > 12 bytes
-            item1 = create_upload(first_client, first_headers, size=len(content))
-            send_content(first_client, first_headers, item1, content)
-            run1 = first_client.post(
-                "/api/v1/runs",
-                json={
-                    "recipe_id": "csv-janitor",
-                    "recipe_version": 1,
-                    "input_upload_ids": [item1["id"]],
-                    "parameters": {},
-                },
-                headers={**first_headers, "Idempotency-Key": uuid.uuid4().hex},
-            )
+            run1 = _submit_csv_run(first_client, first_headers, content)
             assert run1.status_code == 202, run1.text
             finish_run(factory, uuid.UUID(run1.json()["id"]))
 
-            item2 = create_upload(first_client, first_headers, size=len(content))
-            send_content(first_client, first_headers, item2, content)
-            bytes_exhausted = first_client.post(
-                "/api/v1/runs",
-                json={
-                    "recipe_id": "csv-janitor",
-                    "recipe_version": 1,
-                    "input_upload_ids": [item2["id"]],
-                    "parameters": {},
-                },
-                headers={**first_headers, "Idempotency-Key": uuid.uuid4().hex},
-            )
+            bytes_exhausted = _submit_csv_run(first_client, first_headers, content)
             assert_problem(bytes_exhausted, 429, "QUOTA_EXCEEDED")
             assert int(bytes_exhausted.headers["Retry-After"]) >= 60
 
@@ -361,34 +355,12 @@ def test_signup_open_aplica_cota_diaria_de_execucoes_e_bytes(
                 db_now = transaction_now(session)
             insert_finished_run(factory, first_owner, db_now - timedelta(minutes=30))
             tiny = b"a\n"  # 2 bytes: caberia em 12 bytes (8 + 2 = 10 <= 12), mas runs=2 esgotou
-            item3 = create_upload(first_client, first_headers, size=len(tiny))
-            send_content(first_client, first_headers, item3, tiny)
-            runs_exhausted = first_client.post(
-                "/api/v1/runs",
-                json={
-                    "recipe_id": "csv-janitor",
-                    "recipe_version": 1,
-                    "input_upload_ids": [item3["id"]],
-                    "parameters": {},
-                },
-                headers={**first_headers, "Idempotency-Key": uuid.uuid4().hex},
-            )
+            runs_exhausted = _submit_csv_run(first_client, first_headers, tiny)
             assert_problem(runs_exhausted, 429, "QUOTA_EXCEEDED")
             assert int(runs_exhausted.headers["Retry-After"]) >= 60
 
             # Segunda conta recém-cadastrada mantém cota independente.
-            other_item = create_upload(second_client, second_headers, size=len(tiny))
-            send_content(second_client, second_headers, other_item, tiny)
-            other_run = second_client.post(
-                "/api/v1/runs",
-                json={
-                    "recipe_id": "csv-janitor",
-                    "recipe_version": 1,
-                    "input_upload_ids": [other_item["id"]],
-                    "parameters": {},
-                },
-                headers={**second_headers, "Idempotency-Key": uuid.uuid4().hex},
-            )
+            other_run = _submit_csv_run(second_client, second_headers, tiny)
             assert other_run.status_code == 202, other_run.text
             assert str(first_owner) not in other_run.text
     finally:
@@ -403,15 +375,15 @@ def test_livez_e_readyz_saudaveis_com_signup_open_e_banco_pronto(
     app = build_login_app(_open_login_settings(db_settings, tmp_path), fake)
     try:
         with browser(app) as client:
-            live = client.get("/livez")
-            ready = client.get("/readyz")
-            # Garante também que o ambiente global tem capacidade positiva no pool de testes.
+            # Garante ambiente global com capacidade positiva no pool antes da checagem.
             with unit_of_work(app.state.session_factory) as session:
                 session.execute(
                     update(capacity_pool)
                     .where(capacity_pool.c.scope == "global")
                     .values(reserved=0)
                 )
+            live = client.get("/livez")
+            ready = client.get("/readyz")
         assert live.status_code == 200
         assert live.json() == {"status": "ok"}
         assert ready.status_code == 200

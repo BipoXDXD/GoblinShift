@@ -10,6 +10,8 @@ interface FocusHeadingProps {
   readonly size?: "page" | "hero";
   /** `false` quando outro alvo da tela leva o foco ao abrir (a seção de um link com âncora). */
   readonly takesFocus?: boolean;
+  /** Idioma do título quando diverge do `<html lang>` (WCAG 3.1.2). */
+  readonly lang?: string;
 }
 
 // Títulos encolhem mais que o corpo no celular (RUI cap. 3); tracking-tight só de 30 px para cima.
@@ -28,6 +30,7 @@ export function FocusHeading({
   focusKey,
   size = "page",
   takesFocus = true,
+  lang,
 }: FocusHeadingProps): ReactElement {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -39,6 +42,7 @@ export function FocusHeading({
     <h1
       ref={heading}
       tabIndex={-1}
+      lang={lang}
       className={`font-display font-semibold text-balance text-fg ${SIZES[size]}`}
     >
       {children}

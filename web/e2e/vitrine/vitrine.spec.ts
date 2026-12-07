@@ -112,17 +112,37 @@ const entries: VitrineEntry[] = [];
 const journeyGoblins = new Set<string>();
 let frameCount = 0;
 
-/** A área de um elemento na página inteira, limitada ao orçamento (1280 x 1600). */
+/** A área de um elemento na página inteira, limitada ao orçamento (1280 x 1600) sem cortar controles ao meio. */
 async function clipOf(locator: Locator): Promise<Clip> {
-  const box = await locator.evaluate((element) => {
+  const box = await locator.evaluate((element, maxHeight) => {
     const rect = element.getBoundingClientRect();
+    const top = rect.top + window.scrollY;
+    let height = rect.height;
+    if (height > maxHeight) {
+      const limit = top + maxHeight;
+      let safeBottom = limit;
+      for (const child of element.querySelectorAll(
+        "div:has(> label), label, input, select, textarea, button, fieldset, p, h2, h3, li",
+      )) {
+        const childRect = child.getBoundingClientRect();
+        if (childRect.width === 0 || childRect.height === 0) {
+          continue;
+        }
+        const childTop = childRect.top + window.scrollY;
+        const childBottom = childRect.bottom + window.scrollY;
+        if (childTop < limit && childBottom > limit) {
+          safeBottom = Math.min(safeBottom, childTop - 8);
+        }
+      }
+      height = Math.max(200, Math.min(maxHeight, safeBottom - top));
+    }
     return {
       x: rect.left + window.scrollX,
-      y: rect.top + window.scrollY,
+      y: top,
       width: rect.width,
-      height: rect.height,
+      height,
     };
-  });
+  }, MAX_HEIGHT);
   return {
     x: Math.max(0, Math.floor(box.x)),
     y: Math.max(0, Math.floor(box.y)),
@@ -222,8 +242,9 @@ test.describe.serial("vitrine", () => {
     }
   });
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page, api }) => {
     await page.clock.setFixedTime(VITRINE_CLOCK);
+    api?.setFixedTime(VITRINE_CLOCK);
   });
 
   for (const recipe of RECIPES) {
