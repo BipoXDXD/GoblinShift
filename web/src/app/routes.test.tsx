@@ -50,7 +50,7 @@ describe("rotas carregadas sob demanda", () => {
   it("ao navegar da Oficina para a Bancada, o foco vai ao título da tela nova", async () => {
     const { user } = renderAt("/");
 
-    await user.click(await screen.findByRole("link", { name: /CSV Janitor/ }));
+    await user.click(await screen.findByRole("link", { name: "Abrir a Bancada da CSV Janitor" }));
 
     // O título é trocado quando o catálogo chega; vale o foco no título que fica na tela.
     await expectHeadingFocused("Bancada: CSV Janitor");
