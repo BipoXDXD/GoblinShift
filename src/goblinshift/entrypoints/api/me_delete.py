@@ -33,6 +33,7 @@ from goblinshift.identity import (
     request_account_deletion,
 )
 from goblinshift.runs.purge import cancel_active_run
+from goblinshift.webhooks.store import cancel_pending_for_owner
 
 router = APIRouter(tags=["me"])
 
@@ -52,6 +53,7 @@ def delete_me(
     try:
         with session.begin():
             request_account_deletion(session, principal.owner_id, now)
+            cancel_pending_for_owner(session, principal.owner_id)
             record_audit_event(
                 session,
                 event=AuditEventType.ACCOUNT_DELETION_REQUESTED,

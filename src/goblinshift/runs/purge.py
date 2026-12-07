@@ -17,7 +17,7 @@ from goblinshift.files.states import HolderKind
 from goblinshift.files.storage import FileStorage
 from goblinshift.runs.cancellation import CancelResult, RunNotFoundError, cancel_run
 from goblinshift.runs.lifecycle import TERMINAL_STATUSES
-from goblinshift.runs.store import RunFinishedHook
+from goblinshift.runs.store import RunFinishedHook, RunTerminalHook
 from goblinshift.runs.tables import attempt, run
 
 
@@ -27,6 +27,7 @@ def cancel_active_run(
     owner_id: UUID,
     *,
     on_finished: RunFinishedHook | None,
+    on_terminal: RunTerminalHook | None = None,
 ) -> CancelResult | None:
     """Pede o cancelamento da execução não terminal da conta; None se não houver.
 
@@ -41,7 +42,9 @@ def cancel_active_run(
     if run_id is None:
         return None
     try:
-        return cancel_run(factory, storage, owner_id, run_id, on_finished=on_finished)
+        return cancel_run(
+            factory, storage, owner_id, run_id, on_finished=on_finished, on_terminal=on_terminal
+        )
     except RunNotFoundError:
         # Purgada entre a leitura e o cancelamento: o estado final é o mesmo.
         return None

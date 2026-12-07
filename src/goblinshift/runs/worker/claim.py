@@ -25,6 +25,7 @@ from goblinshift.runs.lifecycle import Claim, Phase, Refused, Status, decide_tra
 from goblinshift.runs.store import (
     Applied,
     RunFinishedHook,
+    RunTerminalHook,
     apply_transition,
     complete_after_commit,
     load_run_any_owner,
@@ -71,13 +72,16 @@ def claim_next(
     lease: timedelta,
     *,
     on_finished: RunFinishedHook | None = None,
+    on_terminal: RunTerminalHook | None = None,
 ) -> ClaimedAttempt | None:
     """Reivindica a próxima execução elegível, ou `None` se a fila está vazia.
 
     O claim recusado por excesso (`INFRA_POISON`) encerra a execução e segue para a seguinte.
     """
     for _ in range(_MAX_POISON_PER_CLAIM):
-        outcome = run_transaction(factory, lambda session: _claim_one(session, lease))
+        outcome = run_transaction(
+            factory, lambda session: _claim_one(session, lease, on_terminal=on_terminal)
+        )
         if outcome is None or isinstance(outcome, ClaimedAttempt):
             return outcome
         logger.warning(
@@ -88,7 +92,9 @@ def claim_next(
     return None
 
 
-def _claim_one(session: Session, lease: timedelta) -> ClaimedAttempt | Applied | None:
+def _claim_one(
+    session: Session, lease: timedelta, *, on_terminal: RunTerminalHook | None = None
+) -> ClaimedAttempt | Applied | None:
     run_id = session.execute(_next_eligible()).scalar_one_or_none()
     if run_id is None:
         return None
@@ -99,7 +105,7 @@ def _claim_one(session: Session, lease: timedelta) -> ClaimedAttempt | Applied |
     if isinstance(decision, Refused):
         # A consulta e a máquina usam as mesmas guardas; divergência aqui é defeito, não fila.
         raise RuntimeError(f"claim recusado para {run_id}: {decision.reason}")
-    applied = apply_transition(session, loaded, decision, lease=lease)
+    applied = apply_transition(session, loaded, decision, lease=lease, on_terminal=on_terminal)
     if applied.started_attempt_id is None:
         return applied
     details = session.execute(

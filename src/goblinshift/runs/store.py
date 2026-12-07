@@ -103,6 +103,11 @@ class LoadedRun:
     now: datetime
 
 
+# Chamado dentro da mesma transação de uma transição para estado terminal (`release_pending`),
+# para gravar a outbox de webhooks atomicamente sem que `runs` importe `webhooks` (ADR 076).
+RunTerminalHook = Callable[[Session, LoadedRun, RunState, Mapping[str, object] | None], None]
+
+
 @dataclass(frozen=True)
 class Applied:
     """O que sobra fazer depois do commit de uma transição."""
@@ -314,6 +319,7 @@ def apply_transition(
     attempt_error: str | None = None,
     publish: Callable[[Session], None] | None = None,
     summary: Mapping[str, object] | None = None,
+    on_terminal: RunTerminalHook | None = None,
 ) -> Applied:
     """Grava a transição com fencing e aplica os efeitos de banco na ordem decidida.
 
@@ -346,6 +352,8 @@ def apply_transition(
                 discarded.extend(_discard(session, loaded, effect.generation))
             case ReleaseReservations():
                 release_pending = True
+    if release_pending and on_terminal is not None:
+        on_terminal(session, loaded, new, summary)
     return Applied(
         run_id=loaded.run_id,
         state=new,

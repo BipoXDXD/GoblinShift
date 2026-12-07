@@ -22,6 +22,7 @@ from goblinshift.runs.lifecycle import CancelRequested, Refused, Status, decide_
 from goblinshift.runs.store import (
     Applied,
     RunFinishedHook,
+    RunTerminalHook,
     apply_transition,
     complete_after_commit,
     load_owned_run,
@@ -55,6 +56,7 @@ def cancel_run(
     run_id: uuid.UUID,
     *,
     on_finished: RunFinishedHook | None = None,
+    on_terminal: RunTerminalHook | None = None,
 ) -> CancelResult:
     def cancel(session: Session) -> tuple[CancelResult, Applied | None]:
         loaded = load_owned_run(session, owner_id, run_id)
@@ -65,7 +67,9 @@ def cancel_run(
             # Terminal: o estado real vale, inclusive um sucesso confirmado antes.
             state = loaded.state
             return CancelResult(run_id, state.status, state.error_code), None
-        applied = apply_transition(session, loaded, decision, attempt_error=None)
+        applied = apply_transition(
+            session, loaded, decision, attempt_error=None, on_terminal=on_terminal
+        )
         state = applied.state
         return CancelResult(run_id, state.status, state.error_code), applied
 
