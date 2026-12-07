@@ -43,7 +43,8 @@
         "GS_PUBLIC_ORIGIN": "${GS_PUBLIC_ORIGIN:?defina a variável no recurso da aplicação no Coolify (https://goblinshift.dev)}",
         "GS_RUNNER": "executor_ctl",
         "GS_SIGNUP_MODE": "${GS_SIGNUP_MODE:-closed}",
-        "GS_USER_HASH_SECRET_FILE": "/run/secrets/user_hash_secret"
+        "GS_USER_HASH_SECRET_FILE": "/run/secrets/user_hash_secret",
+        "GS_WEBHOOK_SECRET_KEY_FILE": "/run/secrets/webhook_secret_key"
       },
       "healthcheck": {
         "interval": "10s",
@@ -101,6 +102,10 @@
         {
           "source": "otlp_token",
           "target": "/run/secrets/otlp_token"
+        },
+        {
+          "source": "webhook_secret_key",
+          "target": "/run/secrets/webhook_secret_key"
         }
       ],
       "volumes": [
@@ -179,6 +184,7 @@
         "GS_EXECUTOR_IMAGE": "${GS_EXECUTOR_IMAGE:?exportada pelo deploy/release.sh (imagem do executor por digest)}",
         "GS_RUNNER": "executor_ctl",
         "GS_USER_HASH_SECRET_FILE": "/run/secrets/user_hash_secret",
+        "GS_WEBHOOK_SECRET_KEY_FILE": "/run/secrets/webhook_secret_key",
         "GS_WORK_ROOT": "/var/lib/goblinshift/exec-work"
       },
       "group_add": [
@@ -209,6 +215,10 @@
         {
           "source": "otlp_token",
           "target": "/run/secrets/otlp_token"
+        },
+        {
+          "source": "webhook_secret_key",
+          "target": "/run/secrets/webhook_secret_key"
         }
       ],
       "stop_grace_period": "30s",
@@ -719,6 +729,10 @@
     "ci_github_token": {
       "file": "/srv/goblinshift/secrets/ci_github_token",
       "name": "goblinshift_ci_github_token"
+    },
+    "webhook_secret_key": {
+      "file": "/srv/goblinshift/secrets/webhook_secret_key",
+      "name": "goblinshift_webhook_secret_key"
     }
   }
 }

@@ -75,10 +75,10 @@ const RECIPES: readonly Recipe[] = [
     files: PDF_FILES,
     fillParameters: async (bancada) => {
       await bancada.choose("O que fazer com os PDFs", "Montar um PDF com as páginas escolhidas");
-      await bancada.press("Adicionar página");
-      await bancada.choose("PDF da página 1", "contrato.pdf");
-      await bancada.press("Adicionar página");
-      await bancada.choose("PDF da página 2", "anexo.pdf");
+      await bancada.press("Adicionar item");
+      await bancada.choose("PDF do item 1", "contrato.pdf");
+      await bancada.press("Adicionar item");
+      await bancada.choose("PDF do item 2", "anexo.pdf");
     },
   },
   {

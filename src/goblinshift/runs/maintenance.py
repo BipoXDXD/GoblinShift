@@ -71,6 +71,7 @@ from goblinshift.runs.store import (
     LoadedRun,
     LostFencing,
     RunFinishedHook,
+    RunTerminalHook,
     apply_transition,
     complete_after_commit,
     load_run_any_owner,
@@ -229,12 +230,14 @@ class Maintenance:
         config: MaintenanceConfig = MaintenanceConfig(),  # noqa: B008 - dataclass imutável
         *,
         on_finished: RunFinishedHook | None = None,
+        on_terminal: RunTerminalHook | None = None,
     ) -> None:
         self._factory = factory
         self._storage = storage
         self._runner = runner
         self._config = config
         self._on_finished = on_finished
+        self._on_terminal = on_terminal
         # Onde a varredura de ausentes parou. Só em memória: reiniciar o processo recomeça do
         # primeiro objeto, o que custa uma volta a mais e nada mais.
         self._missing_resume_after: uuid.UUID | None = None
@@ -934,7 +937,13 @@ class Maintenance:
                 if isinstance(event, ExecutorStopped)
                 else TRANSIENT_ATTEMPT_ERROR
             )
-            applied = apply_transition(session, loaded, decision, attempt_error=attempt_error)
+            applied = apply_transition(
+                session,
+                loaded,
+                decision,
+                attempt_error=attempt_error,
+                on_terminal=self._on_terminal,
+            )
             if applied.stop_requested and not isinstance(event, DeadlineExceeded):
                 # O executor já foi confirmado parado: a parada pedida se confirma na hora.
                 return self._confirm_stopped(session, run_id, applied)
@@ -958,7 +967,11 @@ class Maintenance:
         if isinstance(decision, Refused):
             raise LostFencing(f"parada não confirmada: {decision.reason}")
         stopped = apply_transition(
-            session, loaded, decision, attempt_error=loaded.state.stop_reason
+            session,
+            loaded,
+            decision,
+            attempt_error=loaded.state.stop_reason,
+            on_terminal=self._on_terminal,
         )
         return Applied(
             run_id=stopped.run_id,

@@ -11,6 +11,7 @@ import { SessionSection } from "./SessionSection";
 import { SignInPrompt } from "./SignInPrompt";
 import { UsageSection } from "./UsageSection";
 import { useMe } from "./useMe";
+import { WebhooksSection } from "./WebhooksSection";
 
 const T = TEXT.account.access;
 
@@ -60,6 +61,7 @@ function AccessBody({ me, error, now }: AccessBodyProps): ReactElement {
       <SessionSection me={me} />
       <UsageSection me={me} />
       <ApiKeysSection now={now} />
+      <WebhooksSection />
       <ExportSection />
       <DeleteAccountSection />
     </>

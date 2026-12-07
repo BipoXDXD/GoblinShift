@@ -56,6 +56,7 @@ services:
       GS_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github_client_secret
       GS_CSRF_SECRET_FILE: /run/secrets/csrf_secret
       GS_LOGIN_COOKIE_SECRET_FILE: /run/secrets/login_cookie_secret
+      GS_WEBHOOK_SECRET_KEY_FILE: /run/secrets/webhook_secret_key
     # Somados ao db_password da base (o Compose funde as listas pelo nome).
     secrets:
       - cursor_secret
@@ -64,6 +65,7 @@ services:
       - github_client_secret
       - csrf_secret
       - login_cookie_secret
+      - webhook_secret_key
   # O evento de término da Run (3.7) sai do worker e da manutenção com o mesmo `user.hash` da API.
   worker:
     <<: *executor-client
@@ -78,7 +80,8 @@ services:
       <<: *executor-env
       GS_WORK_ROOT: /var/lib/goblinshift/exec-work
       GS_USER_HASH_SECRET_FILE: /run/secrets/user_hash_secret
-    secrets: [user_hash_secret]
+      GS_WEBHOOK_SECRET_KEY_FILE: /run/secrets/webhook_secret_key
+    secrets: [user_hash_secret, webhook_secret_key]
   # Ocupação dos filesystems de tamanho fixo para o alerta de disco acima de 85% (3.7 e
   # docker/otel-collector/config.yaml). Só leitura: o Collector só precisa do statfs.
   otel-collector:
@@ -126,6 +129,8 @@ secrets:
     file: ${GS_SECRETS_DIR:?diretório dos segredos no host}/csrf_secret
   login_cookie_secret:
     file: ${GS_SECRETS_DIR:?diretório dos segredos no host}/login_cookie_secret
+  webhook_secret_key:
+    file: ${GS_SECRETS_DIR:?diretório dos segredos no host}/webhook_secret_key
 
 networks:
   edge:

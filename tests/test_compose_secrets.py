@@ -252,7 +252,7 @@ def test_desenvolvimento_sobe_sem_a_configuracao_do_login() -> None:
     assert result.returncode == 0, result.stderr
     api = json.loads(result.stdout)["services"]["api"]
     assert not set(api["environment"]) & WEB_VARS
-    assert set(secret_targets(api)) == {"db_password", "otlp_token"}
+    assert set(secret_targets(api)) == {"db_password", "otlp_token", "webhook_secret_key"}
 
 
 def test_producao_sem_ambiente_declarado_nao_interpola(secrets_dir: Path) -> None:
@@ -360,3 +360,39 @@ def test_quem_exporta_otlp_recebe_o_arquivo_do_token(secrets_dir: Path, destinat
         assert config["environment"]["GS_OTLP_TOKEN_FILE"] == OTLP_TOKEN_PATH, (destination, name)
         assert secret_targets(config)["otlp_token"] == OTLP_TOKEN_PATH, (destination, name)
     assert secret_targets(services["otel-collector"])["otlp_token"] == OTLP_TOKEN_PATH
+
+
+WEBHOOK_SECRET_KEY = "webhook_secret_key"  # noqa: S105 - nome do segredo no Compose
+WEBHOOK_SECRET_KEY_ENV = "GS_WEBHOOK_SECRET_KEY_FILE"  # noqa: S105 - nome da variável de arquivo
+WEBHOOK_SECRET_KEY_PATH = f"{MOUNT_ROOT}/{WEBHOOK_SECRET_KEY}"
+WEBHOOK_SECRET_SERVICES = frozenset({"api", "maintenance"})
+
+
+@pytest.mark.parametrize("destination", ["local", "producao", "coolify"])
+def test_so_api_e_manutencao_montam_webhook_secret_key(secrets_dir: Path, destination: str) -> None:
+    services = _destinations(secrets_dir)[destination]
+    assert set(services) >= WEBHOOK_SECRET_SERVICES
+    for name, config in services.items():
+        targets = secret_targets(config)
+        environment = config.get("environment") or {}
+        if name in WEBHOOK_SECRET_SERVICES:
+            assert targets[WEBHOOK_SECRET_KEY] == WEBHOOK_SECRET_KEY_PATH, (destination, name)
+            assert environment[WEBHOOK_SECRET_KEY_ENV] == WEBHOOK_SECRET_KEY_PATH, (
+                destination,
+                name,
+            )
+        else:
+            assert WEBHOOK_SECRET_KEY not in targets, (destination, name)
+            assert WEBHOOK_SECRET_KEY_ENV not in environment, (destination, name)
+
+
+def test_webhook_secret_key_no_coolify_e_compose_vem_do_arquivo_esperado(
+    production: dict[str, Any], secrets_dir: Path
+) -> None:
+    expected_file = str(secrets_dir / WEBHOOK_SECRET_KEY)
+    assert production["secrets"][WEBHOOK_SECRET_KEY]["file"] == expected_file
+    published = json.loads((ROOT / "deploy/coolify/app.json").read_text(encoding="utf-8"))
+    assert published["secrets"][WEBHOOK_SECRET_KEY] == {
+        "file": "/srv/goblinshift/secrets/webhook_secret_key",
+        "name": "goblinshift_webhook_secret_key",
+    }

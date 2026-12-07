@@ -48,6 +48,8 @@ EXEMPT_ROUTES = {
     ("POST", "/auth/logout-all"),
     ("GET", "/api/v1/api-keys"),
     ("DELETE", "/api/v1/api-keys/{key_id}"),
+    ("GET", "/api/v1/webhooks"),
+    ("DELETE", "/api/v1/webhooks/{webhook_id}"),
 }
 
 
@@ -134,7 +136,7 @@ def test_toda_rota_autenticada_fora_da_lista_recusa_sem_aceite(
 ) -> None:
     owner = external_account(factory)
     concrete = path.replace("{", "").replace("}", "")
-    for name in ("upload_id", "artifact_id", "run_id", "key_id"):
+    for name in ("upload_id", "artifact_id", "run_id", "key_id", "webhook_id"):
         concrete = concrete.replace(name, str(uuid4()))
 
     response = client.request(method, concrete, headers=signed_in(app, owner), json={})

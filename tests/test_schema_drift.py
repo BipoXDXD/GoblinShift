@@ -14,7 +14,8 @@ import goblinshift.capacity.tables
 import goblinshift.files.tables
 import goblinshift.identity.tables
 import goblinshift.presets.tables
-import goblinshift.runs.tables  # noqa: F401
+import goblinshift.runs.tables
+import goblinshift.webhooks.tables  # noqa: F401
 from goblinshift.platform.db import metadata
 from tests.schema_snapshot import schema_snapshot
 

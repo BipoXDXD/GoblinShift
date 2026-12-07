@@ -119,6 +119,20 @@ MATRIX: dict[tuple[str, str], Rule] = {
     ("GET", f"{API}/api-keys"): Rule(Policy.SESSION),
     ("POST", f"{API}/api-keys"): Rule(Policy.RECENT_SESSION),
     ("DELETE", f"{API}/api-keys/{{key_id}}"): Rule(Policy.SESSION, resource_param="key_id"),
+    # Webhooks pela sessão (ADR 076).
+    ("GET", f"{API}/webhooks"): Rule(Policy.SESSION),
+    ("POST", f"{API}/webhooks"): Rule(Policy.RECENT_SESSION),
+    ("PATCH", f"{API}/webhooks/{{webhook_id}}"): Rule(Policy.SESSION, resource_param="webhook_id"),
+    ("DELETE", f"{API}/webhooks/{{webhook_id}}"): Rule(Policy.SESSION, resource_param="webhook_id"),
+    ("POST", f"{API}/webhooks/{{webhook_id}}/rotate-secret"): Rule(
+        Policy.RECENT_SESSION, resource_param="webhook_id"
+    ),
+    ("POST", f"{API}/webhooks/{{webhook_id}}/test"): Rule(
+        Policy.SESSION, resource_param="webhook_id"
+    ),
+    ("GET", f"{API}/webhooks/{{webhook_id}}/deliveries"): Rule(
+        Policy.SESSION, resource_param="webhook_id"
+    ),
     # Catálogo de receitas.
     ("GET", f"{API}/catalog"): Rule(Policy.ANY_CREDENTIAL),
     ("GET", f"{API}/catalog/{{recipe_id}}/versions/{{version}}"): Rule(Policy.ANY_CREDENTIAL),

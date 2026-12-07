@@ -35,6 +35,7 @@ from goblinshift.entrypoints.api import (
     status,
     telemetry_client,
     uploads,
+    webhooks,
 )
 from goblinshift.entrypoints.api.concurrency import (
     MAX_CONCURRENT_REQUESTS,
@@ -108,6 +109,7 @@ def create_app(
     user_hasher = UserHasher(settings.user_hash_key())
     executor_image = settings.executor_image_for_runs()
     web_identity = settings.web_identity()
+    settings.webhook_encryption_key()
     engine = make_engine(settings.model_copy(update={"db_pool_timeout_s": API_DB_POOL_TIMEOUT_S}))
     code_heads, known_revisions = read_code_revisions(str(settings.alembic_ini))
 
@@ -215,6 +217,7 @@ def create_app(
     api.include_router(me_export.router)
     api.include_router(me_terms.router)
     api.include_router(api_keys.router)
+    api.include_router(webhooks.router)
     api.include_router(uploads.router)
     api.include_router(artifacts.router)
     api.include_router(artifact_reuse.router)

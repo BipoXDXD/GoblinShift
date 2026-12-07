@@ -47,6 +47,7 @@ from goblinshift.platform.settings import (
     ExecutorConfigError,
     MissingSecretError,
     Settings,
+    WebConfigError,
     load_settings_or_exit,
 )
 from goblinshift.platform.telemetry import (
@@ -67,6 +68,8 @@ from goblinshift.runs.maintenance import (
 )
 from goblinshift.runs.worker.executor_ctl_runner import ExecutorCtlError, ExecutorCtlRunner
 from goblinshift.runs.worker.runner import Runner
+from goblinshift.webhooks import store as webhooks_store
+from goblinshift.webhooks.dispatcher import WebhookDispatcher
 
 logger = logging.getLogger("goblinshift.maintenance")
 
@@ -110,7 +113,8 @@ def main() -> int:
         runner = build_runner(settings)
         settings.user_hash_key()
         settings.database_password()
-    except (ExecutorConfigError, MissingSecretError) as error:
+        settings.webhook_secret_keys()
+    except (ExecutorConfigError, MissingSecretError, WebConfigError) as error:
         logger.error("manutenção não sobe: %s", error)
         return EXIT_CONFIGURATION
     try:
@@ -136,19 +140,26 @@ def serve(settings: Settings, runner: Runner, shutdown: ShutdownFlag) -> None:
             # Um provider por processo: o `maintenance.cycle` e o `run.finished` saem pelo mesmo
             # lote, e a parada espera um prazo de encerramento só.
             finished = RunFinishedReporter(factory, UserHasher(settings.user_hash_key()), tracer)
+            on_terminal = webhooks_store.on_run_terminal
             maintenance = Maintenance(
                 factory,
                 storage,
                 runner,
                 MaintenanceConfig(missing_max_absent_ratio=settings.missing_sweep_max_absent_ratio),
                 on_finished=finished.report,
+                on_terminal=on_terminal,
             )
             account_jobs = AccountJobs(
                 factory,
                 cancel_active_run=partial(
-                    runs_purge.cancel_active_run, factory, storage, on_finished=finished.report
+                    runs_purge.cancel_active_run,
+                    factory,
+                    storage,
+                    on_finished=finished.report,
+                    on_terminal=on_terminal,
                 ),
             )
+            dispatcher = _build_webhook_dispatcher(factory, settings, tracer)
             logger.info("manutenção pronta")
             cycles: tuple[Cycle, ...] = (
                 # A parada é conferida entre os passos, e a volta inteira não caberia na carência
@@ -165,7 +176,7 @@ def serve(settings: Settings, runner: Runner, shutdown: ShutdownFlag) -> None:
             trend = BacklogTrend()
             while not shutdown.is_set():
                 run_cycles(tracer, cycles, should_stop=shutdown.is_set, trend=trend)
-                shutdown.wait(settings.maintenance_interval_s)
+                _dispatch_until_next_cycle(shutdown, settings, dispatcher)
             logger.info("parada pedida", extra={"fields": {"signal": shutdown.signum}})
         finally:
             engine.dispose()
@@ -447,6 +458,10 @@ class AccountJobs:
             ),
             # Tamanho da tabela do limite de requisições depois da limpeza (ADR 028).
             counted("request_windows", rate_limit.count_windows),
+            counted(
+                "webhooks_expired_removed",
+                lambda s: webhooks_store.purge_expired(s, now, limit=batch),
+            ),
         )
 
     def _counted_step(self, key: str, work: Callable[[Session], int]) -> Cycle:
@@ -519,6 +534,8 @@ class AccountJobs:
         if not self._in_transaction(lambda s: runs_purge.purge_owner_batch(s, owner_id, batch)):
             return self._cancel_pending_run(owner_id)
         if not self._in_transaction(lambda s: files_purge.purge_owner_batch(s, owner_id, batch)):
+            return _Purge.PENDING
+        if not self._in_transaction(lambda s: _purge_owner_webhooks(s, owner_id, batch)):
             return _Purge.PENDING
         self._in_transaction(lambda s: identity_purge.purge_owner(s, owner_id))
         logger.info("conta purgada", extra={"fields": {"user_id": str(owner_id)}})
@@ -608,6 +625,57 @@ _PROBE_FAILED_EVENT = {"alert": "executor_image_probe_failed"}
 
 def _image_counts(*, missing: int = 0, probe_failed: int = 0) -> dict[str, int]:
     return {"executor_image_missing": missing, "executor_image_probe_failed": probe_failed}
+
+
+def _purge_owner_webhooks(session: Session, owner_id: UUID, batch: int) -> bool:
+    webhooks_store.purge_owner_batch(session, owner_id, limit=batch)
+    return not webhooks_store.owner_has_webhooks(session, owner_id)
+
+
+def _build_webhook_dispatcher(
+    factory: sessionmaker[Session], settings: Settings, tracer: Tracer
+) -> WebhookDispatcher | None:
+    try:
+        keys = settings.webhook_secret_keys()
+    except MissingSecretError, WebConfigError:
+        if settings.environment == "production":
+            raise
+        return None
+    return WebhookDispatcher(
+        factory,
+        keys,
+        tracer=tracer,
+        connect_timeout_s=settings.webhook_connect_timeout_s,
+        total_timeout_s=settings.webhook_http_timeout_s,
+    )
+
+
+def _dispatch_until_next_cycle(
+    shutdown: ShutdownFlag,
+    settings: Settings,
+    dispatcher: WebhookDispatcher | None,
+    *,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> None:
+    """Entre voltas de manutenção (30 s), despacha webhooks em sub-ciclos curtos (2 s)."""
+    if dispatcher is None:
+        shutdown.wait(settings.maintenance_interval_s)
+        return
+    deadline = monotonic() + settings.maintenance_interval_s
+    while not shutdown.is_set():
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return
+        if shutdown.wait(min(remaining, settings.webhook_dispatch_interval_s)):
+            return
+        _safe_dispatch_tick(dispatcher, should_stop=shutdown.is_set)
+
+
+def _safe_dispatch_tick(dispatcher: WebhookDispatcher, *, should_stop: Callable[[], bool]) -> None:
+    try:
+        dispatcher.dispatch_due(should_stop=should_stop)
+    except Exception as error:
+        logger.warning("despacho de webhooks falhou", extra={"fields": exception_fields(error)})
 
 
 if __name__ == "__main__":

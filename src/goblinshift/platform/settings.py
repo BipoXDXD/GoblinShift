@@ -1,5 +1,6 @@
 """Configuração lida do ambiente (prefixo `GS_`)."""
 
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -28,6 +29,7 @@ _DEV_CURSOR_KEY = "goblinshift-dev-only-cursor-key-not-a-secret"
 _DEV_USER_HASH_KEY = "goblinshift-dev-only-user-hash-key-not-a-secret"
 _DEV_CSRF_KEY = "goblinshift-dev-only-csrf-key-not-a-secret"
 _DEV_LOGIN_COOKIE_KEY = "goblinshift-dev-only-login-cookie-key-not-a-secret"
+_DEV_WEBHOOK_SECRET_KEY = "goblinshift-dev-only-webhook-secret-key-not-a-secret"  # noqa: S105
 # Origem do Nginx local; em produção GS_PUBLIC_ORIGIN é obrigatória.
 _DEV_PUBLIC_ORIGIN = "http://localhost"
 
@@ -172,7 +174,15 @@ class Settings(BaseSettings):
     # toda integração"); o callback inteiro tem 2 vezes este valor (`LOGIN_FETCH_TIMEOUT_FACTOR`).
     oauth_http_timeout_s: float = Field(default=5.0, gt=0)
 
-    @field_validator("cursor_secret_file", "user_hash_secret_file")
+    # Webhooks assinados com HMAC-SHA256 (ADR 076).
+    webhook_secret_key: SecretStr | None = Field(default=None, min_length=MIN_SECRET_CHARS)
+    webhook_secret_key_file: Path | None = None
+    webhook_secret_key_previous_file: Path | None = None
+    webhook_dispatch_interval_s: float = Field(default=2.0, gt=0)
+    webhook_http_timeout_s: float = Field(default=10.0, gt=0)
+    webhook_connect_timeout_s: float = Field(default=3.0, gt=0)
+
+    @field_validator("cursor_secret_file", "user_hash_secret_file", "webhook_secret_key_file")
     @classmethod
     def _one_source_per_secret(cls, value: Path | None, info: ValidationInfo) -> Path | None:
         """A variável e o arquivo juntos são recusados: não há como saber qual vale."""
@@ -281,6 +291,26 @@ class Settings(BaseSettings):
             self.user_hash_secret_file,
             _DEV_USER_HASH_KEY,
         )
+
+    def webhook_encryption_key(self) -> bytes:
+        """Chave AES-256 (32 bytes via SHA-256) para cifrar segredos de webhook."""
+        raw = self._hmac_key(
+            self.webhook_secret_key,
+            "GS_WEBHOOK_SECRET_KEY_FILE",
+            self.webhook_secret_key_file,
+            _DEV_WEBHOOK_SECRET_KEY,
+        )
+        return hashlib.sha256(raw).digest()
+
+    def webhook_secret_keys(self) -> tuple[bytes, ...]:
+        """Chave atual seguida da anterior (se configurada) para rotação sem queda."""
+        current = self.webhook_encryption_key()
+        if self.webhook_secret_key_previous_file is None:
+            return (current,)
+        previous_raw = _read_server_key(
+            "GS_WEBHOOK_SECRET_KEY_PREVIOUS_FILE", self.webhook_secret_key_previous_file
+        )
+        return (current, hashlib.sha256(previous_raw).digest())
 
     def _hmac_key(
         self, secret: SecretStr | None, name: str, secret_file: Path | None, dev: str

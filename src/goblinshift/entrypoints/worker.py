@@ -70,6 +70,7 @@ from goblinshift.runs.worker.coordinator import (
 )
 from goblinshift.runs.worker.runner import STOP_GRACE, Runner
 from goblinshift.runs.worker.work_area_gate import WorkAreaGate
+from goblinshift.webhooks.store import on_run_terminal
 
 logger = logging.getLogger("goblinshift.worker")
 
@@ -124,6 +125,7 @@ def serve(settings: Settings, runner: Runner, shutdown: ShutdownFlag) -> None:
                     runner,
                     config,
                     on_finished=finished.report,
+                    on_terminal=on_run_terminal,
                     tracer=tracer,
                     user_hasher=hasher,
                     yield_requested=shutdown.is_set,
@@ -193,7 +195,13 @@ def _work_once(
     try:
         if not gate.allows_claim():
             return False
-        claimed = claim_next(factory, storage, lease, on_finished=finished.report)
+        claimed = claim_next(
+            factory,
+            storage,
+            lease,
+            on_finished=finished.report,
+            on_terminal=on_run_terminal,
+        )
         if claimed is None:
             return False
         _run_attempt(coordinator, claimed, pause)

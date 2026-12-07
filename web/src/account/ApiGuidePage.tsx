@@ -95,6 +95,35 @@ function cliQuickstartSnippet(origin: string): string {
   ].join("\n");
 }
 
+function pythonWebhookSnippet(): string {
+  return [
+    "import hashlib, hmac, time",
+    "",
+    "def verify_webhook(secret: str, timestamp: str, signature: str, raw_body: bytes) -> bool:",
+    "    if abs(time.time() - int(timestamp)) > 300:",
+    "        return False",
+    '    signed = f"{timestamp}.".encode("ascii") + raw_body',
+    '    expected = "v1=" + hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()',
+    "    return hmac.compare_digest(expected, signature)",
+  ].join("\n");
+}
+
+function nodeWebhookSnippet(): string {
+  return [
+    'import { createHmac, timingSafeEqual } from "node:crypto";',
+    "",
+    "export function verifyWebhook(secret, timestamp, signature, rawBody) {",
+    "  const ts = Number(timestamp);",
+    "  if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) return false;",
+    '  const payload = Buffer.concat([Buffer.from(`${timestamp}.`, "ascii"), rawBody]);',
+    '  const expected = `v1=${createHmac("sha256", secret).update(payload).digest("hex")}`;',
+    '  const a = Buffer.from(expected, "utf8");',
+    '  const b = Buffer.from(signature, "utf8");',
+    "  return a.length === b.length && timingSafeEqual(a, b);",
+    "}",
+  ].join("\n");
+}
+
 /**
  * Guia da API com chave: página de consulta, sem chamada à API, aberta também sem sessão. Os
  * comandos usam a origem desta página, então servem igual na VPS e no Compose local.
@@ -174,6 +203,43 @@ export function ApiGuidePage(): ReactElement {
       </GuideSection>
       <GuideSection title={T.errorsHeading}>
         <p className="max-w-prose">{withCode(T.errors)}</p>
+      </GuideSection>
+      <GuideSection title={T.webhooks.heading}>
+        <p className="max-w-prose">{withCode(T.webhooks.intro)}</p>
+        <h3 className="text-lg font-semibold text-fg">{T.webhooks.headersHeading}</h3>
+        <ul className="flex max-w-prose list-disc flex-col gap-2 pl-6">
+          {T.webhooks.headers.map((item) => (
+            <li key={item}>{withCode(item)}</li>
+          ))}
+        </ul>
+        <p className="max-w-prose">{withCode(T.webhooks.verifyNote)}</p>
+        <div
+          role="region"
+          aria-label={T.webhooks.pythonLabel}
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- caixa rolável precisa de foco para o teclado
+          tabIndex={0}
+          className="overflow-x-auto rounded-lg bg-surface-sunken p-4"
+        >
+          <pre className="font-mono text-sm">
+            <code>{pythonWebhookSnippet()}</code>
+          </pre>
+        </div>
+        <div
+          role="region"
+          aria-label={T.webhooks.nodeLabel}
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- caixa rolável precisa de foco para o teclado
+          tabIndex={0}
+          className="overflow-x-auto rounded-lg bg-surface-sunken p-4"
+        >
+          <pre className="font-mono text-sm">
+            <code>{nodeWebhookSnippet()}</code>
+          </pre>
+        </div>
+        <p>
+          <Link to={PATHS.access} className="inline-flex min-h-11 items-center font-semibold">
+            {T.webhooks.manageLink}
+          </Link>
+        </p>
       </GuideSection>
     </div>
   );

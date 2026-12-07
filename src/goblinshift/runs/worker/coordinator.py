@@ -94,6 +94,7 @@ from goblinshift.runs.store import (
     LoadedRun,
     LostFencing,
     RunFinishedHook,
+    RunTerminalHook,
     apply_transition,
     complete_after_commit,
     lease_expired,
@@ -346,6 +347,7 @@ class Coordinator:
         config: CoordinatorConfig,
         *,
         on_finished: RunFinishedHook | None = None,
+        on_terminal: RunTerminalHook | None = None,
         tracer: Tracer | None = None,
         user_hasher: UserHasher | None = None,
         yield_requested: Callable[[], bool] = _never,
@@ -355,6 +357,7 @@ class Coordinator:
         self._runner = runner
         self._config = config
         self._on_finished = on_finished
+        self._on_terminal = on_terminal
         self._candidates = CandidateWriter(factory, storage)
         self._tracer: Tracer = tracer if tracer is not None else NoOpTracer()
         self._user_hasher = user_hasher
@@ -1001,6 +1004,7 @@ class Coordinator:
                 attempt_error=attempt_error,
                 publish=publish,
                 summary=summary,
+                on_terminal=self._on_terminal,
             )
             if not applied.stop_requested:
                 return applied
@@ -1019,13 +1023,15 @@ class Coordinator:
             raise LostFencing(f"parada não confirmada: {decision.reason}")
         reason = loaded.state.stop_reason
         _record_stop(session, loaded, reason)
-        return apply_transition(session, loaded, decision, attempt_error=reason)
+        return apply_transition(
+            session, loaded, decision, attempt_error=reason, on_terminal=self._on_terminal
+        )
 
     def _apply_event(self, session: Session, loaded: LoadedRun, event: Event) -> Applied:
         decision = decide_transition(loaded.state, event)
         if isinstance(decision, Refused):
             raise LostFencing(f"{type(event).__name__} recusado: {decision.reason}")
-        return apply_transition(session, loaded, decision)
+        return apply_transition(session, loaded, decision, on_terminal=self._on_terminal)
 
     def _lease_keeper(self, claimed: ClaimedAttempt) -> _LeaseKeeper:
         return _LeaseKeeper(

@@ -73,7 +73,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO gs_runtime;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON alembic_version
   FROM gs_runtime, gs_app, gs_maintenance;
 -- Apenas as 5 tabelas onde a API ou o worker apagam linhas mantêm DELETE no gs_runtime/gs_app;
--- as demais 17 só têm linhas removidas pela manutenção (expurgo/retenção).
+-- as demais 19 só têm linhas removidas pela manutenção (expurgo/retenção).
 REVOKE DELETE ON
   app_user,
   api_key,
@@ -91,7 +91,9 @@ REVOKE DELETE ON
   attempt,
   run_output,
   idempotency_record,
-  account_quota
+  account_quota,
+  webhook_endpoint,
+  webhook_delivery
 FROM gs_runtime, gs_app;
 -- Também dos logins, direto: um UPDATE de coluna dado por uma versão anterior do script, ou à
 -- mão, sobreviveria ao REVOKE só no grupo. O REVOKE na tabela leva junto os de coluna.

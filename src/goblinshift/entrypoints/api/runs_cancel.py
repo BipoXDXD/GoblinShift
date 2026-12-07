@@ -20,6 +20,7 @@ from goblinshift.entrypoints.api.dependencies import RunFinished, Storage, requi
 from goblinshift.entrypoints.api.problems import ApiProblem, ProblemCode, problem_responses
 from goblinshift.identity import Principal, Scope
 from goblinshift.runs.cancellation import RunNotFoundError, cancel_run
+from goblinshift.webhooks.store import on_run_terminal
 
 router = APIRouter(tags=["runs"])
 
@@ -54,7 +55,12 @@ def cancel(
     # A Run na fila termina aqui, e quem termina a Run emite o `run.finished` (3.7).
     try:
         result = cancel_run(
-            factory, storage, principal.owner_id, run_id, on_finished=finished.report
+            factory,
+            storage,
+            principal.owner_id,
+            run_id,
+            on_finished=finished.report,
+            on_terminal=on_run_terminal,
         )
     except RunNotFoundError:
         raise ApiProblem(ProblemCode.NOT_FOUND, "Execução não encontrada.") from None

@@ -150,6 +150,12 @@ LOGGED_FIELDS = frozenset(
         "upload_id",
         "user.hash",
         "user_id",
+        "webhook.attempt",
+        "webhook.duration_ms",
+        "webhook.error_code",
+        "webhook.event_type",
+        "webhook.http_status",
+        "webhook.outcome",
     }
 )
 _DROPPED_FIELDS = "dropped_fields"
@@ -277,6 +283,12 @@ WIDE_EVENT_FIELDS = frozenset(
         "service.role",
         "slo.execution.eligible",
         "user.hash",
+        "webhook.attempt",
+        "webhook.duration_ms",
+        "webhook.error_code",
+        "webhook.event_type",
+        "webhook.http_status",
+        "webhook.outcome",
     }
 )
 WIDE_EVENT_DYNAMIC_PREFIXES: tuple[str, ...] = (

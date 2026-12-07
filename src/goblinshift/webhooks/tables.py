@@ -1,0 +1,88 @@
+"""Tabelas de endpoints e entregas de webhooks (ADR 076)."""
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    Table,
+    Text,
+    Uuid,
+    func,
+    text,
+    true,
+)
+
+from goblinshift.platform.db import metadata
+
+webhook_endpoint = Table(
+    "webhook_endpoint",
+    metadata,
+    Column("id", Uuid, primary_key=True, server_default=func.uuidv7()),
+    Column("owner_id", Uuid, ForeignKey("app_user.id", ondelete="RESTRICT"), nullable=False),
+    Column("url", Text, nullable=False),
+    Column("events", Text, nullable=False),
+    Column("enabled", Boolean, nullable=False, server_default=true()),
+    Column("secret_ciphertext", LargeBinary, nullable=False),
+    Column("secret_nonce", LargeBinary, nullable=False),
+    Column("secret_prefix", Text, nullable=False),
+    Column("idempotency_key", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("deleted_at", DateTime(timezone=True)),
+    CheckConstraint("char_length(url) BETWEEN 10 AND 512", name="url"),
+    CheckConstraint("octet_length(secret_nonce) = 12", name="secret_nonce"),
+    Index(
+        None,
+        "owner_id",
+        "idempotency_key",
+        unique=True,
+        postgresql_where=text("idempotency_key IS NOT NULL"),
+    ),
+    Index("webhook_endpoint_owner_id_idx", "owner_id"),
+    Index(
+        "webhook_endpoint_owner_active_idx",
+        "owner_id",
+        "created_at",
+        postgresql_where=text("deleted_at IS NULL"),
+    ),
+)
+
+webhook_delivery = Table(
+    "webhook_delivery",
+    metadata,
+    Column("id", Uuid, primary_key=True, server_default=func.uuidv7()),
+    Column(
+        "endpoint_id",
+        Uuid,
+        ForeignKey("webhook_endpoint.id", ondelete="RESTRICT"),
+        nullable=False,
+    ),
+    Column("owner_id", Uuid, ForeignKey("app_user.id", ondelete="RESTRICT"), nullable=False),
+    Column("run_id", Uuid, ForeignKey("run.id", ondelete="SET NULL")),
+    Column("event_type", Text, nullable=False),
+    Column("payload_json", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("attempt_count", Integer, nullable=False, server_default="0"),
+    Column("next_attempt_at", DateTime(timezone=True)),
+    Column("last_http_status", Integer),
+    Column("last_error_code", Text),
+    Column("last_latency_ms", Integer),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("delivered_at", DateTime(timezone=True)),
+    CheckConstraint("status IN ('pending', 'delivered', 'failed', 'canceled')", name="status"),
+    CheckConstraint("attempt_count >= 0 AND attempt_count <= 5", name="attempt_count"),
+    Index("webhook_delivery_endpoint_created_idx", "endpoint_id", "created_at"),
+    Index("webhook_delivery_owner_id_idx", "owner_id"),
+    Index("webhook_delivery_run_id_idx", "run_id", postgresql_where=text("run_id IS NOT NULL")),
+    Index(
+        "webhook_delivery_pending_due_idx",
+        "next_attempt_at",
+        "created_at",
+        postgresql_where=text("status = 'pending'"),
+    ),
+)
