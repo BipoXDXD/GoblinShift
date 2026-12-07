@@ -139,6 +139,30 @@ const PT_BR_DATA = {
     openWorkbench: "Abrir a Bancada",
     // Completa o nome acessível do link sem repetir o título do cartão na tela.
     openWorkbenchOf: (recipe: string) => `da ${recipe}`,
+    tryRecipeSample: "Testar exemplo",
+    // Completa o nome acessível do link secundário de exemplo sem repetir o título do cartão na tela.
+    tryRecipeSampleOf: (recipe: string) => `de ${recipe}`,
+    quickStart: {
+      heading: "Como começar em 3 passos",
+      dismiss: "Ocultar guia",
+      steps: [
+        {
+          title: "Teste sem enviar nada",
+          description:
+            "Todas as receitas têm arquivo de exemplo pronto para experimentar em 1 clique.",
+        },
+        {
+          title: "Aplique ajustes prontos v3",
+          description:
+            "Use presets do sistema como AVIF Web, Grade 3×3 WebP ou Podcast MP3 mono sem configurar do zero.",
+        },
+        {
+          title: "Baixe ou reutilize",
+          description:
+            "Saídas privadas por 24 h, reuso zero-copy entre receitas, CLI gs e Webhooks HMAC.",
+        },
+      ],
+    },
     summaries: {
       "csv-janitor":
         "Limpa tabelas CSV: codificação, espaços, duplicatas, colunas, caixa e filtros, sem adivinhar o significado dos dados.",

@@ -121,6 +121,28 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     orChoose: "or choose a recipe",
     openWorkbench: "Open Workbench",
     openWorkbenchOf: (recipe) => `for ${recipe}`,
+    tryRecipeSample: "Try sample",
+    tryRecipeSampleOf: (recipe) => `for ${recipe}`,
+    quickStart: {
+      heading: "Get started in 3 steps",
+      dismiss: "Dismiss guide",
+      steps: [
+        {
+          title: "Try without uploading",
+          description: "Every recipe includes a built-in sample file you can test in one click.",
+        },
+        {
+          title: "Apply v3 quick presets",
+          description:
+            "Use built-in presets like Web AVIF, 3x3 WebP storyboard, or Mono MP3 podcast without starting from scratch.",
+        },
+        {
+          title: "Download or reuse",
+          description:
+            "Private outputs kept for 24 h, zero-copy reuse across recipes, gs CLI, and HMAC webhooks.",
+        },
+      ],
+    },
     summaries: {
       "csv-janitor":
         "Cleans CSV tables: encoding, whitespace, duplicates, columns, letter case, and filters, without guessing your data.",

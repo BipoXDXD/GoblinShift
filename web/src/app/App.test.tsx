@@ -105,10 +105,15 @@ describe("App", () => {
       ["ou escolha uma receita", "#receitas"],
       ["Usar a API com chave", "/acesso/guia-da-api"],
       ["Abrir a Bancada da CSV Janitor", "/bancada/csv-janitor"],
+      ["Testar exemplo de CSV Janitor", "/bancada/csv-janitor?exemplo=1"],
       ["Abrir a Bancada da Image Forge", "/bancada/image-forge"],
+      ["Testar exemplo de Image Forge", "/bancada/image-forge?exemplo=1"],
       ["Abrir a Bancada da Downloads Detox", "/bancada/downloads-detox"],
+      ["Testar exemplo de Downloads Detox", "/bancada/downloads-detox?exemplo=1"],
       ["Abrir a Bancada da PDF Press", "/bancada/pdf-press"],
+      ["Testar exemplo de PDF Press", "/bancada/pdf-press?exemplo=1"],
       ["Abrir a Bancada da Media Mill", "/bancada/media-mill"],
+      ["Testar exemplo de Media Mill", "/bancada/media-mill?exemplo=1"],
     ]);
   });
 
