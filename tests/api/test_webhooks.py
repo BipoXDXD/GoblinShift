@@ -16,7 +16,6 @@ from goblinshift.entrypoints.api.dependencies import current_time
 from goblinshift.identity import ExternalIdentity, resolve_login
 from goblinshift.identity.tables import audit_event
 from goblinshift.platform.db import unit_of_work
-from goblinshift.platform.settings import MissingSecretError
 from goblinshift.webhooks import ssrf as webhooks_ssrf
 from goblinshift.webhooks.store import WebhookEvent, create_endpoint
 from goblinshift.webhooks.tables import webhook_endpoint
@@ -587,10 +586,17 @@ def test_missing_encryption_key_responde_503_com_retry_after(
     sessions.sign_in(new_user(factory))
     webhook_id = _create_webhook(client)["id"]
 
-    def missing_key() -> bytes:
-        raise MissingSecretError("GS_WEBHOOK_SECRET_KEY_FILE é obrigatório em produção")
-
-    monkeypatch.setattr(app.state.settings, "webhook_encryption_key", missing_key)
+    monkeypatch.setattr(
+        app.state,
+        "settings",
+        app.state.settings.model_copy(
+            update={
+                "environment": "production",
+                "webhook_secret_key": None,
+                "webhook_secret_key_file": None,
+            }
+        ),
+    )
 
     for suffix, body in [("", VALID_BODY), (f"/{webhook_id}/rotate-secret", None)]:
         response = client.post(f"{WEBHOOKS}{suffix}", json=body)
