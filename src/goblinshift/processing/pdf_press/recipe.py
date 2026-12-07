@@ -32,6 +32,7 @@ from goblinshift.processing.pdf_press.limits import (
     RECIPE_ID,
     VERSION,
     VERSION_2,
+    VERSION_3,
     Limits,
 )
 from goblinshift.processing.pdf_press.page_map import (
@@ -55,7 +56,7 @@ from goblinshift.processing.recipe import (
     require_max_inputs,
 )
 
-__all__ = ["RECIPE_ID", "VERSION", "VERSION_2", "PdfPress"]
+__all__ = ["RECIPE_ID", "VERSION", "VERSION_2", "VERSION_3", "PdfPress"]
 
 NOT_SELECTED = ReportWarning("INPUT_NOT_SELECTED", "nenhuma página desta entrada foi selecionada")
 

@@ -1,4 +1,4 @@
-"""Plano dos documentos de saída (docs/GoblinShiftPlan.md, 1.5; ADR 035).
+"""Plano dos documentos de saída (docs/GoblinShiftPlan.md, 1.5; ADR 035 e ADR 077).
 
 Função pura: recebe os parâmetros e quantas páginas cada entrada tem e devolve, antes de escrever
 qualquer byte, que documentos sairão e de que páginas, na ordem. Página inexistente e tetos de
@@ -7,9 +7,9 @@ saída falham aqui, para a execução nunca publicar uma composição incompleta
 Cada documento é atribuído à entrada da sua primeira página (`source_position`): é a linhagem
 que o relatório e o manifesto registram, já que um PDF composto não pertence a uma entrada só.
 
-Os intervalos do `select` são expandidos aqui, porque só aqui a contagem de páginas de cada
-entrada é conhecida (ADR 070): `10-` vai da página 10 até a última. Cada página planejada leva a
-rotação que a gravação aplica: a global no `merge` e no `split`, a do intervalo no `select`.
+Os intervalos do `select` (e do `split_ranges` na v3) são expandidos aqui, porque só aqui a contagem
+de páginas de cada entrada é conhecida: `10-` vai da página 10 até a última. Cada página planejada
+leva a rotação que a gravação aplica: a global no `merge` e no `split`, a do intervalo no `select`.
 """
 
 import math
@@ -19,7 +19,13 @@ from typing import assert_never
 
 from goblinshift.processing.names import safe_stem
 from goblinshift.processing.pdf_press.limits import Limits
-from goblinshift.processing.pdf_press.params import NO_ROTATION, Operation, PageRange, Params
+from goblinshift.processing.pdf_press.params import (
+    NO_ROTATION,
+    Operation,
+    PageRange,
+    Params,
+    SplitRange,
+)
 from goblinshift.processing.recipe import FailureCode, InputContractError, RecipeFailure
 
 MERGED_NAME = "merged.pdf"
@@ -63,7 +69,10 @@ def plan_documents(
         case Operation.MERGE:
             plan: tuple[PlannedDocument, ...] = (_merged(inputs, params.rotation),)
         case Operation.SPLIT:
-            plan = tuple(_split(inputs, params.pages_per_document, params.rotation))
+            if params.split_ranges is not None:
+                plan = tuple(_split_ranges(inputs, params.split_ranges, params.rotation))
+            else:
+                plan = tuple(_split(inputs, params.pages_per_document, params.rotation))
         case Operation.SELECT:
             plan = (_selection(params.select or (), inputs),)
         case unreachable:
@@ -93,11 +102,39 @@ def _split(
             yield PlannedDocument(_part_name(stem, first, last), entry.position, pages)
 
 
-def _part_name(stem: str, first: int, last: int) -> str:
+def _split_ranges(
+    inputs: Sequence[InputDocument], ranges: Sequence[SplitRange], rotation: int
+) -> Iterator[PlannedDocument]:
+    for entry in inputs:
+        stem = safe_stem(entry.original_name, STEM_FALLBACK)
+        for idx, split_range in enumerate(ranges, start=1):
+            last, pages = _expand_entry_range(
+                entry,
+                split_range.first_page,
+                split_range.last_page,
+                rotation,
+                "o intervalo",
+            )
+            yield PlannedDocument(
+                _range_part_name(stem, idx, split_range.first_page, last),
+                entry.position,
+                pages,
+            )
+
+
+def _pages_label(first: int, last: int) -> str:
     pages = f"p{first:0{PAGE_DIGITS}}"
     if last != first:
         pages += f"-{last:0{PAGE_DIGITS}}"
-    return f"{stem}-{pages}{PDF_EXTENSION}"
+    return pages
+
+
+def _part_name(stem: str, first: int, last: int) -> str:
+    return f"{stem}-{_pages_label(first, last)}{PDF_EXTENSION}"
+
+
+def _range_part_name(stem: str, idx: int, first: int, last: int) -> str:
+    return f"{stem}-r{idx:0{PAGE_DIGITS}}-{_pages_label(first, last)}{PDF_EXTENSION}"
 
 
 def _selection(selection: Sequence[PageRange], inputs: Sequence[InputDocument]) -> PlannedDocument:
@@ -112,22 +149,37 @@ def _inputs_by_upload(inputs: Sequence[InputDocument]) -> dict[str, InputDocumen
     return {entry.upload_id: entry for entry in inputs if entry.upload_id is not None}
 
 
-def _source_pages(choice: PageRange, by_upload: dict[str, InputDocument]) -> Iterator[SourcePage]:
+def _source_pages(choice: PageRange, by_upload: dict[str, InputDocument]) -> tuple[SourcePage, ...]:
     """As páginas do intervalo, na ordem; o fim aberto é a última página da entrada."""
     entry = by_upload.get(choice.upload_id)
     if entry is None:
         raise InputContractError("select cita um upload que não está entre as entradas")
-    last = entry.page_count if choice.last_page is None else choice.last_page
+    _, pages = _expand_entry_range(
+        entry, choice.first_page, choice.last_page, choice.rotation, "a seleção"
+    )
+    return pages
+
+
+def _expand_entry_range(
+    entry: InputDocument,
+    first_page: int,
+    last_page: int | None,
+    rotation: int,
+    subject: str,
+) -> tuple[int, tuple[SourcePage, ...]]:
+    last = entry.page_count if last_page is None else last_page
     # Cita a primeira página quando ela já passa do fim; senão, o fim explícito.
-    missing = choice.first_page if choice.first_page > entry.page_count else last
+    missing = first_page if first_page > entry.page_count else last
     if missing > entry.page_count:
         raise RecipeFailure(
             FailureCode.PDF_PAGE_NOT_FOUND,
             f"a entrada {entry.position + 1} tem {entry.page_count} páginas; "
-            f"a seleção pede a página {missing}",
+            f"{subject} pede a página {missing}",
         )
-    for number in range(choice.first_page, last + 1):
-        yield SourcePage(entry.position, number, choice.rotation)
+    pages = tuple(
+        SourcePage(entry.position, number, rotation) for number in range(first_page, last + 1)
+    )
+    return last, pages
 
 
 def _require_within_limits(plan: Sequence[PlannedDocument], limits: Limits) -> None:

@@ -18,7 +18,18 @@ from goblinshift.processing.image_forge.params_v2 import (
     ParamsV2,
     params_v2_from_mapping,
 )
-from goblinshift.processing.image_forge.version import RECIPE_ID, VERSION, VERSION_1, VERSION_2
+from goblinshift.processing.image_forge.params_v3 import (
+    OutputFormatV3,
+    ParamsV3,
+    params_v3_from_mapping,
+)
+from goblinshift.processing.image_forge.version import (
+    RECIPE_ID,
+    VERSION,
+    VERSION_1,
+    VERSION_2,
+    VERSION_3,
+)
 
 __all__ = [
     "MAX_INPUTS",
@@ -26,13 +37,17 @@ __all__ = [
     "VERSION",
     "VERSION_1",
     "VERSION_2",
+    "VERSION_3",
     "HexColor",
     "InvalidParametersError",
     "Limits",
     "OutputFormat",
     "OutputFormatV2",
+    "OutputFormatV3",
     "Params",
     "ParamsV2",
+    "ParamsV3",
     "params_from_mapping",
     "params_v2_from_mapping",
+    "params_v3_from_mapping",
 ]

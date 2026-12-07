@@ -6,6 +6,7 @@ MIB = 1024 * 1024
 RECIPE_ID = "pdf-press"
 VERSION = 1
 VERSION_2 = 2
+VERSION_3 = 3
 MAX_INPUTS = 20
 # Somadas entre todas as entradas, contadas depois de abrir cada documento.
 MAX_INPUT_PAGES = 200
