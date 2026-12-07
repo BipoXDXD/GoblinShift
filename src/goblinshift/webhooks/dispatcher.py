@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from goblinshift.identity.tables import app_user
 from goblinshift.platform.db import unit_of_work
+from goblinshift.platform.telemetry import ServiceRole, WideEventKind
 from goblinshift.webhooks.crypto import decrypt_secret, sign_payload
 from goblinshift.webhooks.ssrf import (
     DEFAULT_CONNECT_TIMEOUT_S,
@@ -399,6 +400,9 @@ class WebhookDispatcher:
         duration_ms: int,
     ) -> None:
         attributes: dict[str, AttributeValue] = {
+            "main": True,
+            "event.kind": WideEventKind.WEBHOOK_DELIVERY.value,
+            "service.role": ServiceRole.MAINTENANCE.value,
             "webhook.event_type": event_type,
             "webhook.outcome": outcome.value,
             "webhook.attempt": attempt,

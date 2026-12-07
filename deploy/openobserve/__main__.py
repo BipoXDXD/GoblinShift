@@ -16,6 +16,7 @@ from pathlib import Path
 
 from openobserve.catalog import SLOS, DestinationKey, alerts
 from openobserve.client import Credentials, OpenObserve, OpenObserveError
+from openobserve.dashboards import dashboards
 from openobserve.provision import ProvisionError, provision
 from openobserve.report import SliReport
 from openobserve.settings import ProvisionSettings, SettingsError
@@ -55,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (
-        ("provision", "cria ou atualiza template, destinos e alertas (idempotente)"),
+        ("provision", "cria ou atualiza template, destinos, alertas e dashboards (idempotente)"),
         ("sli", f"SLI e orçamento de erro dos últimos {SLO_WINDOW_DAYS} dias"),
     ):
         command = commands.add_parser(name, help=help_text)
@@ -85,6 +86,7 @@ def _provision(api: OpenObserve, settings: ProvisionSettings, stream: str) -> No
             DestinationKey.HEARTBEAT: settings.heartbeat_url,
         },
         prefix=PRODUCTION_PREFIX,
+        dashboards=dashboards(stream=stream, prefix=PRODUCTION_PREFIX),
         log=print,
     )
 

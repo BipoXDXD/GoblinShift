@@ -15,6 +15,7 @@ fatias curtas para vê-la.
 """
 
 import logging
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -160,6 +161,7 @@ def serve(settings: Settings, runner: Runner, shutdown: ShutdownFlag) -> None:
                 ),
             )
             dispatcher = _build_webhook_dispatcher(factory, settings, tracer)
+            webhook_monitor = WebhookDispatchMonitor()
             logger.info("manutenção pronta")
             cycles: tuple[Cycle, ...] = (
                 # A parada é conferida entre os passos, e a volta inteira não caberia na carência
@@ -171,12 +173,13 @@ def serve(settings: Settings, runner: Runner, shutdown: ShutdownFlag) -> None:
                 # o PostgreSQL reverte quando a conexão cai, e o passo se repete no ciclo seguinte.
                 ("execuções", partial(maintenance.run_cycle, should_stop=shutdown.is_set)),
                 ("contas", account_jobs.run_cycle),
+                ("webhooks", partial(webhooks_cycle, factory, webhook_monitor)),
                 *executor_image_cycles(settings, runner),
             )
             trend = BacklogTrend()
             while not shutdown.is_set():
                 run_cycles(tracer, cycles, should_stop=shutdown.is_set, trend=trend)
-                _dispatch_until_next_cycle(shutdown, settings, dispatcher)
+                _dispatch_until_next_cycle(shutdown, settings, dispatcher, monitor=webhook_monitor)
             logger.info("parada pedida", extra={"fields": {"signal": shutdown.signum}})
         finally:
             engine.dispose()
@@ -650,11 +653,52 @@ def _build_webhook_dispatcher(
     )
 
 
+class WebhookDispatchMonitor:
+    """Contabiliza falhas do sub-tick de despacho de webhooks entre voltas da manutenção."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._failures = 0
+
+    def record_failure(self) -> None:
+        with self._lock:
+            self._failures += 1
+
+    def drain_failures(self) -> int:
+        with self._lock:
+            failures = self._failures
+            self._failures = 0
+            return failures
+
+
+def webhooks_cycle(
+    factory: sessionmaker[Session],
+    monitor: WebhookDispatchMonitor,
+    *,
+    clock: _Clock = lambda: datetime.now(UTC),
+) -> dict[str, int]:
+    """Lê o backlog pendente/atrasado de webhooks em transação curta e drena falhas do despacho."""
+    with unit_of_work(factory) as session:
+        pending, overdue = webhooks_store.count_delivery_backlog(session, clock())
+    dispatch_failed = monitor.drain_failures()
+    if overdue > 0:
+        logger.warning(
+            "fila de webhooks atrasada",
+            extra={"fields": {"alert": "webhooks_overdue", "events": overdue}},
+        )
+    return {
+        "webhooks_pending": pending,
+        "webhooks_overdue": overdue,
+        "webhooks_dispatch_failed": dispatch_failed,
+    }
+
+
 def _dispatch_until_next_cycle(
     shutdown: ShutdownFlag,
     settings: Settings,
     dispatcher: WebhookDispatcher | None,
     *,
+    monitor: WebhookDispatchMonitor | None = None,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> None:
     """Entre voltas de manutenção (30 s), despacha webhooks em sub-ciclos curtos (2 s)."""
@@ -668,13 +712,20 @@ def _dispatch_until_next_cycle(
             return
         if shutdown.wait(min(remaining, settings.webhook_dispatch_interval_s)):
             return
-        _safe_dispatch_tick(dispatcher, should_stop=shutdown.is_set)
+        _safe_dispatch_tick(dispatcher, should_stop=shutdown.is_set, monitor=monitor)
 
 
-def _safe_dispatch_tick(dispatcher: WebhookDispatcher, *, should_stop: Callable[[], bool]) -> None:
+def _safe_dispatch_tick(
+    dispatcher: WebhookDispatcher,
+    *,
+    should_stop: Callable[[], bool],
+    monitor: WebhookDispatchMonitor | None = None,
+) -> None:
     try:
         dispatcher.dispatch_due(should_stop=should_stop)
     except Exception as error:
+        if monitor is not None:
+            monitor.record_failure()
         logger.warning("despacho de webhooks falhou", extra={"fields": exception_fields(error)})
 
 

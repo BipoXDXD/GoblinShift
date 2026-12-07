@@ -194,6 +194,7 @@ class WideEventKind(StrEnum):
     RUN_FINISHED = "run_finished"
     MAINTENANCE_CYCLE = "maintenance_cycle"
     CLIENT_OBSERVATION = "client_observation"
+    WEBHOOK_DELIVERY = "webhook_delivery"
 
 
 class RequestOutcome(StrEnum):

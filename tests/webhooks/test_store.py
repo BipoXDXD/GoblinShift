@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import Engine, event, func, insert, select
+from sqlalchemy import Engine, event, func, insert, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from goblinshift.identity import UnknownAccountError, request_account_deletion
@@ -16,6 +16,7 @@ from goblinshift.webhooks.store import (
     MAX_ACTIVE_ENDPOINTS,
     MAX_STORED_ENDPOINTS,
     TEST_EVENT,
+    WEBHOOK_OVERDUE_AFTER,
     WEBHOOK_RETENTION,
     ActiveWebhookLimitError,
     StoredWebhookLimitError,
@@ -26,6 +27,7 @@ from goblinshift.webhooks.store import (
     WebhookNotFoundError,
     WebhookUpdateEmptyError,
     cancel_pending_for_owner,
+    count_delivery_backlog,
     create_endpoint,
     enqueue_test_delivery,
     list_deliveries,
@@ -474,3 +476,70 @@ def test_cancel_pending_purge_expired_e_purge_owner_batch(
         assert purge_owner_batch(session, owner, limit=10) == 2
         assert owner_has_webhooks(session, owner) is False
         assert owner_has_webhooks(session, other) is True
+
+
+def test_count_delivery_backlog_conta_pendentes_e_atrasadas_acima_de_5_min(
+    factory: sessionmaker[Session],
+) -> None:
+    assert timedelta(minutes=5) == WEBHOOK_OVERDUE_AFTER
+
+    with factory() as session:
+        assert count_delivery_backlog(session, NOW) == (0, 0)
+
+    owner = new_user(factory)
+    with unit_of_work(factory) as session:
+        ep_id = create_endpoint(
+            session,
+            owner_id=owner,
+            url="https://hooks.example.com/backlog",
+            events=[WebhookEvent.RUN_SUCCEEDED],
+            encryption_key=KEY,
+            now=NOW,
+        ).endpoint.id
+        d_overdue_old = enqueue_test_delivery(session, owner_id=owner, webhook_id=ep_id, now=NOW).id
+        d_overdue_exact = enqueue_test_delivery(
+            session, owner_id=owner, webhook_id=ep_id, now=NOW
+        ).id
+        d_pending_recent = enqueue_test_delivery(
+            session, owner_id=owner, webhook_id=ep_id, now=NOW
+        ).id
+        d_pending_future = enqueue_test_delivery(
+            session, owner_id=owner, webhook_id=ep_id, now=NOW
+        ).id
+        d_delivered = enqueue_test_delivery(session, owner_id=owner, webhook_id=ep_id, now=NOW).id
+        d_failed = enqueue_test_delivery(session, owner_id=owner, webhook_id=ep_id, now=NOW).id
+        d_canceled = enqueue_test_delivery(session, owner_id=owner, webhook_id=ep_id, now=NOW).id
+
+        session.execute(
+            update(webhook_delivery)
+            .where(webhook_delivery.c.id == d_overdue_old)
+            .values(next_attempt_at=NOW - WEBHOOK_OVERDUE_AFTER - timedelta(seconds=1))
+        )
+        session.execute(
+            update(webhook_delivery)
+            .where(webhook_delivery.c.id == d_overdue_exact)
+            .values(next_attempt_at=NOW - WEBHOOK_OVERDUE_AFTER)
+        )
+        session.execute(
+            update(webhook_delivery)
+            .where(webhook_delivery.c.id == d_pending_recent)
+            .values(next_attempt_at=NOW - WEBHOOK_OVERDUE_AFTER + timedelta(seconds=1))
+        )
+        session.execute(
+            update(webhook_delivery)
+            .where(webhook_delivery.c.id == d_pending_future)
+            .values(next_attempt_at=NOW + timedelta(minutes=10))
+        )
+        for delivery_id, status in (
+            (d_delivered, WebhookDeliveryStatus.DELIVERED),
+            (d_failed, WebhookDeliveryStatus.FAILED),
+            (d_canceled, WebhookDeliveryStatus.CANCELED),
+        ):
+            session.execute(
+                update(webhook_delivery)
+                .where(webhook_delivery.c.id == delivery_id)
+                .values(status=status, next_attempt_at=NOW - timedelta(hours=1))
+            )
+
+    with factory() as session:
+        assert count_delivery_backlog(session, NOW) == (4, 2)

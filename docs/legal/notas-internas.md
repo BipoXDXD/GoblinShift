@@ -193,7 +193,9 @@ Depende do dono, fora do repositório:
    incorporar as cláusulas-padrão da ANPD onde houver.
 4. Conferir os canais de denúncia da Polícia Federal e da SaferNet indicados no roteiro.
 5. Testar os três endereços de e-mail, envio e resposta.
-6. Acrescentar rotação de logs ao `proxy` do gateway, numa janela própria, e ajustar o item 5 do Aviso.
+6. Rotação de logs do `proxy` do gateway (resolvida em 2026-12-07): `deploy/coolify/gateway.json`
+   agora configura rotação `json-file` (`10m × 3`, teto de `30 MiB`), alinhada ao item 5 do
+   Aviso de Privacidade.
 
 ### Riscos residuais
 
@@ -217,9 +219,9 @@ Recomendam revisão por advogado(a) se o serviço crescer ou passar a ter fins e
   ampliou a responsabilidade dos provedores; os arquivos são privados, mas o alcance não foi medido.
 - **Restauração.** Uma exclusão feita depois da cópia pode voltar até que a pessoa repita o
   pedido, e ela só saberá pelo aviso no site.
-- **Log do proxy de borda.** `deploy/coolify/gateway.json` não define rotação para o serviço
-  `proxy`, e o Aviso declara isso. O serviço é compartilhado com outro site, então a rotação fica
-  para uma janela do dono.
+- **Log do proxy de borda.** `deploy/coolify/gateway.json` agora configura rotação `json-file`
+  (`10m × 3`, teto de `30 MiB`) para o serviço `proxy`, alinhada ao item 5 do Aviso de Privacidade
+  (`tests/test_gateway_config.py`).
 - **Citações.** Conferidos no Planalto ou na ANPD em 2026-11-05: LGPD (arts. 7º, 9º, 13, 16, 18, 19
   e 33), Marco Civil (arts. 5º, 13 e 15), ECA (art. 241-B), Resolução nº 2/2022 e Lei nº 15.211/2025.
   Não conferidos: CDC, Código Civil, Resolução nº 19/2024 e a jurisprudência citada. O art. 241-B

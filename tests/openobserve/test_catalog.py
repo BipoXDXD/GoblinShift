@@ -55,6 +55,7 @@ LOG_EVENT_ALERTS = {
     "run_without_reservation": "gs-causa-sem-reserva",
     "storage_unreachable": "gs-causa-storage-sem-sentinela",
     "upload_without_reservation": "gs-causa-sem-reserva",
+    "webhooks_overdue": "gs-causa-webhooks-atrasados",
 }
 # Evento que a causa lê pela contagem do `maintenance.cycle`, não por `alert_<evento>`. Só cabe a
 # quem é emitido dentro da manutenção: fora dela, a contagem do ciclo não enxerga o evento.
@@ -70,6 +71,7 @@ CYCLE_COUNTERS = {
     "purge_governor": "maintenance_purge_limit_reached",
     "retention_backlog_growing": "maintenance_retention_backlog_growing",
     "storage_unreachable": "maintenance_missing_sweep_skipped",
+    "webhooks_overdue": "maintenance_webhooks_overdue",
 }
 MAINTENANCE_MODULES = {"entrypoints/maintenance.py", "runs/maintenance.py"}
 
@@ -140,9 +142,12 @@ def test_catalogo_tem_queima_por_slo_e_nivel_causas_e_heartbeat() -> None:
         "gs-causa-api-saturada",
         "gs-causa-borda-sem-ip-real",
         "gs-causa-borda-limitando",
+        "gs-causa-webhooks-atrasados",
+        "gs-causa-webhooks-falhando",
+        "gs-causa-webhooks-ssrf-bloqueado",
         "gs-heartbeat",
     }
-    assert len(names) == 37
+    assert len(names) == 40
 
 
 def test_queima_urgente_vai_ao_destino_urgente_e_aviso_ao_de_aviso() -> None:
@@ -230,6 +235,7 @@ def test_alertas_da_manutencao_leem_o_span_do_ciclo_no_stream_de_traces() -> Non
         "gs-causa-imagem-executor-ausente",
         "gs-causa-sonda-imagem-falhou",
         "gs-causa-manutencao-sem-ciclo",
+        "gs-causa-webhooks-atrasados",
     }
     chosen = [a for a in alerts(stream="s", prefix=PREFIX) if a.name in names]
 
@@ -345,8 +351,52 @@ def test_falha_da_limpeza_de_temporarios_e_lida_por_um_alerta() -> None:
 def test_contadores_lidos_pelas_causas_sao_declarados() -> None:
     # Coluna fora de CAUSE_COLUMNS não existe no stream quando o provisionamento valida a consulta.
     for alert in alerts(stream="s", prefix=PREFIX):
-        for column in re.findall(r"\b(?:maintenance|alert|api)_\w+", alert.sql):
+        for column in re.findall(r"\b(?:maintenance|alert|api|webhook)_\w+", alert.sql):
             assert column in CAUSE_COLUMNS, f"{alert.name}: {column}"
+
+
+def test_causas_de_webhooks_no_catalogo_e_colunas_declaradas() -> None:
+    expected_columns = {
+        "maintenance_webhooks_pending",
+        "maintenance_webhooks_overdue",
+        "maintenance_webhooks_dispatch_failed",
+        "webhook_outcome",
+        "webhook_error_code",
+        "webhook_event_type",
+        "webhook_duration_ms",
+    }
+    assert expected_columns <= set(CAUSE_COLUMNS)
+
+    by_name = {alert.name: alert for alert in alerts(stream="s", prefix=PREFIX)}
+    atrasados = by_name["gs-causa-webhooks-atrasados"]
+    assert atrasados.destination is DestinationKey.WARNING
+    assert (atrasados.period_minutes, atrasados.frequency_minutes, atrasados.silence_minutes) == (
+        10,
+        5,
+        180,
+    )
+    assert "maintenance_webhooks_overdue" in atrasados.sql
+    assert "maintenance_webhooks_dispatch_failed" in atrasados.sql
+    assert "HAVING count(*) >= 3" in atrasados.sql
+
+    falhando = by_name["gs-causa-webhooks-falhando"]
+    assert falhando.destination is DestinationKey.WARNING
+    assert (falhando.period_minutes, falhando.frequency_minutes, falhando.silence_minutes) == (
+        15,
+        5,
+        180,
+    )
+    assert "operation_name = 'webhook.delivery'" in falhando.sql
+    assert "webhook_outcome = 'failed'" in falhando.sql
+    assert "ssrf_blocked" in falhando.sql
+    assert "HAVING count(*) >= 5" in falhando.sql
+
+    ssrf = by_name["gs-causa-webhooks-ssrf-bloqueado"]
+    assert ssrf.destination is DestinationKey.WARNING
+    assert (ssrf.period_minutes, ssrf.frequency_minutes, ssrf.silence_minutes) == (15, 5, 180)
+    assert "operation_name = 'webhook.delivery'" in ssrf.sql
+    assert "webhook_error_code = 'ssrf_blocked'" in ssrf.sql
+    assert "HAVING count(*) >= 3" in ssrf.sql
 
 
 def modules_emitting_log_events() -> dict[str, set[str]]:
@@ -555,6 +605,9 @@ def test_provision_semeia_stream_de_logs_antes_de_validar_consultas() -> None:
             return True
 
         def alerts_named(self, _prefix: str) -> dict[str, str]:
+            return {}
+
+        def dashboards_named(self, _prefix: str) -> dict[str, str]:
             return {}
 
         def create_alert(self, _payload: dict[str, Any]) -> None:
