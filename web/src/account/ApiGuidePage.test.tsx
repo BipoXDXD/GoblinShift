@@ -148,6 +148,7 @@ describe("Guia da API", () => {
       name: "Exemplo de verificação em Node.js",
     });
     expect(nodeRegion).toHaveAttribute("tabindex", "0");
+    expect(nodeRegion.textContent).toContain("Number.isFinite(ts)");
     expect(nodeRegion.textContent).toContain("timingSafeEqual");
 
     expect(

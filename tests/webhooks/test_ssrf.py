@@ -1,5 +1,6 @@
 """Testes da política anti-SSRF, validação de URL e IP pinning com TLS SNI."""
 
+import contextlib
 import datetime as dt
 import ipaddress
 import socket
@@ -34,6 +35,7 @@ from goblinshift.webhooks.ssrf import (
         ("HTTPS://Hooks.Example.COM:443/v1/hook?x=1", "https://hooks.example.com/v1/hook?x=1"),
         ("https://a.co/h", "https://a.co/h"),
         ("https://sub.domain.example.org/", "https://sub.domain.example.org/"),
+        ("https://bücher.example/hook", "https://xn--bcher-kva.example/hook"),
     ],
 )
 def test_validate_webhook_url_aceitas(raw_url: str, expected: str) -> None:
@@ -75,6 +77,14 @@ def test_validate_webhook_url_aceitas(raw_url: str, expected: str) -> None:
         "https://hooks.example.com/events with space",
         "https://hooks.example.com/\n",
         "https://hooks.example.com/" + ("a" * 500),
+        "https://１２７.０.０.１/hook",  # noqa: RUF001 - literal fullwidth testado contra bypass IDNA
+        "https://127。0。0。1/hook",
+        "https://127。0。0。1。/hook",
+        "https://８.８.８.８/hook",  # noqa: RUF001 - literal fullwidth testado contra bypass IDNA
+        "https://example.com\\path/hook",
+        "https://evil.com%40example.com/hook",
+        "https://-bad.example.com/hook",
+        "https://bad-.example.com/hook",
     ],
 )
 def test_validate_webhook_url_recusadas(raw_url: str) -> None:
@@ -278,6 +288,27 @@ def _write_test_cert(tmp_path: Path, hostname: str) -> tuple[Path, Path]:
     return cert_path, key_path
 
 
+def _read_http_request(tls_conn: ssl.SSLSocket) -> bytes:
+    buf = bytearray()
+    while b"\r\n\r\n" not in buf:
+        chunk = tls_conn.recv(8192)
+        if not chunk:
+            return bytes(buf)
+        buf.extend(chunk)
+    header_end = buf.index(b"\r\n\r\n") + 4
+    content_length = 0
+    for line in bytes(buf[:header_end]).split(b"\r\n"):
+        if line.lower().startswith(b"content-length:"):
+            content_length = int(line.split(b":", 1)[1].strip())
+            break
+    while len(buf) < header_end + content_length:
+        chunk = tls_conn.recv(8192)
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 def test_post_pinned_ip_tls_real_preserva_sni_host_redirect_e_teto(tmp_path: Path) -> None:
     hostname = "hooks.example.test"
     cert_path, key_path = _write_test_cert(tmp_path, hostname)
@@ -309,7 +340,7 @@ def test_post_pinned_ip_tls_real_preserva_sni_host_redirect_e_teto(tmp_path: Pat
             except OSError:
                 break
             with conn, server_ctx.wrap_socket(conn, server_side=True) as tls_conn:
-                raw = tls_conn.recv(8192)
+                raw = _read_http_request(tls_conn)
                 seen_requests.append(raw)
                 if b"POST /redirect " in raw:
                     tls_conn.sendall(
@@ -326,6 +357,8 @@ def test_post_pinned_ip_tls_real_preserva_sni_host_redirect_e_teto(tmp_path: Pat
                         f"Connection: close\r\n\r\n"
                     ).encode("ascii")
                     tls_conn.sendall(headers + body)
+                with contextlib.suppress(OSError):
+                    tls_conn.shutdown(socket.SHUT_WR)
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()

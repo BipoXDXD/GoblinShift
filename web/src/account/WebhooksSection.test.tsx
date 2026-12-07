@@ -359,13 +359,29 @@ describe("Acesso: Webhooks", () => {
     // Pausar
     await user.click(
       within(list).getByRole("button", {
-        name: "Pausar do webhook https://hooks.example.com/goblinshift",
+        name: "Pausar o webhook https://hooks.example.com/goblinshift",
       }),
     );
     expect(await within(list).findByText("Pausado")).toBeVisible();
     expect(within(section).getByRole("status")).toHaveTextContent(
       "Webhook https://hooks.example.com/goblinshift pausado.",
     );
+
+    // Pausado: Enviar teste fica aria-disabled e não dispara requisição
+    const testBtn = within(list).getByRole("button", {
+      name: "Enviar teste para o webhook https://hooks.example.com/goblinshift",
+    });
+    expect(testBtn).toHaveAttribute("aria-disabled", "true");
+    await user.click(testBtn);
+    expect(sent(api.requests, `POST /api/v1/webhooks/${WEBHOOK_ID}/test`)).toEqual([]);
+
+    // Reativar antes de enviar teste
+    await user.click(
+      within(list).getByRole("button", {
+        name: "Reativar o webhook https://hooks.example.com/goblinshift",
+      }),
+    );
+    expect(await within(list).findByText("Ativo")).toBeVisible();
 
     // Editar eventos
     await user.click(
@@ -385,7 +401,7 @@ describe("Acesso: Webhooks", () => {
     // Enviar teste
     await user.click(
       within(list).getByRole("button", {
-        name: "Enviar teste do webhook https://hooks.example.com/goblinshift",
+        name: "Enviar teste para o webhook https://hooks.example.com/goblinshift",
       }),
     );
     expect(within(section).getByRole("status")).toHaveTextContent(
@@ -412,13 +428,29 @@ describe("Acesso: Webhooks", () => {
 
     await user.click(
       within(list).getByRole("button", {
-        name: "Atualizar do webhook https://hooks.example.com/goblinshift",
+        name: "Atualizar entregas do webhook https://hooks.example.com/goblinshift",
       }),
     );
     expect(
       sent(api.requests, `GET /api/v1/webhooks/${WEBHOOK_ID}/deliveries`).length,
     ).toBeGreaterThanOrEqual(2);
     expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("mostra orientação específica em STATE_CONFLICT ao enviar teste", async () => {
+    const conflictTestView = setup({
+      "GET /api/v1/webhooks": () => jsonResponse({ data: [webhookBody()] }),
+      [`POST /api/v1/webhooks/${WEBHOOK_ID}/test`]: () => problemResponse(409, "STATE_CONFLICT"),
+    });
+    const section = await webhooksSection();
+    await conflictTestView.user.click(
+      await within(section).findByRole("button", {
+        name: "Enviar teste para o webhook https://hooks.example.com/goblinshift",
+      }),
+    );
+    expect(await within(section).findByRole("alert")).toHaveTextContent(
+      TEXT.account.webhooks.testRequiresActive,
+    );
   });
 
   it("rotaciona segredo com ConfirmDialog, revela novo segredo com foco no título e sem cache", async () => {
@@ -496,7 +528,7 @@ describe("Acesso: Webhooks", () => {
 
     const section = await webhooksSection();
     const deleteBtn = await within(section).findByRole("button", {
-      name: "Excluir do webhook https://hooks.example.com/goblinshift",
+      name: "Excluir o webhook https://hooks.example.com/goblinshift",
     });
 
     // Cancelar mantém o item e devolve o foco ao botão Excluir.
@@ -526,7 +558,7 @@ describe("Acesso: Webhooks", () => {
     });
     const section = await webhooksSection();
     const btn = await within(section).findByRole("button", {
-      name: "Excluir do webhook https://hooks.example.com/goblinshift",
+      name: "Excluir o webhook https://hooks.example.com/goblinshift",
     });
     await errView.user.click(btn);
     await errView.user.click(screen.getByRole("button", { name: "Excluir webhook" }));
@@ -548,7 +580,7 @@ describe("Acesso: Webhooks", () => {
     });
     const section = await webhooksSection();
     const btn = await within(section).findByRole("button", {
-      name: "Excluir do webhook https://hooks.example.com/goblinshift",
+      name: "Excluir o webhook https://hooks.example.com/goblinshift",
     });
     await forceView.user.click(btn);
     const dialog = screen.getByRole("dialog", {

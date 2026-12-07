@@ -319,3 +319,18 @@ export function withoutNewWebhookChoices(search: URLSearchParams): URLSearchPara
   next.delete(WEBHOOK_EVENT_PARAM);
   return next;
 }
+
+/** Devolve um novo conjunto de eventos com `webhookEvent` incluído ou removido. */
+export function toggleWebhookEvent(
+  current: ReadonlySet<WebhookEvent>,
+  webhookEvent: WebhookEvent,
+  checked: boolean,
+): ReadonlySet<WebhookEvent> {
+  const next = new Set(current);
+  if (checked) {
+    next.add(webhookEvent);
+  } else {
+    next.delete(webhookEvent);
+  }
+  return next;
+}

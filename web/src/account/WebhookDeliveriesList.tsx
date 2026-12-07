@@ -72,7 +72,7 @@ export function WebhookDeliveriesList({
         >
           <RefreshCw aria-hidden="true" className="size-4" />
           {deliveries.isFetching ? T.reloadingDeliveries : T.reloadDeliveries}{" "}
-          <span className="sr-only">{T.ofEndpoint(webhookUrl)}</span>
+          <span className="sr-only">{T.deliveriesOfEndpoint(webhookUrl)}</span>
         </Button>
       </div>
       <DeliveriesBody

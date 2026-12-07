@@ -15,6 +15,7 @@ import {
   createWebhook,
   newWebhookChoicesToSearch,
   parseNewWebhook,
+  toggleWebhookEvent,
   WEBHOOK_EVENTS,
   WEBHOOK_URL_LIMITS,
   WEBHOOKS_QUERY_KEY,
@@ -112,15 +113,7 @@ export function NewWebhookForm({
   };
 
   const toggleEvent = (webhookEvent: WebhookEvent, checked: boolean): void => {
-    setEvents((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(webhookEvent);
-      } else {
-        next.delete(webhookEvent);
-      }
-      return next;
-    });
+    setEvents((current) => toggleWebhookEvent(current, webhookEvent, checked));
   };
 
   const issues: FormIssue[] = [

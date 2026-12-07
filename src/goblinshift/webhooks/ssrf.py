@@ -1,6 +1,7 @@
 """Política anti-SSRF e entrega HTTPS com IP pinning e preservação de SNI (ADR 076)."""
 
 import ipaddress
+import re
 import socket
 import ssl
 import time
@@ -24,6 +25,7 @@ _BLOCKED_HOST_SUFFIXES = (
     ".arpa",
     ".localdomain",
 )
+_LDH_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 # Faixas não públicas que precisam ficar bloqueadas mesmo se alguma flag da stdlib variar.
 _BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
@@ -123,18 +125,25 @@ def validate_webhook_url(raw_url: str) -> str:
         raise WebhookUrlError("invalid_webhook_url_port")
 
     stripped_host = raw_host.rstrip(".").lower()
-    if not stripped_host or _is_ip_literal(stripped_host):
-        raise WebhookUrlError("webhook_url_ip_literal_forbidden")
+    if not stripped_host:
+        raise WebhookUrlError("invalid_webhook_url_host")
 
     try:
-        ascii_host = stripped_host.encode("idna").decode("ascii")
+        ascii_host = stripped_host.encode("idna").decode("ascii").rstrip(".").lower()
     except UnicodeError as error:
         raise WebhookUrlError("invalid_webhook_url_host") from error
 
-    if "." not in ascii_host or any(not label for label in ascii_host.split(".")):
-        raise WebhookUrlError("webhook_url_public_domain_required")
+    if not ascii_host or _is_ip_literal(ascii_host):
+        raise WebhookUrlError("webhook_url_ip_literal_forbidden")
+
     if ascii_host == "localhost" or ascii_host.endswith(_BLOCKED_HOST_SUFFIXES):
         raise WebhookUrlError("webhook_url_internal_host_forbidden")
+
+    labels = ascii_host.split(".")
+    if len(labels) < 2 or any(not label for label in labels):
+        raise WebhookUrlError("webhook_url_public_domain_required")
+    if any(not _LDH_LABEL_RE.fullmatch(label) for label in labels):
+        raise WebhookUrlError("invalid_webhook_url_host")
 
     normalized = urlunsplit(("https", ascii_host, parts.path, parts.query, ""))
     if len(normalized) < MIN_WEBHOOK_URL_LEN or len(normalized) > MAX_WEBHOOK_URL_LEN:

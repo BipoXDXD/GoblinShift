@@ -30,6 +30,7 @@ import {
   newWebhookChoicesFromSearch,
   rotateWebhookSecret,
   testWebhook,
+  toggleWebhookEvent,
   updateWebhook,
   WEBHOOK_EVENTS,
   webhookDeliveriesQueryKey,
@@ -216,7 +217,7 @@ export function WebhooksSection(): ReactElement {
             }
           }}
           onTest={(endpoint) => {
-            if (!testMutation.isPending) {
+            if (endpoint.enabled && !testMutation.isPending) {
               testMutation.mutate(endpoint);
             }
           }}
@@ -236,7 +237,13 @@ export function WebhooksSection(): ReactElement {
           }}
         />
 
-        {actionError !== null && <FailureNotice error={actionError} headingLevel={3} />}
+        {actionError !== null && (
+          <FailureNotice
+            error={actionError}
+            headingLevel={3}
+            messages={{ STATE_CONFLICT: T.testRequiresActive }}
+          />
+        )}
         <div className="break-words">
           <LiveRegion message={announcement} />
         </div>
@@ -412,15 +419,7 @@ function WebhookItem({
   };
 
   const toggleDraftEvent = (eventName: WebhookEvent, checked: boolean): void => {
-    setDraftEvents((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(eventName);
-      } else {
-        next.delete(eventName);
-      }
-      return next;
-    });
+    setDraftEvents((current) => toggleWebhookEvent(current, eventName, checked));
   };
 
   const saveEvents = (): void => {
@@ -438,104 +437,100 @@ function WebhookItem({
 
   return (
     <li className="flex flex-col gap-4 rounded-lg bg-surface-sunken p-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <EndpointStatusBadge enabled={endpoint.enabled} />
-            <span className="break-all font-mono text-sm font-semibold text-fg">
-              {endpoint.url}
-            </span>
-          </div>
-          <p className="text-sm text-fg-muted">
-            <span className="font-mono">{T.secretPrefix(endpoint.secret_prefix)}</span>
-            {" · "}
-            {T.createdAt(formatDateTime(endpoint.created_at))}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {endpoint.events.map((eventName) => (
-              <span
-                key={eventName}
-                className="rounded-full bg-surface px-3 py-1 font-mono text-xs font-semibold text-fg"
-              >
-                {eventName}
-              </span>
-            ))}
-          </div>
-        </div>
+      <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            aria-disabled={isToggling}
-            onClick={() => {
-              onToggleEnabled(endpoint);
-            }}
-          >
-            {isToggling
-              ? endpoint.enabled
-                ? T.pausing
-                : T.resuming
-              : endpoint.enabled
-                ? T.pause
-                : T.resume}{" "}
-            <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
-          </Button>
-          <Button
-            ref={editButtonRef}
-            type="button"
-            variant="secondary"
-            aria-expanded={editingEvents}
-            onClick={() => {
-              if (editingEvents) {
-                cancelEventsEditor();
-              } else {
-                openEventsEditor();
-              }
-            }}
-          >
-            {T.editEvents} <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            aria-disabled={isTesting}
-            onClick={() => {
-              onTest(endpoint);
-            }}
-          >
-            {isTesting ? T.testingPing : T.testPing}{" "}
-            <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="tertiary"
-            aria-expanded={deliveriesOpen}
-            onClick={() => {
-              setDeliveriesOpen((open) => !open);
-            }}
-          >
-            {deliveriesOpen ? T.hideDeliveries : T.deliveries}{" "}
-            <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="tertiary"
-            onClick={() => {
-              onRotateSecret(endpoint);
-            }}
-          >
-            {T.rotateSecret} <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="tertiary"
-            onClick={() => {
-              onDelete(endpoint);
-            }}
-          >
-            {T.remove} <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
-          </Button>
+          <EndpointStatusBadge enabled={endpoint.enabled} />
+          <span className="break-all font-mono text-sm font-semibold text-fg">{endpoint.url}</span>
         </div>
+        <p className="text-sm text-fg-muted">
+          <span className="font-mono">{T.secretPrefix(endpoint.secret_prefix)}</span>
+          {" · "}
+          {T.createdAt(formatDateTime(endpoint.created_at))}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {endpoint.events.map((eventName) => (
+            <span
+              key={eventName}
+              className="rounded-full bg-surface px-3 py-1 font-mono text-xs font-semibold text-fg"
+            >
+              {eventName}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-line-soft pt-3">
+        <Button
+          type="button"
+          variant="secondary"
+          aria-disabled={isToggling}
+          onClick={() => {
+            onToggleEnabled(endpoint);
+          }}
+        >
+          {isToggling
+            ? endpoint.enabled
+              ? T.pausing
+              : T.resuming
+            : endpoint.enabled
+              ? T.pause
+              : T.resume}{" "}
+          <span className="sr-only">{T.endpointTarget(endpoint.url)}</span>
+        </Button>
+        <Button
+          ref={editButtonRef}
+          type="button"
+          variant="secondary"
+          aria-expanded={editingEvents}
+          onClick={() => {
+            if (editingEvents) {
+              cancelEventsEditor();
+            } else {
+              openEventsEditor();
+            }
+          }}
+        >
+          {T.editEvents} <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          aria-disabled={!endpoint.enabled || isTesting}
+          onClick={() => {
+            onTest(endpoint);
+          }}
+        >
+          {isTesting ? T.testingPing : T.testPing}{" "}
+          <span className="sr-only">{T.toEndpoint(endpoint.url)}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="tertiary"
+          aria-expanded={deliveriesOpen}
+          onClick={() => {
+            setDeliveriesOpen((open) => !open);
+          }}
+        >
+          {deliveriesOpen ? T.hideDeliveries : T.deliveries}{" "}
+          <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="tertiary"
+          onClick={() => {
+            onRotateSecret(endpoint);
+          }}
+        >
+          {T.rotateSecret} <span className="sr-only">{T.ofEndpoint(endpoint.url)}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="tertiary"
+          onClick={() => {
+            onDelete(endpoint);
+          }}
+        >
+          {T.remove} <span className="sr-only">{T.endpointTarget(endpoint.url)}</span>
+        </Button>
       </div>
 
       {editingEvents && (

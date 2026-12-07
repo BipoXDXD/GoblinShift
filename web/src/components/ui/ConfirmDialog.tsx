@@ -107,7 +107,7 @@ export function ConfirmDialog({
       className="m-auto w-full max-w-md rounded-lg bg-surface-raised p-6 text-fg shadow-dialog"
     >
       <div className="flex flex-col gap-4">
-        <h2 id={titleId} className="font-display text-xl font-semibold">
+        <h2 id={titleId} className="break-words font-display text-xl font-semibold">
           {title}
         </h2>
         <div id={bodyId} className="flex flex-col gap-4 text-fg-muted">

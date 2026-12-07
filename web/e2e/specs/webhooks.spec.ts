@@ -61,7 +61,9 @@ test("jornada completa de webhook: criar, copiar segredo uma vez, ping de teste,
 
   // Enviar ping de teste e ver última entrega + painel de entregas
   await reloadedSection
-    .getByRole("button", { name: "Enviar teste do webhook https://hooks.example.com/goblinshift" })
+    .getByRole("button", {
+      name: "Enviar teste para o webhook https://hooks.example.com/goblinshift",
+    })
     .click();
   await expect(reloadedSection.getByText("HTTP 200").first()).toBeVisible();
   await expect(reloadedSection.getByText("48 ms").first()).toBeVisible();
@@ -78,11 +80,11 @@ test("jornada completa de webhook: criar, copiar segredo uma vez, ping de teste,
 
   // Pausar e reativar
   await reloadedSection
-    .getByRole("button", { name: "Pausar do webhook https://hooks.example.com/goblinshift" })
+    .getByRole("button", { name: "Pausar o webhook https://hooks.example.com/goblinshift" })
     .click();
   await expect(reloadedSection.getByText("Pausado", { exact: true })).toBeVisible();
   await reloadedSection
-    .getByRole("button", { name: "Reativar do webhook https://hooks.example.com/goblinshift" })
+    .getByRole("button", { name: "Reativar o webhook https://hooks.example.com/goblinshift" })
     .click();
   await expect(reloadedSection.getByText("Ativo", { exact: true })).toBeVisible();
 
@@ -108,7 +110,7 @@ test("jornada completa de webhook: criar, copiar segredo uma vez, ping de teste,
 
   // Excluir endpoint
   await reloadedSection
-    .getByRole("button", { name: "Excluir do webhook https://hooks.example.com/goblinshift" })
+    .getByRole("button", { name: "Excluir o webhook https://hooks.example.com/goblinshift" })
     .click();
   const deleteDialog = page.getByRole("dialog", {
     name: "Excluir o webhook https://hooks.example.com/goblinshift?",
@@ -139,7 +141,7 @@ for (const theme of THEMES) {
       .getByRole("button", { name: "Já copiei" })
       .click();
     await section
-      .getByRole("button", { name: "Enviar teste do webhook https://hooks.example.com/a11y" })
+      .getByRole("button", { name: "Enviar teste para o webhook https://hooks.example.com/a11y" })
       .click();
     await section
       .getByRole("button", { name: "Entregas do webhook https://hooks.example.com/a11y" })
@@ -176,7 +178,7 @@ for (const theme of THEMES) {
       .click();
     await section
       .getByRole("button", {
-        name: "Enviar teste do webhook https://hooks.example.com/very/long/webhook/endpoint/path/for/mobile",
+        name: "Enviar teste para o webhook https://hooks.example.com/very/long/webhook/endpoint/path/for/mobile",
       })
       .click();
     await section
