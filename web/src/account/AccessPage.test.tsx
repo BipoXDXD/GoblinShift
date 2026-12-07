@@ -38,6 +38,7 @@ function setup(
     {
       "GET /api/v1/me": () => jsonResponse(meBody()),
       "GET /api/v1/api-keys": () => jsonResponse({ data: [] }),
+      "GET /api/v1/webhooks": () => jsonResponse({ data: [] }),
       "GET /api/v1/runs": () => jsonResponse({ data: [], next_cursor: null }),
       ...handlers,
     },
@@ -94,6 +95,7 @@ describe("Acesso: estados da página", () => {
       "/auth/login/google?return_to=%2Facesso",
     );
     expect(screen.queryByRole("region", { name: "Chaves de API" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Webhooks" })).toBeNull();
   });
 
   it("falha do /me aparece em texto próprio", async () => {
@@ -109,7 +111,9 @@ describe("Acesso: estados da página", () => {
     expect(await section("Uso e cotas")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Sessão" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Chaves de API" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Webhooks" })).toBeNull();
     expect(sent(api.requests, "GET /api/v1/api-keys")).toEqual([]);
+    expect(sent(api.requests, "GET /api/v1/webhooks")).toEqual([]);
   });
 });
 

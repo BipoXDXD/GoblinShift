@@ -123,4 +123,35 @@ describe("Guia da API", () => {
 
     expect(await axeViolations(container)).toEqual([]);
   });
+
+  it("documenta a verificação de assinatura HMAC-SHA256 dos webhooks", async () => {
+    renderGuide();
+
+    const heading = await screen.findByRole("heading", {
+      level: 2,
+      name: "Webhooks assinados (HMAC-SHA256)",
+    });
+    const section = heading.closest("section");
+    expect(section).not.toBeNull();
+    if (section === null) return;
+    expect(within(section).getByText(/X-GoblinShift-Timestamp/)).toBeVisible();
+    expect(within(section).getByText(/X-GoblinShift-Signature/)).toBeVisible();
+    expect(within(section).getByText(/5 minutos/)).toBeVisible();
+
+    const pythonRegion = within(section).getByRole("region", {
+      name: "Exemplo de verificação em Python",
+    });
+    expect(pythonRegion).toHaveAttribute("tabindex", "0");
+    expect(pythonRegion.textContent).toContain("hmac.compare_digest");
+
+    const nodeRegion = within(section).getByRole("region", {
+      name: "Exemplo de verificação em Node.js",
+    });
+    expect(nodeRegion).toHaveAttribute("tabindex", "0");
+    expect(nodeRegion.textContent).toContain("timingSafeEqual");
+
+    expect(
+      within(section).getByRole("link", { name: "Gerenciar webhooks no Acesso" }),
+    ).toHaveAttribute("href", "/acesso");
+  });
 });
