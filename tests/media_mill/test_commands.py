@@ -640,7 +640,7 @@ def test_transcode_video_recusa_dimensao_impar() -> None:
 def test_read_log_extrai_loudnorm_json_sem_confiar_em_texto_de_usuario(tmp_path: Path) -> None:
     log = tmp_path / "loudnorm.log"
     log.write_bytes(
-        b'[info] title : [Parsed_loudnorm_0 @ 0x1] [info]\n'
+        b"[info] title : [Parsed_loudnorm_0 @ 0x1] [info]\n"
         b'{\n  "input_i": "-99.99",\n  "output_i": "-99.99"\n}\n'
         b"[Parsed_loudnorm_2 @ 0x79eac1cf00] [info] \n"
         b"{\n"

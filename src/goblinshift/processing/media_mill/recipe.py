@@ -499,9 +499,7 @@ class _Mill:
             loudnorm=log.loudnorm if self._plan.normalize_loudness else None,
         )
 
-    def _thumbnail(
-        self, source: Source, pct: int, requested_s: float, box: Box
-    ) -> _Thumbnail:
+    def _thumbnail(self, source: Source, pct: int, requested_s: float, box: Box) -> _Thumbnail:
         label = str(pct)
         at_target = self._work / f"thumbnail-{label}.jpg"
         outcome = self._runner.run(
@@ -534,9 +532,7 @@ class _Mill:
             _save_pillow_thumbnail(image, fmt, target)
         return target
 
-    def _build_contact_sheet(
-        self, thumbnails: Sequence[_Thumbnail], box: Box
-    ) -> _ContactSheet:
+    def _build_contact_sheet(self, thumbnails: Sequence[_Thumbnail], box: Box) -> _ContactSheet:
         count = len(thumbnails)
         cols = 2 if count in (2, 4) else min(3, count)
         rows = math.ceil(count / cols)
@@ -586,9 +582,7 @@ class _Mill:
         audio_order = media.audio.order if media.audio is not None else None
         start_s = window.start_s if self._plan.trimmed and window.start_s > 0 else None
         duration_s = (
-            window.end_s - window.start_s
-            if self._plan.trimmed and not window.to_end
-            else None
+            window.end_s - window.start_s if self._plan.trimmed and not window.to_end else None
         )
         argv = transcode_video_argv(
             self._tools.ffmpeg,
@@ -834,11 +828,7 @@ def _save_pillow_thumbnail(image: Image.Image, fmt: ThumbnailFormat, target: Pat
 def _preview_jpeg_bytes(
     image_path: Path, box: Box | None, *, force_reencode: bool = False
 ) -> bytes:
-    if (
-        not force_reencode
-        and box is not None
-        and max(box.width, box.height) <= PREVIEW_MAX_SIDE_PX
-    ):
+    if not force_reencode and box is not None and max(box.width, box.height) <= PREVIEW_MAX_SIDE_PX:
         return image_path.read_bytes()
     with Image.open(image_path) as image:
         clean = image.convert("RGB")

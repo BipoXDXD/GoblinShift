@@ -478,7 +478,7 @@ class _LoudnormParser:
 def _parse_loudnorm_json(raw: bytes) -> LoudnormMetrics | None:
     try:
         parsed = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return None
     if not isinstance(parsed, dict):
         return None

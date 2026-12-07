@@ -330,9 +330,7 @@ def test_transcode_video_timeout_recusa_apenas_o_item(
 ) -> None:
     _, ffprobe = require_ffmpeg()
     ffmpeg_slow = tmp_path / "ffmpeg"
-    ffmpeg_slow.write_text(
-        f"#!{sys.executable}\nimport time\ntime.sleep(5)\n"
-    )
+    ffmpeg_slow.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(5)\n")
     ffmpeg_slow.chmod(ffmpeg_slow.stat().st_mode | stat.S_IXUSR)
 
     workspace.add("clip.mp4", clips.bytes("mp4"))

@@ -102,9 +102,7 @@ class ParamsV3:
 
     def _validate_thumbnails(self) -> None:
         if is_not_integer(self.thumbnail_count) or self.thumbnail_count not in THUMBNAIL_COUNTS_V3:
-            raise InvalidParametersError(
-                f"thumbnail_count deve ser um de {THUMBNAIL_COUNTS_V3}"
-            )
+            raise InvalidParametersError(f"thumbnail_count deve ser um de {THUMBNAIL_COUNTS_V3}")
         if self.thumbnail_positions_pct is not None:
             _validate_positions_pct(self.thumbnail_positions_pct)
             if self.thumbnail_count != DEFAULT_THUMBNAIL_COUNT:
@@ -183,9 +181,7 @@ class ParamsV3:
 
     def _validate_video(self) -> None:
         if is_not_integer(self.video_max_height) or self.video_max_height not in VIDEO_MAX_HEIGHTS:
-            raise InvalidParametersError(
-                f"video_max_height deve ser um de {VIDEO_MAX_HEIGHTS}"
-            )
+            raise InvalidParametersError(f"video_max_height deve ser um de {VIDEO_MAX_HEIGHTS}")
         if not self.transcode_video:
             self._require_defaults(
                 "transcode_video é false",
@@ -273,9 +269,7 @@ def _validate_positions_pct(positions: tuple[int, ...]) -> None:
                 "thumbnail_positions_pct deve conter inteiros entre 0 e 100"
             )
         if value <= previous:
-            raise InvalidParametersError(
-                "thumbnail_positions_pct deve ser estritamente crescente"
-            )
+            raise InvalidParametersError("thumbnail_positions_pct deve ser estritamente crescente")
         previous = value
 
 
