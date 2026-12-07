@@ -14,8 +14,7 @@ Entregar a evolução v3 de quatro receitas (`image-forge`, `csv-janitor`, `pdf-
 - `ItemWarningCode` recebe:
   - `IMAGE_TARGET_SIZE_UNMET`: `target_max_bytes` pedido não pôde ser atingido mesmo na menor qualidade permitida (o menor arquivo encontrado é gravado com o aviso no item).
   - `CSV_SHORT_ROWS_FILLED`: linhas curtas foram preenchidas com `""` via `fill_short_rows=True`.
-  - `DETOX_EXTENSION_MISMATCH`: extensão declarada no nome original diverge da assinatura mágica detectada.
-  - `DETOX_EMPTY_FILE`: arquivo texto com 0 bytes aceito.
+  - `DETOX_EMPTY_FILE`: arquivo texto com 0 bytes aceito. (Extensão divergente da assinatura mágica segue rejeitada antecipadamente em `classify()`.)
 - `runs/comparison.py`: `ImageFormat.AVIF = "avif"`.
 - `packaging/zip_writer.py`: adicionar `.avif` a `_STORED_SUFFIXES`.
 
@@ -53,7 +52,7 @@ Entregar a evolução v3 de quatro receitas (`image-forge`, `csv-janitor`, `pdf-
 - `processing/downloads_detox/params.py` + `naming.py` + `recipe.py` + `catalog/downloads_detox_v3.py`:
   - `NameCase` (`preserve`, `slug`): `slug` normaliza o stem para minúsculas ASCII via `safe_stem` + hífens.
   - `name_template: str | None = None` (`1..80` chars): válido apenas se não contiver `\`, `/`, `..`, caracteres de controle, nem chaves fora de `{index}`, `{name}`, `{kind}`. No catálogo v3, `name_template` e `name_mode == INDEXED` (`name_prefix` explícito) respeitam precedência clara: `name_template` só é aceito quando `name_mode == PRESERVE` ou explícito sem conflito (validator claro: se `name_template` informado, `name_prefix` explícito não pode conflitar; forma canônica permite usar `{index}` diretamente). Vamos documentar explicitamente: em `Params`, `name_template` é mutuamente exclusivo com `name_mode=indexed` explícito para evitar ambiguidade!
-  - Relatório: emite `ItemWarningCode.DETOX_EXTENSION_MISMATCH` quando a extensão original difere da assinatura (`classify.expected_extensions`), e `ItemWarningCode.DETOX_EMPTY_FILE` quando um TXT tem `size == 0`.
+  - Relatório: emite `ItemWarningCode.DETOX_EMPTY_FILE` quando um TXT tem `size == 0` (divergência extensão/assinatura segue rejeitada em `classify()`).
 
 ### 2.6 Frontend (`web/src/recipes/` + `web/src/runs/` + i18n)
 - Atualizar `FormVersions` em `web/src/recipes/types.ts` e `registry.tsx` para versão `3` nas 4 receitas (`reusableVersions: [1, 2]`).

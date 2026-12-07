@@ -429,8 +429,6 @@ const PT_BR_DATA = {
           "O tamanho-alvo pedido não pôde ser atingido nem na qualidade mínima; o menor arquivo encontrado foi gravado.",
         CSV_SHORT_ROWS_FILLED:
           "Havia linhas com menos colunas que o cabeçalho; os campos faltantes foram preenchidos como vazios.",
-        DETOX_EXTENSION_MISMATCH:
-          "A extensão do arquivo original difere do formato detectado pelo conteúdo.",
         DETOX_EMPTY_FILE: "O arquivo de texto estava vazio (0 bytes) e foi mantido assim.",
       },
       formulaCells: {
@@ -724,7 +722,8 @@ const PT_BR_DATA = {
     sortDirection: (row: number) => `Ordem (linha ${String(row)})`,
     sortNumeric: (row: number) => `Ordenar como número (linha ${String(row)})`,
     renameColumns: "Renomear colunas",
-    renameColumnsHint: "Troca o nome de colunas no cabeçalho final, sem repetir nomes.",
+    renameColumnsHint: (max: number) =>
+      `Troca o nome de até ${String(max)} colunas no cabeçalho final, sem repetir nomes.`,
     addRenameColumn: "Adicionar renomeação",
     renameFrom: (row: number) => `Nome atual (linha ${String(row)})`,
     renameTo: (row: number) => `Novo nome (linha ${String(row)})`,

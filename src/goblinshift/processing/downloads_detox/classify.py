@@ -177,16 +177,6 @@ def classify(source: BinaryIO, original_name: str, accepted: AcceptedFormats) ->
     return expected if refusal is None else Refusal(refusal)
 
 
-def extension_matches_format(original_name: str, fmt: Format) -> bool:
-    """Se o sufixo original (quando houver) corresponde a alguma extensão aceita de `fmt`."""
-    extension = extension_of(original_name)
-    if not extension:
-        return True
-    if not extension.isascii():
-        return False
-    return _FORMAT_BY_EXTENSION.get(extension.casefold()) is fmt
-
-
 def _format_by_extension(extension: str, accepted: AcceptedFormats) -> Format | None:
     # Só ASCII: o casefold levaria um `s` longo (U+017F) de `.c\u017fv` a `.csv`.
     if not extension.isascii():

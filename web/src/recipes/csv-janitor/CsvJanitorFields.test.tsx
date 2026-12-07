@@ -155,7 +155,7 @@ describe("CsvJanitorFields", () => {
     const { user, lastDraft } = setup();
     await user.click(screen.getByRole("button", { name: "Adicionar filtro" }));
 
-    await user.click(screen.getByRole("button", { name: "Remover linha 1" }));
+    await user.click(screen.getByRole("button", { name: /^Remover linha 1/ }));
 
     expect(screen.queryByRole("textbox", { name: "Coluna (linha 1)" })).toBeNull();
     expect(screen.getByRole("button", { name: "Adicionar filtro" })).toHaveFocus();

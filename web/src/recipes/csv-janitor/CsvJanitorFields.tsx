@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import { Field } from "../../components/a11y/Field";
-import { FieldGroup } from "../../components/a11y/FieldGroup";
+import { FieldGroup, fieldGroupDescriptionId } from "../../components/a11y/FieldGroup";
 import { Button } from "../../components/ui/Button";
 import { TEXT } from "../../text";
 import type { RecipeFieldsProps } from "../types";
+import { useDraftLocaleSync } from "../useDraftLocaleSync";
 import {
   addButtonId,
   CASE_MODES,
@@ -39,18 +40,20 @@ interface OptionSelect<F extends OptionField> {
   readonly labels: Readonly<Record<CsvJanitorFormValues[F], string>>;
 }
 
-const COLUMN_LISTS_BEFORE_DEDUP: readonly {
+function columnListsBeforeDedup(): readonly {
   field: Extract<
     ColumnListField,
     "trim_columns" | "collapse_whitespace_columns" | "deduplicate_by"
   >;
   label: string;
   hint: string;
-}[] = [
-  { field: "trim_columns", label: T.trimColumns, hint: T.trimColumnsHint },
-  { field: "collapse_whitespace_columns", label: T.collapseColumns, hint: T.collapseColumnsHint },
-  { field: "deduplicate_by", label: T.deduplicateBy, hint: T.deduplicateByHint },
-];
+}[] {
+  return [
+    { field: "trim_columns", label: T.trimColumns, hint: T.trimColumnsHint },
+    { field: "collapse_whitespace_columns", label: T.collapseColumns, hint: T.collapseColumnsHint },
+    { field: "deduplicate_by", label: T.deduplicateBy, hint: T.deduplicateByHint },
+  ];
+}
 
 /**
  * Formulário da CSV Janitor v3, escrito à mão (2.2; ADR 077), com defaults e limites do catálogo.
@@ -66,6 +69,9 @@ export function CsvJanitorFields({
   const { limits } = settings;
   const pendingFocus = useRef<string | null>(null);
   const dedupEnabled = hasDeduplicateColumns(values);
+  useDraftLocaleSync(() => {
+    onDraftChange(parseCsvJanitor(values, limits));
+  });
 
   useEffect(() => {
     if (pendingFocus.current !== null) {
@@ -155,7 +161,7 @@ export function CsvJanitorFields({
           />
         )}
       </Field>
-      {COLUMN_LISTS_BEFORE_DEDUP.map(({ field, label, hint }) => (
+      {columnListsBeforeDedup().map(({ field, label, hint }) => (
         <Field
           key={field}
           id={singleFieldId(field)}
@@ -341,6 +347,7 @@ function CaseRules({ rows, max, errorOf, onChange }: RowsProps<CaseRuleRow>): Re
               )}
             </Field>
             <RemoveRowButton
+              groupLabel={T.caseRules}
               row={index + 1}
               onRemove={() => {
                 list.remove(index);
@@ -351,6 +358,7 @@ function CaseRules({ rows, max, errorOf, onChange }: RowsProps<CaseRuleRow>): Re
       </ol>
       <AddRowButton
         id={addButtonId("case_rules")}
+        groupId="csv-janitor-case_rules"
         full={list.full}
         onAdd={() => {
           list.add({ key: crypto.randomUUID(), column: "", mode: "lower" }, "column");
@@ -422,6 +430,7 @@ function Filters({ rows, max, errorOf, onChange }: RowsProps<FilterRow>): ReactE
               </Field>
             )}
             <RemoveRowButton
+              groupLabel={T.filters}
               row={index + 1}
               onRemove={() => {
                 list.remove(index);
@@ -432,6 +441,7 @@ function Filters({ rows, max, errorOf, onChange }: RowsProps<FilterRow>): ReactE
       </ol>
       <AddRowButton
         id={addButtonId("filters")}
+        groupId="csv-janitor-filters"
         full={list.full}
         onAdd={() => {
           list.add({ key: crypto.randomUUID(), column: "", op: "eq", value: "" }, "column");
@@ -506,6 +516,7 @@ function SortKeys({ rows, max, errorOf, onChange }: RowsProps<SortKeyRow>): Reac
               )}
             </Field>
             <RemoveRowButton
+              groupLabel={T.sortBy}
               row={index + 1}
               onRemove={() => {
                 list.remove(index);
@@ -516,6 +527,7 @@ function SortKeys({ rows, max, errorOf, onChange }: RowsProps<SortKeyRow>): Reac
       </ol>
       <AddRowButton
         id={addButtonId("sort_by")}
+        groupId="csv-janitor-sort_by"
         full={list.full}
         onAdd={() => {
           list.add(
@@ -536,7 +548,7 @@ function RenameColumns({ rows, max, errorOf, onChange }: RowsProps<RenameColumnR
     <FieldGroup
       id="csv-janitor-rename_columns"
       legend={T.renameColumns}
-      description={T.renameColumnsHint}
+      description={T.renameColumnsHint(max)}
       error={errorOf(addButtonId("rename_columns"))}
     >
       <ol className={ROW_LIST}>
@@ -573,6 +585,7 @@ function RenameColumns({ rows, max, errorOf, onChange }: RowsProps<RenameColumnR
               )}
             </Field>
             <RemoveRowButton
+              groupLabel={T.renameColumns}
               row={index + 1}
               onRemove={() => {
                 list.remove(index);
@@ -583,6 +596,7 @@ function RenameColumns({ rows, max, errorOf, onChange }: RowsProps<RenameColumnR
       </ol>
       <AddRowButton
         id={addButtonId("rename_columns")}
+        groupId="csv-janitor-rename_columns"
         full={list.full}
         onAdd={() => {
           list.add({ key: crypto.randomUUID(), from: "", to: "" }, "from");
@@ -649,26 +663,47 @@ function ColumnInput({ id, row, value, error, onChange }: ColumnInputProps): Rea
 
 interface AddRowButtonProps {
   readonly id: string;
+  readonly groupId: string;
   readonly full: boolean;
   readonly onAdd: () => void;
   readonly children: string;
 }
 
 // aria-disabled em vez de disabled: o botão continua focável e anunciado quando a lista enche.
-function AddRowButton({ id, full, onAdd, children }: AddRowButtonProps): ReactElement {
+function AddRowButton({ id, groupId, full, onAdd, children }: AddRowButtonProps): ReactElement {
   return (
     <div>
-      <Button id={id} type="button" variant="secondary" aria-disabled={full} onClick={onAdd}>
+      <Button
+        id={id}
+        type="button"
+        variant="secondary"
+        aria-disabled={full}
+        {...(full ? { "aria-describedby": fieldGroupDescriptionId(groupId) } : {})}
+        onClick={onAdd}
+      >
         {children}
       </Button>
     </div>
   );
 }
 
-function RemoveRowButton({ row, onRemove }: { row: number; onRemove: () => void }): ReactElement {
+function RemoveRowButton({
+  groupLabel,
+  row,
+  onRemove,
+}: {
+  groupLabel: string;
+  row: number;
+  onRemove: () => void;
+}): ReactElement {
   return (
     <div>
-      <Button type="button" variant="tertiary" onClick={onRemove}>
+      <Button
+        type="button"
+        variant="tertiary"
+        aria-label={`${T.removeRow(row)} (${groupLabel})`}
+        onClick={onRemove}
+      >
         {T.removeRow(row)}
       </Button>
     </div>

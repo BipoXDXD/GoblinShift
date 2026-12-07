@@ -64,8 +64,7 @@ class ItemWarningCode(StrEnum):
     IMAGE_TARGET_SIZE_UNMET = "IMAGE_TARGET_SIZE_UNMET"
     # CSV Janitor v3: linhas curtas preenchidas por pedido explícito (fill_short_rows).
     CSV_SHORT_ROWS_FILLED = "CSV_SHORT_ROWS_FILLED"
-    # Downloads Detox v3: extensão original diverge da assinatura ou arquivo texto vazio.
-    DETOX_EXTENSION_MISMATCH = "DETOX_EXTENSION_MISMATCH"
+    # Downloads Detox v3: arquivo texto vazio aceito.
     DETOX_EMPTY_FILE = "DETOX_EMPTY_FILE"
 
 

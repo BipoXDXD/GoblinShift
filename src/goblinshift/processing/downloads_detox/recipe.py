@@ -18,7 +18,6 @@ from goblinshift.processing.downloads_detox.classify import (
     Kind,
     Refusal,
     classify,
-    extension_matches_format,
 )
 from goblinshift.processing.downloads_detox.naming import destination
 from goblinshift.processing.downloads_detox.params import Params
@@ -171,22 +170,14 @@ def _copy(
 
 
 def _anomalies(entry: InputFile, fmt: Format) -> tuple[ReportWarning, ...]:
-    warnings: list[ReportWarning] = []
-    if not extension_matches_format(entry.original_name, fmt):
-        warnings.append(
-            ReportWarning(
-                ItemWarningCode.DETOX_EXTENSION_MISMATCH,
-                f"a extensão declarada em {entry.original_name!r} diverge do formato {fmt.value}",
-            )
-        )
     if fmt is Format.TXT and entry.size == 0:
-        warnings.append(
+        return (
             ReportWarning(
                 ItemWarningCode.DETOX_EMPTY_FILE,
                 "arquivo texto vazio (0 bytes)",
-            )
+            ),
         )
-    return tuple(warnings)
+    return ()
 
 
 def _details(fmt: Format) -> dict[str, DetailValue]:

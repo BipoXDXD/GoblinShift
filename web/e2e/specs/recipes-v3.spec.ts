@@ -161,7 +161,7 @@ test("downloads-detox v3: name_case slug, name_template e exclusividade com inde
   });
 });
 
-test("execução v3: exibe os 4 novos avisos e comparação em AVIF sem violações WCAG @fake-api", async ({
+test("execução v3: exibe os 3 novos avisos e comparação em AVIF sem violações WCAG @fake-api", async ({
   page,
   fakeApi,
 }) => {
@@ -213,7 +213,7 @@ test("execução v3: exibe os 4 novos avisos e comparação em AVIF sem violaç�
         original_name: "notas.txt",
         status: "ok",
         error_code: null,
-        warnings: ["DETOX_EXTENSION_MISMATCH", "DETOX_EMPTY_FILE"],
+        warnings: ["DETOX_EMPTY_FILE"],
         notices: [],
         counts: {},
         duplicate_of: null,
@@ -237,12 +237,31 @@ test("execução v3: exibe os 4 novos avisos e comparação em AVIF sem violaç�
     ),
   ).toBeVisible();
   await expect(
-    page.getByText("A extensão do arquivo original difere do formato detectado pelo conteúdo."),
-  ).toBeVisible();
-  await expect(
     page.getByText("O arquivo de texto estava vazio (0 bytes) e foi mantido assim."),
   ).toBeVisible();
   await expect(page.getByText("AVIF", { exact: true })).toBeVisible();
 
   await expectNoWcagViolations(page, "recipes-v3-warnings-avif");
+});
+
+test("csv-janitor v3: troca PT-BR -> EN ao vivo traduz campos e erros dinâmicos @fake-api", async ({
+  page,
+}) => {
+  const bancada = new BancadaPage(page);
+  await bancada.open("csv-janitor");
+
+  await bancada.addFiles(CSV_FILES);
+  await bancada.press("Adicionar ordenação");
+  await expect(page.getByLabel("Coluna (linha 1)", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "EN — English", exact: true }).click();
+
+  await expect(page.getByLabel("Column (row 1)", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add sort column", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Sort rows by, column (row 1): enter the column name." }),
+  ).toBeVisible();
+  await expect(page.getByText("Error: Enter the column name.", { exact: true })).toBeVisible();
 });

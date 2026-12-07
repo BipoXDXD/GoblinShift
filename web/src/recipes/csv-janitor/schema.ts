@@ -94,54 +94,65 @@ export function hasDeduplicateColumns(
   return splitColumnLines(values.deduplicate_by).length > 0;
 }
 
-const ERRORS = TEXT.csvJanitor.errors;
-
 const option = <T extends string>(values: readonly [T, ...T[]]) =>
   z.enum(values, { error: TEXT.recipeFields.invalidOption });
 
-const columnName = z.string().min(1, { error: ERRORS.columnRequired });
-const newColumnName = z.string().min(1, { error: ERRORS.newColumnRequired });
+const columnName = () => z.string().min(1, { error: TEXT.csvJanitor.errors.columnRequired });
+const newColumnName = () => z.string().min(1, { error: TEXT.csvJanitor.errors.newColumnRequired });
 
 const columnList = (maxColumns: number) =>
   z
     .string()
     .transform(splitColumnLines)
-    .pipe(z.array(z.string()).max(maxColumns, { error: ERRORS.tooManyColumns(maxColumns) }));
+    .pipe(
+      z
+        .array(z.string())
+        .max(maxColumns, { error: TEXT.csvJanitor.errors.tooManyColumns(maxColumns) }),
+    );
 
-const caseRule = z
-  .object({ column: columnName, mode: option(CASE_MODES) })
-  .transform(({ column, mode }): CaseRule => ({ column, mode }));
+function caseRuleSchema() {
+  return z
+    .object({ column: columnName(), mode: option(CASE_MODES) })
+    .transform(({ column, mode }): CaseRule => ({ column, mode }));
+}
 
-const filter = z
-  .object({ column: columnName, op: option(FILTER_OPS), value: z.string() })
-  .transform(({ column, op, value }): Filter => ({
-    column,
-    op,
-    // A API recusa valor em is_empty e exige um (mesmo vazio) nos outros operadores.
-    value: op === "is_empty" ? null : value,
-  }));
-
-const sortKey = z
-  .object({ column: columnName, direction: option(SORT_DIRECTIONS), numeric: z.boolean() })
-  .transform(
-    ({
+function filterSchema() {
+  return z
+    .object({ column: columnName(), op: option(FILTER_OPS), value: z.string() })
+    .transform(({ column, op, value }): Filter => ({
       column,
-      direction,
-      numeric,
-    }): { column: string; direction: SortDirection; numeric: boolean } => ({
-      column,
-      direction,
-      numeric,
-    }),
-  );
+      op,
+      // A API recusa valor em is_empty e exige um (mesmo vazio) nos outros operadores.
+      value: op === "is_empty" ? null : value,
+    }));
+}
 
-const renamePair = z.object({ from: columnName, to: newColumnName });
+function sortKeySchema() {
+  return z
+    .object({ column: columnName(), direction: option(SORT_DIRECTIONS), numeric: z.boolean() })
+    .transform(
+      ({
+        column,
+        direction,
+        numeric,
+      }): { column: string; direction: SortDirection; numeric: boolean } => ({
+        column,
+        direction,
+        numeric,
+      }),
+    );
+}
+
+function renamePairSchema() {
+  return z.object({ from: columnName(), to: newColumnName() });
+}
 
 function parametersSchema({
   maxColumns,
   maxFilters,
   maxSortKeys,
 }: CsvJanitorLimits): z.ZodType<Required<Parameters>> {
+  const errors = TEXT.csvJanitor.errors;
   return z
     .object({
       input_delimiter: option(DELIMITERS),
@@ -150,18 +161,22 @@ function parametersSchema({
       output_bom: z.boolean(),
       trim_columns: columnList(maxColumns),
       collapse_whitespace_columns: columnList(maxColumns),
-      case_rules: z.array(caseRule).max(maxColumns, { error: ERRORS.tooManyRows(maxColumns) }),
-      filters: z.array(filter).max(maxFilters, { error: ERRORS.tooManyRows(maxFilters) }),
+      case_rules: z
+        .array(caseRuleSchema())
+        .max(maxColumns, { error: errors.tooManyRows(maxColumns) }),
+      filters: z.array(filterSchema()).max(maxFilters, { error: errors.tooManyRows(maxFilters) }),
       deduplicate_by: columnList(maxColumns),
       deduplicate_normalized: z.boolean(),
       output_columns: columnList(maxColumns).transform((columns) =>
         columns.length === 0 ? null : columns,
       ),
       formula_guard: option(FORMULA_GUARDS),
-      sort_by: z.array(sortKey).max(maxSortKeys, { error: ERRORS.tooManyRows(maxSortKeys) }),
+      sort_by: z
+        .array(sortKeySchema())
+        .max(maxSortKeys, { error: errors.tooManyRows(maxSortKeys) }),
       rename_columns: z
-        .array(renamePair)
-        .max(maxColumns, { error: ERRORS.tooManyRows(maxColumns) }),
+        .array(renamePairSchema())
+        .max(maxColumns, { error: errors.tooManyRows(maxColumns) }),
       drop_empty_columns: z.boolean(),
       fill_short_rows: z.boolean(),
     })
@@ -185,7 +200,7 @@ function checkDistinctSortColumns(
       context.addIssue({
         code: "custom",
         path: ["sort_by", index, "column"],
-        message: ERRORS.duplicateSortColumn,
+        message: TEXT.csvJanitor.errors.duplicateSortColumn,
       });
     } else {
       seen.add(entry.column);
@@ -207,7 +222,7 @@ function checkRenameColumns(
       context.addIssue({
         code: "custom",
         path: ["rename_columns", index, "from"],
-        message: ERRORS.duplicateRenameSource,
+        message: TEXT.csvJanitor.errors.duplicateRenameSource,
       });
     } else {
       sources.add(from);
@@ -217,7 +232,7 @@ function checkRenameColumns(
       context.addIssue({
         code: "custom",
         path: ["rename_columns", index, "to"],
-        message: ERRORS.duplicateRenameTarget,
+        message: TEXT.csvJanitor.errors.duplicateRenameTarget,
       });
     } else {
       targets.add(to);
@@ -232,7 +247,7 @@ function checkRenameColumns(
     context.addIssue({
       code: "custom",
       path: ["rename_columns"],
-      message: ERRORS.renameOutputCollision,
+      message: TEXT.csvJanitor.errors.renameOutputCollision,
     });
   }
 }
@@ -272,31 +287,43 @@ type SingleField = Exclude<
 >;
 type RowPart = "column" | "mode" | "op" | "value" | "direction" | "numeric" | "from" | "to";
 
-// Os mesmos rótulos do formulário (CsvJanitorFields): o resumo de erros cita o campo por eles.
-const SINGLE_LABELS: Readonly<Record<SingleField, string>> = {
-  input_delimiter: T.inputDelimiter,
-  input_encoding: T.inputEncoding,
-  output_delimiter: T.outputDelimiter,
-  output_bom: T.outputBom,
-  trim_columns: T.trimColumns,
-  collapse_whitespace_columns: T.collapseColumns,
-  deduplicate_by: T.deduplicateBy,
-  deduplicate_normalized: T.deduplicateNormalized,
-  output_columns: T.outputColumns,
-  formula_guard: T.formulaGuard,
-  drop_empty_columns: T.dropEmptyColumns,
-  fill_short_rows: T.fillShortRows,
-};
-const ROW_PART_LABELS: Readonly<Record<RowPart, (row: number) => string>> = {
-  column: T.column,
-  mode: T.mode,
-  op: T.op,
-  value: T.value,
-  direction: T.sortDirection,
-  numeric: T.sortNumeric,
-  from: T.renameFrom,
-  to: T.renameTo,
-};
+// Os mesmos rótulos do formulário (CsvJanitorFields): resolvidos em tempo de chamada para seguir troca de idioma.
+function singleLabels(): Readonly<Record<SingleField, string>> {
+  return {
+    input_delimiter: T.inputDelimiter,
+    input_encoding: T.inputEncoding,
+    output_delimiter: T.outputDelimiter,
+    output_bom: T.outputBom,
+    trim_columns: T.trimColumns,
+    collapse_whitespace_columns: T.collapseColumns,
+    deduplicate_by: T.deduplicateBy,
+    deduplicate_normalized: T.deduplicateNormalized,
+    output_columns: T.outputColumns,
+    formula_guard: T.formulaGuard,
+    drop_empty_columns: T.dropEmptyColumns,
+    fill_short_rows: T.fillShortRows,
+  };
+}
+function rowPartLabel(part: RowPart, row: number): string {
+  switch (part) {
+    case "column":
+      return T.column(row);
+    case "mode":
+      return T.mode(row);
+    case "op":
+      return T.op(row);
+    case "value":
+      return T.value(row);
+    case "direction":
+      return T.sortDirection(row);
+    case "numeric":
+      return T.sortNumeric(row);
+    case "from":
+      return T.renameFrom(row);
+    case "to":
+      return T.renameTo(row);
+  }
+}
 
 interface RowList {
   readonly label: string;
@@ -304,13 +331,15 @@ interface RowList {
   readonly parts: readonly [RowPart, ...RowPart[]];
 }
 
-const ROW_LISTS: Readonly<Record<string, RowList>> = {
-  case_rules: { label: T.caseRules, parts: ["column", "mode"] },
-  // Erro da linha inteira (por exemplo, valor incompatível com a condição) vai para a condição.
-  filters: { label: T.filters, parts: ["op", "column", "value"] },
-  sort_by: { label: T.sortBy, parts: ["column", "direction", "numeric"] },
-  rename_columns: { label: T.renameColumns, parts: ["from", "to"] },
-};
+function rowLists(): Readonly<Record<string, RowList>> {
+  return {
+    case_rules: { label: T.caseRules, parts: ["column", "mode"] },
+    // Erro da linha inteira (por exemplo, valor incompatível com a condição) vai para a condição.
+    filters: { label: T.filters, parts: ["op", "column", "value"] },
+    sort_by: { label: T.sortBy, parts: ["column", "direction", "numeric"] },
+    rename_columns: { label: T.renameColumns, parts: ["from", "to"] },
+  };
+}
 const INDEX = /^\d+$/;
 
 /**
@@ -323,10 +352,12 @@ export function csvJanitorField(path: readonly (string | number)[]): FormField |
   if (field === undefined) {
     return null;
   }
-  if (isSingleField(field)) {
-    return { fieldId: singleFieldId(field), label: SINGLE_LABELS[field] };
+  const singles = singleLabels();
+  if (isSingleField(field, singles)) {
+    return { fieldId: singleFieldId(field), label: singles[field] };
   }
-  const list = Object.hasOwn(ROW_LISTS, field) ? ROW_LISTS[field] : undefined;
+  const lists = rowLists();
+  const list = Object.hasOwn(lists, field) ? lists[field] : undefined;
   if (list === undefined) {
     return null;
   }
@@ -337,12 +368,15 @@ export function csvJanitorField(path: readonly (string | number)[]): FormField |
   const row = Number(index);
   return {
     fieldId: rowFieldId(field, row, target),
-    label: T.inRow(list.label, ROW_PART_LABELS[target](row + 1)),
+    label: T.inRow(list.label, rowPartLabel(target, row + 1)),
   };
 }
 
-function isSingleField(field: string): field is SingleField {
-  return Object.hasOwn(SINGLE_LABELS, field);
+function isSingleField(
+  field: string,
+  singles: Readonly<Record<SingleField, string>>,
+): field is SingleField {
+  return Object.hasOwn(singles, field);
 }
 
 export function addButtonId(listField: string): string {

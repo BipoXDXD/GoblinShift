@@ -3,6 +3,7 @@ import { useState, type ReactElement } from "react";
 import { Field } from "../../components/a11y/Field";
 import { TEXT } from "../../text";
 import type { RecipeFieldsProps } from "../types";
+import { useDraftLocaleSync } from "../useDraftLocaleSync";
 import {
   fieldId,
   GROUP_BY_OPTIONS,
@@ -26,6 +27,9 @@ export function DownloadsDetoxFields({
   onDraftChange,
 }: RecipeFieldsProps<"downloads-detox", DownloadsDetoxSettings>): ReactElement {
   const [values, setValues] = useState(settings.defaults);
+  useDraftLocaleSync(() => {
+    onDraftChange(parseDownloadsDetox(values, settings));
+  });
 
   const update = (next: DownloadsDetoxFormValues): void => {
     setValues(next);

@@ -175,26 +175,33 @@ export function parseDownloadsDetox(
 }
 
 const ID_PREFIX = "downloads-detox";
-// Os mesmos rótulos do formulário (DownloadsDetoxFields): o resumo de erros cita o campo por eles.
-const LABELS: Readonly<Record<keyof DownloadsDetoxFormValues, string>> = {
-  deduplicate: TEXT.downloadsDetox.deduplicate,
-  group_by: TEXT.downloadsDetox.groupBy,
-  name_mode: TEXT.downloadsDetox.nameMode,
-  name_prefix: TEXT.downloadsDetox.namePrefix,
-  name_case: TEXT.downloadsDetox.nameCase,
-  name_template: TEXT.downloadsDetox.nameTemplate,
-};
+// Os mesmos rótulos do formulário (DownloadsDetoxFields): resolvidos em tempo de chamada para seguir troca de idioma.
+function labels(): Readonly<Record<keyof DownloadsDetoxFormValues, string>> {
+  const t = TEXT.downloadsDetox;
+  return {
+    deduplicate: t.deduplicate,
+    group_by: t.groupBy,
+    name_mode: t.nameMode,
+    name_prefix: t.namePrefix,
+    name_case: t.nameCase,
+    name_template: t.nameTemplate,
+  };
+}
 
 /** Controle para um caminho de erro relativo a `parameters`; `null` fora do formulário. */
 export function downloadsDetoxField(path: readonly (string | number)[]): FormField | null {
   const [field] = path.map(String);
-  return field !== undefined && isFormField(field)
-    ? { fieldId: fieldId(field), label: LABELS[field] }
+  const current = labels();
+  return field !== undefined && isFormField(field, current)
+    ? { fieldId: fieldId(field), label: current[field] }
     : null;
 }
 
-function isFormField(field: string): field is keyof DownloadsDetoxFormValues {
-  return Object.hasOwn(LABELS, field);
+function isFormField(
+  field: string,
+  current: Readonly<Record<keyof DownloadsDetoxFormValues, string>>,
+): field is keyof DownloadsDetoxFormValues {
+  return Object.hasOwn(current, field);
 }
 
 export function fieldId(field: string): string {

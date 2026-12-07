@@ -391,8 +391,6 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
           "The requested target file size could not be met even at minimum quality; the smallest output found was saved.",
         CSV_SHORT_ROWS_FILLED:
           "Some rows had fewer columns than the header; missing fields were filled as empty values.",
-        DETOX_EXTENSION_MISMATCH:
-          "The original file extension differs from the format detected by content.",
         DETOX_EMPTY_FILE: "The text file was empty (0 bytes) and was kept as is.",
       },
       formulaCells: {
@@ -674,7 +672,8 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     sortDirection: (row) => `Direction (row ${String(row)})`,
     sortNumeric: (row) => `Sort numerically (row ${String(row)})`,
     renameColumns: "Rename columns",
-    renameColumnsHint: "Renames columns in the final header without duplicate names.",
+    renameColumnsHint: (max) =>
+      `Renames up to ${String(max)} columns in the final header without duplicate names.`,
     addRenameColumn: "Add rename rule",
     renameFrom: (row) => `Current name (row ${String(row)})`,
     renameTo: (row) => `New name (row ${String(row)})`,

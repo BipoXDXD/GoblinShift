@@ -90,16 +90,15 @@ def test_v3_png_optimize_e_quantize_rgb_e_rgba(work: Workspace) -> None:
     )
     work.add("grad.png", media.png(gradient))
 
-    plain_work = work
     item = only_ok(
         run_v3(
-            plain_work,
+            work,
             ParamsV3(output_format=OutputFormatV3.PNG, png_optimize=True, png_quantize_colors=16),
         )
     )
 
     assert item.details["format_after"] == "png"
-    reopened = plain_work.open_output("images/grad.png")
+    reopened = work.open_output("images/grad.png")
     assert reopened.format == "PNG"
     assert reopened.mode == "P"
     assert "transparency" in reopened.info

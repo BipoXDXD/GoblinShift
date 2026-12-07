@@ -234,12 +234,17 @@ const CARD_PARTS: Readonly<Record<string, CardPart>> = {
   pages: "pages",
   rotation: "rotation",
 };
-// Os mesmos rótulos do cartão (PdfPressFields), contados a partir de 1.
-const CARD_LABELS: Readonly<Record<CardPart, (position: number) => string>> = {
-  upload_id: T.cardFile,
-  pages: T.cardPages,
-  rotation: T.cardRotation,
-};
+// Os mesmos rótulos do cartão (PdfPressFields), contados a partir de 1 e resolvidos em chamada.
+function cardLabel(part: CardPart, position: number): string {
+  switch (part) {
+    case "upload_id":
+      return T.cardFile(position);
+    case "pages":
+      return T.cardPages(position);
+    case "rotation":
+      return T.cardRotation(position);
+  }
+}
 type SingleField =
   | "operation"
   | "split_mode"
@@ -248,15 +253,17 @@ type SingleField =
   | "rotation"
   | "compression"
   | "strip_metadata";
-const SINGLE_LABELS: Readonly<Record<SingleField, string>> = {
-  operation: T.operation,
-  split_mode: T.splitMode,
-  pages_per_document: T.pagesPerDocument,
-  split_ranges: T.splitRanges,
-  rotation: T.rotation,
-  compression: T.compression,
-  strip_metadata: T.stripMetadata,
-};
+function singleLabels(): Readonly<Record<SingleField, string>> {
+  return {
+    operation: T.operation,
+    split_mode: T.splitMode,
+    pages_per_document: T.pagesPerDocument,
+    split_ranges: T.splitRanges,
+    rotation: T.rotation,
+    compression: T.compression,
+    strip_metadata: T.stripMetadata,
+  };
+}
 
 /**
  * Controle para um caminho de erro relativo a `parameters`. Do formulário, `cards.n.*` aponta o
@@ -266,11 +273,12 @@ const SINGLE_LABELS: Readonly<Record<SingleField, string>> = {
  */
 export function pdfPressField(path: readonly (string | number)[]): FormField | null {
   const [field, index, part] = path.map(String);
+  const singles = singleLabels();
   if (field === "split_ranges") {
-    return { fieldId: fieldId("split_ranges"), label: SINGLE_LABELS.split_ranges };
+    return { fieldId: fieldId("split_ranges"), label: singles.split_ranges };
   }
-  if (isSingleField(field) && index === undefined) {
-    return { fieldId: fieldId(field), label: SINGLE_LABELS[field] };
+  if (isSingleField(field, singles) && index === undefined) {
+    return { fieldId: fieldId(field), label: singles[field] };
   }
   if (field === "select") {
     return { fieldId: addCardButtonId(), label: T.select };
@@ -287,11 +295,14 @@ export function pdfPressField(path: readonly (string | number)[]): FormField | n
     return null;
   }
   const position = Number(index);
-  return { fieldId: cardFieldId(position, cardPart), label: CARD_LABELS[cardPart](position + 1) };
+  return { fieldId: cardFieldId(position, cardPart), label: cardLabel(cardPart, position + 1) };
 }
 
-function isSingleField(field: string | undefined): field is SingleField {
-  return field !== undefined && Object.hasOwn(SINGLE_LABELS, field);
+function isSingleField(
+  field: string | undefined,
+  singles: Readonly<Record<SingleField, string>>,
+): field is SingleField {
+  return field !== undefined && Object.hasOwn(singles, field);
 }
 
 export function fieldId(field: SingleField): string {

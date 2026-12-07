@@ -123,47 +123,47 @@ export function disabledControls(
   };
 }
 
-const ERRORS = TEXT.imageForge.errors;
 const INTEGER = /^-?\d+$/;
 const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
 
-const integerIn = ({ min, max }: IntegerRange) =>
-  z
+const integerIn = ({ min, max }: IntegerRange) => {
+  const message = TEXT.imageForge.errors.integerBetween(min, max);
+  return z
     .string()
     .trim()
-    .regex(INTEGER, { error: ERRORS.integerBetween(min, max) })
+    .regex(INTEGER, { error: message })
     .transform(Number)
-    .pipe(
-      z
-        .int()
-        .min(min, { error: ERRORS.integerBetween(min, max) })
-        .max(max, { error: ERRORS.integerBetween(min, max) }),
-    );
+    .pipe(z.int().min(min, { error: message }).max(max, { error: message }));
+};
 
-const optionalIntegerIn = ({ min, max }: IntegerRange) =>
-  z
+const optionalIntegerIn = (range: IntegerRange) => {
+  const required = integerIn(range);
+  return z
     .string()
     .trim()
     .transform((text, context): number | null => {
       if (text === "") {
         return null;
       }
-      if (!INTEGER.test(text)) {
-        context.addIssue({ code: "custom", message: ERRORS.integerBetween(min, max) });
+      const parsed = required.safeParse(text);
+      if (!parsed.success) {
+        context.addIssue({
+          code: "custom",
+          message:
+            parsed.error.issues[0]?.message ??
+            TEXT.imageForge.errors.integerBetween(range.min, range.max),
+        });
         return z.NEVER;
       }
-      const value = Number(text);
-      if (!Number.isInteger(value) || value < min || value > max) {
-        context.addIssue({ code: "custom", message: ERRORS.integerBetween(min, max) });
-        return z.NEVER;
-      }
-      return value;
+      return parsed.data;
     });
+};
 
-const hexColor = z
-  .string()
-  .regex(HEX_COLOR, { error: ERRORS.hexColor })
-  .transform((color) => color.toUpperCase());
+const hexColor = () =>
+  z
+    .string()
+    .regex(HEX_COLOR, { error: TEXT.imageForge.errors.hexColor })
+    .transform((color) => color.toUpperCase());
 
 function parametersSchema({
   width,
@@ -180,7 +180,7 @@ function parametersSchema({
     max_height: integerIn(height),
     output_format: z.enum(OUTPUT_FORMATS, { error: TEXT.recipeFields.invalidOption }),
     jpeg_quality: integerIn(quality),
-    jpeg_background: hexColor,
+    jpeg_background: hexColor(),
     make_thumbnails: z.boolean(),
     fit: z.enum(FIT_MODES, { error: TEXT.recipeFields.invalidOption }),
     scale_percent: integerIn(scale),
@@ -244,34 +244,41 @@ export function parseImageForge(
 }
 
 const ID_PREFIX = "image-forge";
-// Os mesmos rótulos do formulário (ImageForgeFields): o resumo de erros cita o campo por eles.
-const LABELS: Readonly<Record<keyof ImageForgeFormValues, string>> = {
-  max_width: TEXT.imageForge.maxWidth,
-  max_height: TEXT.imageForge.maxHeight,
-  output_format: TEXT.imageForge.outputFormat,
-  jpeg_quality: TEXT.imageForge.jpegQuality,
-  jpeg_background: TEXT.imageForge.jpegBackground,
-  make_thumbnails: TEXT.imageForge.makeThumbnails,
-  fit: TEXT.imageForge.fit,
-  scale_percent: TEXT.imageForge.scalePercent,
-  webp_quality: TEXT.imageForge.webpQuality,
-  webp_lossless: TEXT.imageForge.webpLossless,
-  avif_quality: TEXT.imageForge.avifQuality,
-  png_optimize: TEXT.imageForge.pngOptimize,
-  png_quantize_colors: TEXT.imageForge.pngQuantizeColors,
-  target_max_bytes: TEXT.imageForge.targetMaxBytes,
-};
+// Os mesmos rótulos do formulário (ImageForgeFields): resolvidos em tempo de chamada para seguir troca de idioma.
+function labels(): Readonly<Record<keyof ImageForgeFormValues, string>> {
+  const t = TEXT.imageForge;
+  return {
+    max_width: t.maxWidth,
+    max_height: t.maxHeight,
+    output_format: t.outputFormat,
+    jpeg_quality: t.jpegQuality,
+    jpeg_background: t.jpegBackground,
+    make_thumbnails: t.makeThumbnails,
+    fit: t.fit,
+    scale_percent: t.scalePercent,
+    webp_quality: t.webpQuality,
+    webp_lossless: t.webpLossless,
+    avif_quality: t.avifQuality,
+    png_optimize: t.pngOptimize,
+    png_quantize_colors: t.pngQuantizeColors,
+    target_max_bytes: t.targetMaxBytes,
+  };
+}
 
 /** Controle para um caminho de erro relativo a `parameters`; `null` fora do formulário. */
 export function imageForgeField(path: readonly (string | number)[]): FormField | null {
   const [field] = path.map(String);
-  return field !== undefined && isFormField(field)
-    ? { fieldId: fieldId(field), label: LABELS[field] }
+  const current = labels();
+  return field !== undefined && isFormField(field, current)
+    ? { fieldId: fieldId(field), label: current[field] }
     : null;
 }
 
-function isFormField(field: string): field is keyof ImageForgeFormValues {
-  return Object.hasOwn(LABELS, field);
+function isFormField(
+  field: string,
+  current: Readonly<Record<keyof ImageForgeFormValues, string>>,
+): field is keyof ImageForgeFormValues {
+  return Object.hasOwn(current, field);
 }
 
 export function fieldId(field: string): string {

@@ -98,16 +98,18 @@ def test_v3_split_ranges_vira_params() -> None:
             "pages_per_document": 2,
             "split_ranges": [{"first_page": 1, "last_page": 2}],
         },
-        # Mesmo igual ao default, explícito é mutuamente exclusivo com split_ranges.
-        {
-            "operation": "split",
-            "pages_per_document": 1,
-            "split_ranges": [{"first_page": 1, "last_page": 2}],
-        },
     ],
 )
 def test_combinacoes_invalidas_de_split_ranges_sao_recusadas(raw: dict[str, object]) -> None:
     assert errors(raw) == [()]
+
+
+def test_split_ranges_permite_roundtrip_canonico_com_pages_per_document_default() -> None:
+    resolved = CATALOG.resolve(
+        "pdf-press", 3, {"operation": "split", "split_ranges": [{"first_page": 1, "last_page": 2}]}
+    )
+    assert resolved["pages_per_document"] == 1
+    assert CATALOG.resolve("pdf-press", 3, resolved) == resolved
 
 
 @pytest.mark.parametrize(

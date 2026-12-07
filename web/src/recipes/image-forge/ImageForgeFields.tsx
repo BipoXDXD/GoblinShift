@@ -5,6 +5,7 @@ import { FieldGroup } from "../../components/a11y/FieldGroup";
 import { formatBytes, formatCount } from "../../format";
 import { TEXT } from "../../text";
 import type { RecipeFieldsProps } from "../types";
+import { useDraftLocaleSync } from "../useDraftLocaleSync";
 import {
   disabledControls,
   fieldId,
@@ -66,6 +67,9 @@ export function ImageForgeFields({
   const [values, setValues] = useState(settings.defaults);
   const { limits, disabledValues } = settings;
   const disabled = disabledControls(values);
+  useDraftLocaleSync(() => {
+    onDraftChange(parseImageForge(values, settings));
+  });
 
   const update = (next: ImageForgeFormValues): void => {
     setValues(next);

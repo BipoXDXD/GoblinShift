@@ -10,7 +10,7 @@ As versões 1 e 2 das cinco receitas publicadas em `src/goblinshift/catalog/vers
 1. **`image-forge` v3:** saída **AVIF** (`image/avif`), otimização/quantização de **PNG** sem dependência GPL (`png_optimize`, `png_quantize_colors` via Pillow `MEDIANCUT`/`FASTOCTREE`), e busca binária de **tamanho-alvo** em bytes (`target_max_bytes`) em saídas com perda (`jpeg`, `webp`, `avif`).
 2. **`csv-janitor` v3:** ordenação explícita (`sort_by`, até 3 chaves, comparação textual ou `Decimal` opt-in), renomeação de colunas (`rename_columns`), remoção de colunas vazias (`drop_empty_columns`), preenchimento opt-in de linhas curtas (`fill_short_rows`), deduplicação normalizada (`deduplicate_normalized`), além de estatísticas por coluna (`column_stats`) e contagem de linhas curtas preenchidas no relatório.
 3. **`pdf-press` v3:** divisão por múltiplos intervalos livres (`split_ranges`) em uma única execução `split` (mutuamente exclusiva com `pages_per_document`), preservando rotação, compressão sem perdas, `strip_metadata` e `page-map.json`.
-4. **`downloads-detox` v3:** normalização de caixa/slug (`name_case`), modelo de nome com lista fechada de placeholders (`name_template`: `{index}`, `{name}`, `{kind}`) e avisos no relatório para extensão divergente da assinatura mágica (`DETOX_EXTENSION_MISMATCH`) e arquivo texto vazio (`DETOX_EMPTY_FILE`).
+4. **`downloads-detox` v3:** normalização de caixa/slug (`name_case`), modelo de nome com lista fechada de placeholders (`name_template`: `{index}`, `{name}`, `{kind}`) e aviso no relatório para arquivo texto vazio (`DETOX_EMPTY_FILE`), mantendo rejeição estrita em `classify()` quando a assinatura mágica diverge da extensão.
 
 ## Decisão
 

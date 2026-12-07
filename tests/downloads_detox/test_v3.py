@@ -19,7 +19,7 @@ from goblinshift.processing.downloads_detox import (
     params_from_mapping,
     params_v3_from_mapping,
 )
-from goblinshift.processing.downloads_detox.classify import Format, extension_matches_format
+from goblinshift.processing.downloads_detox.classify import Format
 from goblinshift.processing.downloads_detox.naming import destination
 from goblinshift.processing.recipe import ItemOk, ItemRejected, ItemWarningCode
 from tests.downloads_detox import samples
@@ -101,30 +101,6 @@ def test_name_template_valido_com_placeholders_permitidos_e_aceito() -> None:
     assert params.name_template == "lote-{kind}-{index}-{name}"
 
 
-@pytest.mark.parametrize(
-    ("name", "fmt", "expected"),
-    [
-        ("foto.jpg", Format.JPEG, True),
-        ("foto.jpeg", Format.JPEG, True),
-        ("FOTO.JPEG", Format.JPEG, True),
-        ("foto.png", Format.JPEG, False),
-        ("foto.png", Format.PNG, True),
-        ("dados.csv", Format.CSV, True),
-        ("notas.txt", Format.TXT, True),
-        ("notas.md", Format.TXT, False),
-        ("arq.zip", Format.ZIP, True),
-        ("doc.pdf", Format.PDF, True),
-        ("img.webp", Format.WEBP, True),
-        ("anim.gif", Format.GIF, True),
-        ("sem_extensao", Format.TXT, True),
-    ],
-)
-def test_extension_matches_format_confere_extensoes_suportadas(
-    name: str, fmt: Format, expected: bool
-) -> None:
-    assert extension_matches_format(name, fmt) is expected
-
-
 def test_naming_slug_normaliza_stem_para_ascii_minusculas() -> None:
     params = Params(name_case=NameCase.SLUG)
 
@@ -162,10 +138,9 @@ def test_receita_v3_emite_aviso_de_arquivo_vazio_sem_mudar_v1_v2(tmp_path: Path)
     v2_dir = tmp_path / "v2"
     v2_dir.mkdir()
     w2 = Workspace(v2_dir)
-    for w in (w2,):
-        w.add("vazio.txt", b"")
-        w.add("vazio.csv", b"")
-        w.add("ok.txt", b"ola")
+    w2.add("vazio.txt", b"")
+    w2.add("vazio.csv", b"")
+    w2.add("ok.txt", b"ola")
 
     report_v2 = w2.run(Params(deduplicate=False), recipe=DownloadsDetox(accepted=V2_FORMATS))
     assert all(isinstance(item, ItemOk) and item.warnings == () for item in report_v2.items)
@@ -188,22 +163,6 @@ def test_receita_v3_emite_aviso_de_arquivo_vazio_sem_mudar_v1_v2(tmp_path: Path)
     assert item1.warnings == ()
     assert isinstance(item2, ItemOk)
     assert item2.warnings == ()
-
-
-def test_receita_v3_emite_extension_mismatch_quando_classify_aceita_divergencia(
-    work: Workspace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    work.add("foto.png", samples.jpeg())
-    monkeypatch.setattr(
-        "goblinshift.processing.downloads_detox.recipe.classify",
-        lambda source, name, accepted: Format.JPEG,
-    )
-
-    report = work.run(recipe=DownloadsDetox(accepted=V2_FORMATS, report_anomalies=True))
-
-    [item] = report.items
-    assert isinstance(item, ItemOk)
-    assert [w.code for w in item.warnings] == [ItemWarningCode.DETOX_EXTENSION_MISMATCH]
 
 
 def test_receita_v3_continua_rejeitando_extensao_divergente_padrao(work: Workspace) -> None:

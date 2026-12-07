@@ -17,7 +17,7 @@ atingido nem na qualidade mínima permitida.
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import assert_never
+from typing import BinaryIO, assert_never
 
 from PIL import Image
 
@@ -278,7 +278,7 @@ class _Writer:
 def _encode_with_plan(
     image: Image.Image,
     save_format: SaveFormat,
-    stream: io.BytesIO | io.BufferedWriter | object,
+    stream: BinaryIO,
     plan: ForgePlan,
     quality_override: int | None = None,
 ) -> None:
@@ -300,7 +300,7 @@ def _encode_with_plan(
     encode(
         image,
         save_format,
-        stream,  # type: ignore[arg-type]
+        stream,
         jpeg_quality=jpeg_quality,
         jpeg_background=plan.jpeg_background,
         webp_quality=webp_quality,

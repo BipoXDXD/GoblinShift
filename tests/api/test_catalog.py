@@ -143,7 +143,7 @@ def test_versao_retirada_fica_fora_e_a_deprecated_aparece_com_o_estado() -> None
     ]
 
 
-def test_csv_janitor_lista_a_v1_deprecated_e_a_v2_atual() -> None:
+def test_csv_janitor_lista_v1_v2_deprecated_e_v3_atual() -> None:
     body = catalog_response(CATALOG).model_dump(mode="json")
 
     [recipe] = [recipe for recipe in body["recipes"] if recipe["recipe_id"] == "csv-janitor"]

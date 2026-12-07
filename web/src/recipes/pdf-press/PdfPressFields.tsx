@@ -6,6 +6,7 @@ import { moveItem, ReorderableList } from "../../components/a11y/ReorderableList
 import { Button } from "../../components/ui/Button";
 import { TEXT } from "../../text";
 import type { RecipeFieldsProps, RecipeInput } from "../types";
+import { useDraftLocaleSync } from "../useDraftLocaleSync";
 import {
   addCardButtonId,
   cardFieldId,
@@ -42,6 +43,9 @@ export function PdfPressFields({
 }: RecipeFieldsProps<"pdf-press", PdfPressSettings>): ReactElement {
   const [values, setValues] = useState(settings.defaults);
   const pendingFocus = useRef<string | null>(null);
+  useDraftLocaleSync(() => {
+    onDraftChange(parsePdfPress(values, settings, inputs));
+  });
 
   useEffect(() => {
     onDraftChange(parsePdfPress(values, settings, inputs));

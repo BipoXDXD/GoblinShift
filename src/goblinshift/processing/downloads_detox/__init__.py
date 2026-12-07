@@ -6,7 +6,6 @@ Só biblioteca padrão: o Detox classifica e copia bytes, nunca decodifica conte
 from goblinshift.processing.downloads_detox.classify import (
     V1_FORMATS,
     V2_FORMATS,
-    extension_matches_format,
 )
 from goblinshift.processing.downloads_detox.params import (
     DEFAULT_NAME_PREFIX,
@@ -48,7 +47,6 @@ __all__ = [
     "NameCase",
     "NameMode",
     "Params",
-    "extension_matches_format",
     "params_from_mapping",
     "params_v3_from_mapping",
 ]

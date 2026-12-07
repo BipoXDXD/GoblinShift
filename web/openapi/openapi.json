@@ -12268,7 +12268,6 @@
           "THUMBNAIL_BEFORE_TARGET",
           "IMAGE_TARGET_SIZE_UNMET",
           "CSV_SHORT_ROWS_FILLED",
-          "DETOX_EXTENSION_MISMATCH",
           "DETOX_EMPTY_FILE"
         ],
         "title": "ItemWarningCode",

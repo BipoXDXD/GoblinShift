@@ -67,7 +67,7 @@ class PdfPressV3Parameters(BaseModel):
             raise ValueError("pages_per_document só se aplica à operação split")
         if self.split_ranges is not None and self.operation is not Operation.SPLIT:
             raise ValueError("split_ranges só se aplica à operação split")
-        if self.split_ranges is not None and "pages_per_document" in self.model_fields_set:
+        if self.split_ranges is not None and self.pages_per_document != DEFAULT_PAGES_PER_DOCUMENT:
             raise ValueError("pages_per_document e split_ranges são mutuamente exclusivos")
         if "rotation" in self.model_fields_set and self.operation not in _ROTATING_OPERATIONS:
             raise ValueError("rotation só se aplica a merge e split")

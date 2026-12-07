@@ -563,7 +563,7 @@ describe("Execução: detalhe por arquivo", () => {
       items: [
         item(0, { warnings: ["IMAGE_TARGET_SIZE_UNMET"] }),
         item(1, { warnings: ["CSV_SHORT_ROWS_FILLED"] }),
-        item(2, { warnings: ["DETOX_EXTENSION_MISMATCH", "DETOX_EMPTY_FILE"] }),
+        item(2, { warnings: ["DETOX_EMPTY_FILE"] }),
       ],
     });
 
@@ -576,9 +576,6 @@ describe("Execução: detalhe por arquivo", () => {
     );
     expect(entries[1]).toHaveTextContent(
       "Havia linhas com menos colunas que o cabeçalho; os campos faltantes foram preenchidos como vazios.",
-    );
-    expect(entries[2]).toHaveTextContent(
-      "A extensão do arquivo original difere do formato detectado pelo conteúdo.",
     );
     expect(entries[2]).toHaveTextContent(
       "O arquivo de texto estava vazio (0 bytes) e foi mantido assim.",

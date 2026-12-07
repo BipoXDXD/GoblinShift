@@ -44,7 +44,7 @@ VERSION_3 = 3
 MAX_TABLES = 5
 OUTPUT_EXTENSION = ".csv"
 FALLBACK_STEM = "tabela"
-MAX_COLUMN_STATS_JSON_CHARS = 32 * 1024
+MAX_COLUMN_STATS_JSON_BYTES = 32 * 1024
 
 
 class CsvJanitor:
@@ -113,8 +113,12 @@ def _report_warning(warning: TableWarning, cleaned: TableCleaned) -> ReportWarni
 
 
 def _serialize_column_stats(stats: tuple[ColumnStats, ...]) -> str:
-    entries = [
-        {
+    # Constrói o JSON de forma incremental dentro do teto exato de bytes UTF-8 (O(n)).
+    parts: list[str] = []
+    # 2 bytes para `[` e `]`
+    used_bytes = 2
+    for stat in stats:
+        entry = {
             "column": shortened_column_name(stat.column),
             "non_empty_count": stat.non_empty_count,
             "empty_count": stat.empty_count,
@@ -123,13 +127,13 @@ def _serialize_column_stats(stats: tuple[ColumnStats, ...]) -> str:
                 {"value": top.value, "count": top.count} for top in stat.top_values
             ],
         }
-        for stat in stats
-    ]
-    encoded = json.dumps(entries, ensure_ascii=False, separators=(",", ":"))
-    while len(encoded) > MAX_COLUMN_STATS_JSON_CHARS and entries:
-        entries.pop()
-        encoded = json.dumps(entries, ensure_ascii=False, separators=(",", ":"))
-    return encoded
+        serialized = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+        item_bytes = len(serialized.encode("utf-8")) + (1 if parts else 0)
+        if used_bytes + item_bytes > MAX_COLUMN_STATS_JSON_BYTES:
+            break
+        parts.append(serialized)
+        used_bytes += item_bytes
+    return f"[{','.join(parts)}]"
 
 
 def output_name(original_name: str) -> str:
