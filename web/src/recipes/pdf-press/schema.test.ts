@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { TEXT } from "../../text";
-import type { RecipeDraft, RecipeInput, RecipeParametersAt } from "../types";
+import type { RecipeDraft, RecipeInput, RecipeParameters } from "../types";
 import {
   cardFieldId,
   pageMapPreview,
@@ -16,18 +16,20 @@ import {
   type Rotation,
 } from "./schema";
 
-type Parameters = RecipeParametersAt<"pdf-press", 2>;
+type Parameters = RecipeParameters<"pdf-press">;
 
 const SETTINGS: PdfPressSettings = {
   defaults: {
     operation: "merge",
+    split_mode: "pages",
     pages_per_document: "1",
+    split_ranges: "",
     rotation: 0,
     compression: "none",
     strip_metadata: true,
     cards: [],
   },
-  limits: { maxPages: 200, maxRanges: 4, maxOutputPages: 400 },
+  limits: { maxPages: 200, maxRanges: 4, maxSplitRanges: 3, maxOutputPages: 400 },
 };
 const A: RecipeInput = { uploadId: "4eb3e442-3f30-4d83-8d34-cb18a99a46cb", name: "a.pdf" };
 const B: RecipeInput = { uploadId: "1b8f283e-32ee-4687-9bd1-ae2f75f93cc2", name: "b.pdf" };
@@ -56,7 +58,7 @@ function issuesOf(draft: RecipeDraft<"pdf-press">) {
 }
 
 describe("constantes espelham os tipos gerados", () => {
-  it("cobrem as uniões da spec da v2", () => {
+  it("cobrem as uniões da spec da v3", () => {
     expectTypeOf<(typeof OPERATIONS)[number]>().toEqualTypeOf<
       NonNullable<Parameters["operation"]>
     >();
@@ -68,12 +70,12 @@ describe("constantes espelham os tipos gerados", () => {
 });
 
 describe("parsePdfPress", () => {
-  it("merge manda a operação, a rotação, a compressão e o strip_metadata, na versão 2", () => {
+  it("merge manda a operação, a rotação, a compressão e o strip_metadata, na versão 3", () => {
     expect(parsePdfPress(values({ compression: "lossless" }), SETTINGS, [A])).toEqual({
       ok: true,
       command: {
         recipe_id: "pdf-press",
-        recipe_version: 2,
+        recipe_version: 3,
         parameters: {
           operation: "merge",
           rotation: 0,
@@ -84,9 +86,15 @@ describe("parsePdfPress", () => {
     });
   });
 
-  it("split manda o tamanho do grupo como número e a rotação global", () => {
+  it("split por páginas manda pages_per_document sem split_ranges", () => {
     const draft = parsePdfPress(
-      values({ operation: "split", pages_per_document: " 3 ", rotation: 270 }),
+      values({
+        operation: "split",
+        split_mode: "pages",
+        pages_per_document: " 3 ",
+        split_ranges: "inválido",
+        rotation: 270,
+      }),
       SETTINGS,
       [],
     );
@@ -97,6 +105,67 @@ describe("parsePdfPress", () => {
       rotation: 270,
       ...COMMON,
     });
+    expect(parametersOf(draft)).not.toHaveProperty("split_ranges");
+  });
+
+  it("split por intervalos manda split_ranges sem pages_per_document", () => {
+    const draft = parsePdfPress(
+      values({
+        operation: "split",
+        split_mode: "ranges",
+        pages_per_document: "0",
+        split_ranges: "1-3, 5, 8-",
+        rotation: 90,
+      }),
+      SETTINGS,
+      [],
+    );
+
+    expect(parametersOf(draft)).toEqual({
+      operation: "split",
+      split_ranges: [
+        { first_page: 1, last_page: 3 },
+        { first_page: 5, last_page: 5 },
+        { first_page: 8, last_page: null },
+      ],
+      rotation: 90,
+      ...COMMON,
+    });
+    expect(parametersOf(draft)).not.toHaveProperty("pages_per_document");
+  });
+
+  it("split por intervalos recusa vazio, sintaxe inválida e excesso de intervalos", () => {
+    expect(
+      issuesOf(
+        parsePdfPress(
+          values({ operation: "split", split_mode: "ranges", split_ranges: "" }),
+          SETTINGS,
+          [],
+        ),
+      ),
+    ).toEqual([
+      {
+        fieldId: "pdf-press-split_ranges",
+        label: "Intervalos de páginas",
+        message: TEXT.pdfPress.ranges.empty,
+      },
+    ]);
+
+    expect(
+      issuesOf(
+        parsePdfPress(
+          values({ operation: "split", split_mode: "ranges", split_ranges: "1, 2, 3, 4" }),
+          SETTINGS,
+          [],
+        ),
+      ),
+    ).toEqual([
+      {
+        fieldId: "pdf-press-split_ranges",
+        label: "Intervalos de páginas",
+        message: "Use no máximo 3 intervalos.",
+      },
+    ]);
   });
 
   it("rotação global só vai no comando de merge e split", () => {
@@ -136,7 +205,7 @@ describe("parsePdfPress", () => {
       ok: true,
       command: {
         recipe_id: "pdf-press",
-        recipe_version: 2,
+        recipe_version: 3,
         parameters: expect.objectContaining({
           select: [
             { upload_id: A.uploadId, first_page: 1, last_page: 3, rotation: 90 },
@@ -265,7 +334,10 @@ describe("parsePdfPress", () => {
 describe("pdfPressField", () => {
   it.each([
     [["operation"], "pdf-press-operation", "O que fazer com os PDFs"],
+    [["split_mode"], "pdf-press-split_mode", "Como separar as páginas"],
     [["pages_per_document"], "pdf-press-pages_per_document", "Páginas por parte"],
+    [["split_ranges"], "pdf-press-split_ranges", "Intervalos de páginas"],
+    [["split_ranges", "0", "first_page"], "pdf-press-split_ranges", "Intervalos de páginas"],
     [["rotation"], "pdf-press-rotation", "Girar as páginas"],
     [["compression"], "pdf-press-compression", "Compressão"],
     [["strip_metadata"], "pdf-press-strip_metadata", "Remover autor e datas das anotações"],
@@ -320,6 +392,30 @@ describe("pageMapPreview", () => {
     expect(
       pageMapPreview(values({ operation: "split", pages_per_document: "dois" }), [A], 200),
     ).toEqual([{ name: "a.pdf", entries: ["partes de dois páginas, na ordem"] }]);
+  });
+
+  it("split por intervalos lista os intervalos previstos por PDF", () => {
+    expect(
+      pageMapPreview(
+        values({
+          operation: "split",
+          split_mode: "ranges",
+          split_ranges: "1-3, 5, 8-",
+          rotation: 90,
+        }),
+        [A],
+        200,
+      ),
+    ).toEqual([
+      {
+        name: "a.pdf",
+        entries: [
+          "a.pdf, páginas 1 a 3, giradas 90°",
+          "a.pdf, página 5, girada 90°",
+          "a.pdf, da página 8 até o fim, giradas 90°",
+        ],
+      },
+    ]);
   });
 
   it("select descreve página, intervalo, até o fim e rotação de cada cartão", () => {

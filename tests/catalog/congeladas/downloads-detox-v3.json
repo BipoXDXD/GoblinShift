@@ -1,0 +1,87 @@
+{
+  "defaults": {
+    "deduplicate": true,
+    "group_by": "kind",
+    "name_case": "preserve",
+    "name_mode": "preserve",
+    "name_prefix": "file",
+    "name_template": null
+  },
+  "variant_schema": {
+    "properties": {
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "deduplicate": {
+            "default": true,
+            "title": "Deduplicate",
+            "type": "boolean"
+          },
+          "group_by": {
+            "default": "kind",
+            "enum": [
+              "kind",
+              "none"
+            ],
+            "title": "GroupBy",
+            "type": "string"
+          },
+          "name_case": {
+            "default": "preserve",
+            "description": "Normalização de caixa/slug do nome de saída na v3.",
+            "enum": [
+              "preserve",
+              "slug"
+            ],
+            "title": "NameCase",
+            "type": "string"
+          },
+          "name_mode": {
+            "default": "preserve",
+            "enum": [
+              "preserve",
+              "indexed"
+            ],
+            "title": "NameMode",
+            "type": "string"
+          },
+          "name_prefix": {
+            "default": "file",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name Prefix",
+            "type": "string"
+          },
+          "name_template": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "DownloadsDetoxV3Parameters",
+        "type": "object"
+      },
+      "recipe_id": {
+        "const": "downloads-detox"
+      },
+      "recipe_version": {
+        "const": 3
+      }
+    },
+    "required": [
+      "recipe_id",
+      "recipe_version",
+      "parameters"
+    ],
+    "title": "downloads-detox v3",
+    "type": "object"
+  }
+}

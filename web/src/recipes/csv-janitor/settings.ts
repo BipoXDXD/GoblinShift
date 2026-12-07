@@ -7,6 +7,7 @@ import {
   ENCODINGS,
   FILTER_OPS,
   FORMULA_GUARDS,
+  SORT_DIRECTIONS,
   type CsvJanitorFormValues,
   type CsvJanitorLimits,
 } from "./schema";
@@ -31,15 +32,29 @@ const defaultsSchema = z.object({
     z.object({ column: z.string(), op: z.enum(FILTER_OPS), value: z.string().nullable() }),
   ),
   deduplicate_by: columns,
+  deduplicate_normalized: z.boolean(),
   output_columns: columns.nullable(),
   formula_guard: z.enum(FORMULA_GUARDS),
+  sort_by: z.array(
+    z.object({
+      column: z.string(),
+      direction: z.enum(SORT_DIRECTIONS),
+      numeric: z.boolean(),
+    }),
+  ),
+  rename_columns: z.record(z.string(), z.string()),
+  drop_empty_columns: z.boolean(),
+  fill_short_rows: z.boolean(),
 });
 
 // Uma configuração não referencia mais colunas do que uma tabela pode ter (1.7); o máximo de
-// filtros só existe no schema dos parâmetros.
+// filtros e de ordenações só existe no schema dos parâmetros.
 const limitsSchema = z.object({ columns: z.int().positive() });
 const schemaBounds = z.object({
-  properties: z.object({ filters: z.object({ maxItems: z.int().positive() }) }),
+  properties: z.object({
+    filters: z.object({ maxItems: z.int().positive() }),
+    sort_by: z.object({ maxItems: z.int().positive() }),
+  }),
 });
 
 /** `null` quando o catálogo não traz a versão no formato que este formulário conhece. */
@@ -57,6 +72,7 @@ export function csvJanitorSettings(
     limits: {
       maxColumns: limits.data.columns,
       maxFilters: bounds.data.properties.filters.maxItems,
+      maxSortKeys: bounds.data.properties.sort_by.maxItems,
     },
   };
 }
@@ -79,7 +95,19 @@ function formValuesOf(defaults: z.infer<typeof defaultsSchema>): CsvJanitorFormV
       value: filter.value ?? "",
     })),
     deduplicate_by: defaults.deduplicate_by.join("\n"),
+    deduplicate_normalized: defaults.deduplicate_normalized,
     output_columns: (defaults.output_columns ?? []).join("\n"),
     formula_guard: defaults.formula_guard,
+    sort_by: defaults.sort_by.map((item, index) => ({
+      key: `default-${String(index)}`,
+      ...item,
+    })),
+    rename_columns: Object.entries(defaults.rename_columns).map(([from, to], index) => ({
+      key: `default-${String(index)}`,
+      from,
+      to,
+    })),
+    drop_empty_columns: defaults.drop_empty_columns,
+    fill_short_rows: defaults.fill_short_rows,
   };
 }

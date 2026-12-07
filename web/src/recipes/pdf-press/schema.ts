@@ -2,19 +2,21 @@ import { z } from "zod";
 
 import { formIssue, type FormField } from "../../components/a11y/ErrorSummary";
 import { TEXT } from "../../text";
-import type { RecipeDraft, RecipeInput, RecipeParametersAt } from "../types";
+import type { RecipeDraft, RecipeInput, RecipeParameters } from "../types";
 import { parsePageRanges, type PageRangeText } from "./pageRanges";
 
-// Formulário da variante pdf-press v2 (ADR 070). Tipos e opções vêm do código gerado da spec;
-// defaults e limites, que o tipo não carrega, vêm de GET /catalog em tempo de execução
-// (settings.ts). Presets v1 abrem aqui sem o `select`, que cita uploads de outra execução.
-type Parameters = RecipeParametersAt<"pdf-press", 2>;
+// Formulário da variante pdf-press v3 (ADR 070 e ADR 077). Tipos e opções vêm do código gerado
+// da spec; defaults e limites, que o tipo não carrega, vêm de GET /catalog em tempo de execução
+// (settings.ts). Presets v1/v2 abrem aqui sem o `select`, que cita uploads de outra execução.
+type Parameters = RecipeParameters<"pdf-press">;
 type Operation = NonNullable<Parameters["operation"]>;
 export type Rotation = NonNullable<Parameters["rotation"]>;
 export type Compression = NonNullable<Parameters["compression"]>;
 type RangeParameters = NonNullable<Parameters["select"]>[number];
 
 export const OPERATIONS = ["merge", "split", "select"] as const satisfies readonly Operation[];
+export const SPLIT_MODES = ["pages", "ranges"] as const;
+export type SplitMode = (typeof SPLIT_MODES)[number];
 export const ROTATIONS = [0, 90, 180, 270] as const satisfies readonly Rotation[];
 export const COMPRESSIONS = ["none", "lossless"] as const satisfies readonly Compression[];
 
@@ -32,7 +34,9 @@ export interface PageCard {
 /** Valores do formulário; números e intervalos ficam como o texto digitado. */
 export interface PdfPressFormValues {
   readonly operation: Operation;
+  readonly split_mode: SplitMode;
   readonly pages_per_document: string;
+  readonly split_ranges: string;
   /** Só vai no comando de merge e split; no select, cada cartão tem a sua. */
   readonly rotation: Rotation;
   readonly compression: Compression;
@@ -45,6 +49,8 @@ export interface PdfPressLimits {
   readonly maxPages: number;
   /** Quantos intervalos o `select` aceita (o `maxItems` do schema). */
   readonly maxRanges: number;
+  /** Quantos intervalos o `split_ranges` aceita (o `maxItems` do schema). */
+  readonly maxSplitRanges: number;
   /** Teto de páginas de saída: a soma dos intervalos fechados não pode passar dele. */
   readonly maxOutputPages: number;
 }
@@ -90,7 +96,7 @@ function closedPages(select: readonly RangeParameters[]): number {
 }
 
 function parametersSchema(
-  { maxPages, maxRanges, maxOutputPages }: PdfPressLimits,
+  { maxPages, maxRanges, maxSplitRanges, maxOutputPages }: PdfPressLimits,
   inputs: readonly RecipeInput[],
 ): z.ZodType<Parameters> {
   const uploadIds = new Set(inputs.map((input) => input.uploadId));
@@ -101,8 +107,8 @@ function parametersSchema(
     rotation,
   });
   const commonShape = { compression: z.enum(COMPRESSIONS), strip_metadata: z.boolean() };
-  // Só o split leva pages_per_document, só merge e split levam a rotação global e só o select
-  // leva a lista: a API recusa o resto (ADR 035 e 070).
+  // Só o split leva pages_per_document ou split_ranges (mutuamente exclusivos, ADR 077), só
+  // merge e split levam a rotação global e só o select leva a lista: a API recusa o resto.
   return z.discriminatedUnion("operation", [
     z.object({ operation: z.literal("merge"), rotation, ...commonShape }).transform((parsed) => ({
       operation: "merge" as const,
@@ -112,16 +118,53 @@ function parametersSchema(
     z
       .object({
         operation: z.literal("split"),
-        pages_per_document: integerUpTo(maxPages),
+        split_mode: z.enum(SPLIT_MODES, { error: TEXT.recipeFields.invalidOption }),
+        pages_per_document: z.string(),
+        split_ranges: z.string(),
         rotation,
         ...commonShape,
       })
-      .transform((parsed) => ({
-        operation: "split" as const,
-        pages_per_document: parsed.pages_per_document,
-        rotation: parsed.rotation,
-        ...common(parsed),
-      })),
+      .transform((parsed, context): Parameters => {
+        if (parsed.split_mode === "pages") {
+          const count = integerUpTo(maxPages).safeParse(parsed.pages_per_document);
+          if (!count.success) {
+            for (const issue of count.error.issues) {
+              context.addIssue({
+                code: "custom",
+                path: ["pages_per_document"],
+                message: issue.message,
+              });
+            }
+            return z.NEVER;
+          }
+          return {
+            operation: "split",
+            pages_per_document: count.data,
+            rotation: parsed.rotation,
+            ...common(parsed),
+          };
+        }
+        const ranges = pagesUpTo(maxPages)
+          .refine((items) => items.length <= maxSplitRanges, {
+            error: ERRORS.tooManyRanges(maxSplitRanges),
+          })
+          .safeParse(parsed.split_ranges);
+        if (!ranges.success) {
+          for (const issue of ranges.error.issues) {
+            context.addIssue({ code: "custom", path: ["split_ranges"], message: issue.message });
+          }
+          return z.NEVER;
+        }
+        return {
+          operation: "split",
+          split_ranges: ranges.data.map((range) => ({
+            first_page: range.first,
+            last_page: range.last,
+          })),
+          rotation: parsed.rotation,
+          ...common(parsed),
+        };
+      }),
     z
       .object({
         operation: z.literal("select"),
@@ -179,7 +222,7 @@ export function parsePdfPress(
   }
   return {
     ok: true,
-    command: { recipe_id: "pdf-press", recipe_version: 2, parameters: result.data },
+    command: { recipe_id: "pdf-press", recipe_version: 3, parameters: result.data },
   };
 }
 
@@ -191,31 +234,51 @@ const CARD_PARTS: Readonly<Record<string, CardPart>> = {
   pages: "pages",
   rotation: "rotation",
 };
-// Os mesmos rótulos do cartão (PdfPressFields), contados a partir de 1.
-const CARD_LABELS: Readonly<Record<CardPart, (position: number) => string>> = {
-  upload_id: T.cardFile,
-  pages: T.cardPages,
-  rotation: T.cardRotation,
-};
+// Os mesmos rótulos do cartão (PdfPressFields), contados a partir de 1 e resolvidos em chamada.
+function cardLabel(part: CardPart, position: number): string {
+  switch (part) {
+    case "upload_id":
+      return T.cardFile(position);
+    case "pages":
+      return T.cardPages(position);
+    case "rotation":
+      return T.cardRotation(position);
+  }
+}
 type SingleField =
-  "operation" | "pages_per_document" | "rotation" | "compression" | "strip_metadata";
-const SINGLE_LABELS: Readonly<Record<SingleField, string>> = {
-  operation: T.operation,
-  pages_per_document: T.pagesPerDocument,
-  rotation: T.rotation,
-  compression: T.compression,
-  strip_metadata: T.stripMetadata,
-};
+  | "operation"
+  | "split_mode"
+  | "pages_per_document"
+  | "split_ranges"
+  | "rotation"
+  | "compression"
+  | "strip_metadata";
+function singleLabels(): Readonly<Record<SingleField, string>> {
+  return {
+    operation: T.operation,
+    split_mode: T.splitMode,
+    pages_per_document: T.pagesPerDocument,
+    split_ranges: T.splitRanges,
+    rotation: T.rotation,
+    compression: T.compression,
+    strip_metadata: T.stripMetadata,
+  };
+}
 
 /**
  * Controle para um caminho de erro relativo a `parameters`. Do formulário, `cards.n.*` aponta o
- * campo do cartão; do servidor, `select.n.*` aponta o grupo, porque um cartão gera vários
- * intervalos e o índice do servidor é o do intervalo. `null` fora do formulário.
+ * campo do cartão; do servidor, `select.n.*` aponta o grupo e `split_ranges.n.*` aponta o campo
+ * de intervalos, porque um cartão gera vários intervalos e o índice do servidor é o do intervalo.
+ * `null` fora do formulário.
  */
 export function pdfPressField(path: readonly (string | number)[]): FormField | null {
   const [field, index, part] = path.map(String);
-  if (isSingleField(field) && index === undefined) {
-    return { fieldId: fieldId(field), label: SINGLE_LABELS[field] };
+  const singles = singleLabels();
+  if (field === "split_ranges") {
+    return { fieldId: fieldId("split_ranges"), label: singles.split_ranges };
+  }
+  if (isSingleField(field, singles) && index === undefined) {
+    return { fieldId: fieldId(field), label: singles[field] };
   }
   if (field === "select") {
     return { fieldId: addCardButtonId(), label: T.select };
@@ -232,11 +295,14 @@ export function pdfPressField(path: readonly (string | number)[]): FormField | n
     return null;
   }
   const position = Number(index);
-  return { fieldId: cardFieldId(position, cardPart), label: CARD_LABELS[cardPart](position + 1) };
+  return { fieldId: cardFieldId(position, cardPart), label: cardLabel(cardPart, position + 1) };
 }
 
-function isSingleField(field: string | undefined): field is SingleField {
-  return field !== undefined && Object.hasOwn(SINGLE_LABELS, field);
+function isSingleField(
+  field: string | undefined,
+  singles: Readonly<Record<SingleField, string>>,
+): field is SingleField {
+  return field !== undefined && Object.hasOwn(singles, field);
 }
 
 export function fieldId(field: SingleField): string {
@@ -280,6 +346,26 @@ export function pageMapPreview(
             },
           ];
     case "split": {
+      if (values.split_mode === "ranges") {
+        const parsed = parsePageRanges(values.split_ranges, maxPage);
+        if (!parsed.ok) {
+          const text = values.split_ranges.trim();
+          return text === ""
+            ? []
+            : inputs.map((input) => ({
+                name: input.name,
+                entries: [PREVIEW.page(input.name, text) + turned],
+              }));
+        }
+        return inputs.map((input) => ({
+          name: input.name,
+          entries: parsed.ranges.map(
+            (range) =>
+              rangeEntry(input.name, range) +
+              (range.first === range.last ? PREVIEW.rotated(values.rotation) : turned),
+          ),
+        }));
+      }
       const size = withoutLeadingZeros(values.pages_per_document.trim());
       const pages = PREVIEW.pages[size === "1" ? 0 : 1];
       return inputs.map((input) => ({

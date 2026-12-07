@@ -887,7 +887,7 @@ describe("Bancada", () => {
 
     await screen.findByRole("heading", { level: 1, name: "Execução" });
     const body = await bodyOf(runRequests(api.requests)[0]);
-    expect(body).toMatchObject({ recipe_id: "image-forge", recipe_version: 2 });
+    expect(body).toMatchObject({ recipe_id: "image-forge", recipe_version: 3 });
     expect(body.parameters).toEqual({
       max_width: 1600,
       max_height: 1600,
@@ -899,10 +899,14 @@ describe("Bancada", () => {
       scale_percent: 100,
       webp_quality: 80,
       webp_lossless: false,
+      avif_quality: 65,
+      png_optimize: false,
+      png_quantize_colors: null,
+      target_max_bytes: null,
     });
   });
 
-  it("mostra os três ajustes da versão e nenhum na receita sem ajustes", async () => {
+  it("mostra os quatro ajustes da versão e nenhum na receita sem ajustes", async () => {
     const { unmount } = await setup({ recipe: "image-forge" });
 
     const group = screen.getByRole("group", { name: "Ajustes prontos" });
@@ -910,7 +914,7 @@ describe("Bancada", () => {
       within(group)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["Web 1600", "E-mail 1024", "Redes 1080"]);
+    ).toEqual(["Web 1600", "E-mail 1024", "Redes 1080", "AVIF 1600"]);
     unmount();
 
     await setup({ recipe: "csv-janitor" });
@@ -939,7 +943,7 @@ describe("Bancada", () => {
     ).toBe(true);
   });
 
-  it("executar depois de aplicar envia os parâmetros do ajuste com recipe_version 2", async () => {
+  it("executar depois de aplicar envia os parâmetros do ajuste com recipe_version 3", async () => {
     const { user, api } = await setup({ recipe: "image-forge" });
     await user.upload(screen.getByLabelText("Escolher arquivos"), [
       new File(["png"], "foto.png", { type: "image/png" }),
@@ -951,7 +955,7 @@ describe("Bancada", () => {
 
     await screen.findByRole("heading", { level: 1, name: "Execução" });
     const body = await bodyOf(runRequests(api.requests)[0]);
-    expect(body).toMatchObject({ recipe_id: "image-forge", recipe_version: 2 });
+    expect(body).toMatchObject({ recipe_id: "image-forge", recipe_version: 3 });
     expect(body.parameters).toEqual(catalogVersion("image-forge").system_presets[1]?.parameters);
   });
 
@@ -1272,7 +1276,7 @@ describe("Bancada do PDF Press", () => {
       expect(runRequests(api.requests)).toHaveLength(1);
     });
     const command = await bodyOf(runRequests(api.requests)[0]);
-    expect(command.recipe_version).toBe(2);
+    expect(command.recipe_version).toBe(3);
     expect(command.parameters).toEqual({
       operation: "select",
       select: [{ upload_id: uploadIdFor(2), first_page: 1, last_page: null, rotation: 0 }],

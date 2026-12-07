@@ -146,4 +146,24 @@ describe("ItemComparison", () => {
 
     expect(screen.getByText("20% larger")).toBeVisible();
   });
+
+  it("mostra AVIF na comparação de formato", () => {
+    render(
+      <ItemComparison
+        comparison={{
+          kind: "image",
+          width_before: 1600,
+          height_before: 900,
+          width_after: 1600,
+          height_after: 900,
+          format_before: "jpeg",
+          format_after: "avif",
+          bytes_before: 500_000,
+          bytes_after: 150_000,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("AVIF")).toBeInTheDocument();
+  });
 });

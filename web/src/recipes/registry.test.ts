@@ -113,12 +113,13 @@ describe("withoutUploadBoundParameters", () => {
 });
 
 describe("acceptsSource", () => {
-  const MODULE = { id: "csv-janitor", version: 2, reusableVersions: [1] } as const;
+  const MODULE = { id: "csv-janitor", version: 3, reusableVersions: [1, 2] } as const;
 
   it.each([
+    [{ recipeId: "csv-janitor", recipeVersion: 3 }, true],
     [{ recipeId: "csv-janitor", recipeVersion: 2 }, true],
     [{ recipeId: "csv-janitor", recipeVersion: 1 }, true],
-    [{ recipeId: "csv-janitor", recipeVersion: 3 }, false],
+    [{ recipeId: "csv-janitor", recipeVersion: 4 }, false],
     [{ recipeId: "pdf-press", recipeVersion: 1 }, false],
   ])("acceptsSource(%j) é %s", (source, expected) => {
     expect(acceptsSource(MODULE, source)).toBe(expected);

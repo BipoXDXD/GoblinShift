@@ -89,8 +89,8 @@ function catalogForm<K extends RecipeId, S>({
 const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   "csv-janitor": {
     id: "csv-janitor",
-    version: 2,
-    reusableVersions: [1],
+    version: 3,
+    reusableVersions: [1, 2],
     title: RECIPE_TITLES["csv-janitor"],
     accept: ".csv,text/csv",
     formFor: catalogForm({
@@ -102,13 +102,13 @@ const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   },
   "image-forge": {
     id: "image-forge",
-    version: 2,
+    version: 3,
     title: RECIPE_TITLES["image-forge"],
     // MPO (fotos de celular) costuma vir com extensão .jpg; .mpo cobre o resto (1.2). WebP e GIF
-    // estáticos entram na v2; a animação é recusada no executor.
+    // estáticos entram na v2+; a animação é recusada no executor.
     accept: ".jpg,.jpeg,.png,.mpo,.webp,.gif,image/jpeg,image/png,image/webp,image/gif",
-    // A v2 é superconjunto da v1 (catalog/image_forge_v2.py): os mesmos campos, faixas e defaults.
-    reusableVersions: [1],
+    // A v3 é superconjunto de v1 e v2 (catalog/image_forge_v3.py): mesmos campos base e defaults.
+    reusableVersions: [1, 2],
     formFor: catalogForm({
       settingsOf: imageForgeSettings,
       initialDraft: (settings) => parseImageForge(settings.defaults, settings),
@@ -118,8 +118,8 @@ const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   },
   "downloads-detox": {
     id: "downloads-detox",
-    version: 2,
-    reusableVersions: [1],
+    version: 3,
+    reusableVersions: [1, 2],
     title: RECIPE_TITLES["downloads-detox"],
     // Aceita tipos variados e classifica pelo conteúdo (1.4); recusa o que não reconhece.
     accept: null,
@@ -132,8 +132,8 @@ const RECIPES: { readonly [K in RecipeId]: RecipeModule<K> } = {
   },
   "pdf-press": {
     id: "pdf-press",
-    version: 2,
-    reusableVersions: [1],
+    version: 3,
+    reusableVersions: [1, 2],
     title: RECIPE_TITLES["pdf-press"],
     // A assinatura %PDF- é conferida no executor; aqui é só o filtro da janela de arquivos.
     accept: ".pdf,application/pdf",

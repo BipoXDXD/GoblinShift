@@ -186,7 +186,7 @@ def test_combinacao_invalida_vira_erro_no_campo(raw: Any, location: str) -> None
 
 def test_versao_inexistente_e_recusada() -> None:
     with pytest.raises(UnknownRecipeVersionError):
-        CATALOG.resolve("csv-janitor", 3, {})
+        CATALOG.resolve("csv-janitor", 99, {})
     with pytest.raises(UnknownRecipeVersionError):
         CATALOG.get_version("nada", 1)
 
@@ -201,7 +201,7 @@ def test_versao_retirada_continua_legivel_mas_nao_resolve() -> None:
 
 
 def test_versao_atual_publica_limites_efetivos() -> None:
-    version = CATALOG.get_version("csv-janitor", 2)
+    version = CATALOG.get_version("csv-janitor", 3)
 
     assert version.status is VersionStatus.CURRENT
     assert version.limits == {
@@ -258,12 +258,16 @@ def test_catalogo_lista_as_receitas_implementadas() -> None:
     assert keys == {
         ("csv-janitor", 1),
         ("csv-janitor", 2),
+        ("csv-janitor", 3),
         ("image-forge", 1),
         ("image-forge", 2),
+        ("image-forge", 3),
         ("downloads-detox", 1),
         ("downloads-detox", 2),
+        ("downloads-detox", 3),
         ("pdf-press", 1),
         ("pdf-press", 2),
+        ("pdf-press", 3),
         ("media-mill", 1),
         ("media-mill", 2),
     }
@@ -311,7 +315,7 @@ def test_image_forge_publica_os_limites_de_1_7() -> None:
 
 
 def test_downloads_detox_publica_o_teto_do_lote_abaixo_do_teto_de_saidas() -> None:
-    version = CATALOG.get_version("downloads-detox", 2)
+    version = CATALOG.get_version("downloads-detox", 3)
 
     assert version.status is VersionStatus.CURRENT
     assert version.limits == {
@@ -369,21 +373,21 @@ def test_versao_deprecated_carrega_a_data_de_desligamento() -> None:
 
 
 def test_versao_deprecated_sem_data_de_desligamento_e_recusada() -> None:
-    current = CATALOG.get_version("csv-janitor", 2)
+    current = CATALOG.get_version("csv-janitor", 3)
 
     with pytest.raises(ValueError, match="sunset_at"):
         replace(current, status=VersionStatus.DEPRECATED)
 
 
 def test_versao_atual_nao_tem_data_de_desligamento() -> None:
-    current = CATALOG.get_version("csv-janitor", 2)
+    current = CATALOG.get_version("csv-janitor", 3)
 
     with pytest.raises(ValueError, match="sunset_at"):
         replace(current, sunset_at=SUNSET)
 
 
 def test_versao_retirada_pode_guardar_a_data_em_que_saiu() -> None:
-    current = CATALOG.get_version("csv-janitor", 2)
+    current = CATALOG.get_version("csv-janitor", 3)
 
     retired = replace(current, status=VersionStatus.RETIRED, sunset_at=SUNSET)
 
@@ -576,11 +580,14 @@ def test_sunset_da_csv_janitor_v1_segue_a_regra_a_partir_do_prazo_de_merge() -> 
 def test_csv_janitor_v1_fica_deprecated_com_sunset_e_v2_e_a_atual() -> None:
     v1 = CATALOG.get_version("csv-janitor", 1)
     v2 = CATALOG.get_version("csv-janitor", 2)
+    v3 = CATALOG.get_version("csv-janitor", 3)
 
     assert v1.status is VersionStatus.DEPRECATED
     assert v1.sunset_at == datetime(2027, 4, 1, tzinfo=UTC)
-    assert v2.status is VersionStatus.CURRENT
-    assert v2.limits == v1.limits
+    assert v2.status is VersionStatus.DEPRECATED
+    assert v2.sunset_at == datetime(2027, 6, 1, tzinfo=UTC)
+    assert v3.status is VersionStatus.CURRENT
+    assert v3.limits == v1.limits
 
 
 def test_csv_janitor_v2_vira_os_params_da_biblioteca() -> None:
@@ -646,11 +653,15 @@ def test_sunset_da_detox_v1_segue_a_regra_a_partir_do_prazo_de_merge() -> None:
 def test_detox_v1_fica_deprecated_e_v2_e_a_atual_com_os_mesmos_limites() -> None:
     v1 = CATALOG.get_version("downloads-detox", 1)
     v2 = CATALOG.get_version("downloads-detox", 2)
+    v3 = CATALOG.get_version("downloads-detox", 3)
 
     assert v1.status is VersionStatus.DEPRECATED
-    assert v2.status is VersionStatus.CURRENT
-    assert v2.sunset_at is None
+    assert v2.status is VersionStatus.DEPRECATED
+    assert v2.sunset_at == datetime(2027, 6, 1, tzinfo=UTC)
+    assert v3.status is VersionStatus.CURRENT
+    assert v3.sunset_at is None
     assert v2.limits == v1.limits
+    assert v3.limits == v1.limits
 
 
 def test_detox_v2_resolve_os_mesmos_defaults_da_v1() -> None:

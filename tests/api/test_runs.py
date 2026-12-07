@@ -468,7 +468,7 @@ def test_versao_atual_nao_traz_o_header_sunset(
     client: TestClient, factory: sessionmaker[Session], storage: FileStorage
 ) -> None:
     account = Account(factory)
-    payload = {**body(ready_inputs(factory, storage, account.id)), "recipe_version": 2}
+    payload = {**body(ready_inputs(factory, storage, account.id)), "recipe_version": 3}
 
     response = post_run(client, account, payload, str(uuid.uuid4()))
 
@@ -1358,12 +1358,16 @@ def test_openapi_publica_a_variante_do_catalogo(client: TestClient) -> None:
     ] == [
         ("csv-janitor", 1),
         ("csv-janitor", 2),
+        ("csv-janitor", 3),
         ("image-forge", 1),
         ("image-forge", 2),
+        ("image-forge", 3),
         ("downloads-detox", 1),
         ("downloads-detox", 2),
+        ("downloads-detox", 3),
         ("pdf-press", 1),
         ("pdf-press", 2),
+        ("pdf-press", 3),
         ("media-mill", 1),
         ("media-mill", 2),
     ]

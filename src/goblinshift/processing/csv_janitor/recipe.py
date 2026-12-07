@@ -6,6 +6,7 @@ completo volta ao executor, e o worker decide `failed` com `NO_VALID_OUTPUTS` na
 (docs/GoblinShiftPlan.md, 3.5), sem perder o motivo de cada rejeição.
 """
 
+import json
 from collections.abc import Sequence
 from dataclasses import asdict
 from typing import assert_never
@@ -15,6 +16,7 @@ from goblinshift.processing.csv_janitor.limits import Limits
 from goblinshift.processing.csv_janitor.params import Params
 from goblinshift.processing.csv_janitor.preview import table_preview
 from goblinshift.processing.csv_janitor.results import (
+    ColumnStats,
     TableCleaned,
     TableRejected,
     TableWarning,
@@ -23,6 +25,7 @@ from goblinshift.processing.csv_janitor.results import (
 from goblinshift.processing.names import safe_stem
 from goblinshift.processing.previews import PendingPreview, process_each, report_with_previews
 from goblinshift.processing.recipe import (
+    DetailValue,
     InputFile,
     ItemOk,
     ItemRejected,
@@ -37,15 +40,24 @@ from goblinshift.processing.recipe import (
 RECIPE_ID = "csv-janitor"
 VERSION = 1
 VERSION_2 = 2
+VERSION_3 = 3
 MAX_TABLES = 5
 OUTPUT_EXTENSION = ".csv"
 FALLBACK_STEM = "tabela"
+MAX_COLUMN_STATS_JSON_BYTES = 32 * 1024
 
 
 class CsvJanitor:
-    def __init__(self, limits: Limits | None = None, max_tables: int = MAX_TABLES) -> None:
+    def __init__(
+        self,
+        limits: Limits | None = None,
+        max_tables: int = MAX_TABLES,
+        *,
+        include_column_stats: bool = False,
+    ) -> None:
         self._limits = limits or Limits()
         self._max_tables = max_tables
+        self._include_column_stats = include_column_stats
 
     def run(
         self, params: Params, inputs: Sequence[InputFile], out: OutputDir, progress: Progress
@@ -72,11 +84,18 @@ class CsvJanitor:
                 sample = table_preview(cleaned.content, params.output_delimiter, self._limits)
                 if sample is not None:
                     pending.append(PendingPreview(table.position, output.name, output.name, sample))
+                counts = asdict(cleaned.counts)
+                if params.fill_short_rows or cleaned.filled_short_rows_count > 0:
+                    counts["filled_short_rows"] = cleaned.filled_short_rows_count
+                details: dict[str, DetailValue] = {}
+                if self._include_column_stats:
+                    details["column_stats_json"] = _serialize_column_stats(cleaned.column_stats)
                 return ItemOk(
                     position=table.position,
                     outputs=(output.name,),
                     warnings=tuple(_report_warning(w, cleaned) for w in cleaned.warnings),
-                    counts=asdict(cleaned.counts),
+                    counts=counts,
+                    details=details,
                 )
             case TableRejected() as rejected:
                 return ItemRejected(table.position, rejected.code, rejected.reason)
@@ -91,6 +110,28 @@ def _report_warning(warning: TableWarning, cleaned: TableCleaned) -> ReportWarni
         else ()
     )
     return ReportWarning(warning.code, warning.detail, columns)
+
+
+def _serialize_column_stats(stats: tuple[ColumnStats, ...]) -> str:
+    # Constrói o JSON de forma incremental dentro do teto exato de bytes UTF-8 (O(n)).
+    parts: list[str] = []
+    # 2 bytes para `[` e `]`
+    used_bytes = 2
+    for stat in stats:
+        entry = {
+            "column": shortened_column_name(stat.column),
+            "non_empty_count": stat.non_empty_count,
+            "empty_count": stat.empty_count,
+            "distinct_count": stat.distinct_count,
+            "top_values": [{"value": top.value, "count": top.count} for top in stat.top_values],
+        }
+        serialized = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+        item_bytes = len(serialized.encode("utf-8")) + (1 if parts else 0)
+        if used_bytes + item_bytes > MAX_COLUMN_STATS_JSON_BYTES:
+            break
+        parts.append(serialized)
+        used_bytes += item_bytes
+    return f"[{','.join(parts)}]"
 
 
 def output_name(original_name: str) -> str:

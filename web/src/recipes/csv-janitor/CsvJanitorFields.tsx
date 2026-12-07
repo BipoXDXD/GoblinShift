@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import { Field } from "../../components/a11y/Field";
-import { FieldGroup } from "../../components/a11y/FieldGroup";
+import { FieldGroup, fieldGroupDescriptionId } from "../../components/a11y/FieldGroup";
 import { Button } from "../../components/ui/Button";
 import { TEXT } from "../../text";
 import type { RecipeFieldsProps } from "../types";
+import { useDraftLocaleSync } from "../useDraftLocaleSync";
 import {
   addButtonId,
   CASE_MODES,
@@ -12,12 +13,16 @@ import {
   ENCODINGS,
   FILTER_OPS,
   FORMULA_GUARDS,
+  hasDeduplicateColumns,
   parseCsvJanitor,
   rowFieldId,
   singleFieldId,
+  SORT_DIRECTIONS,
   type CaseRuleRow,
   type CsvJanitorFormValues,
   type FilterRow,
+  type RenameColumnRow,
+  type SortKeyRow,
 } from "./schema";
 import type { CsvJanitorSettings } from "./settings";
 
@@ -35,17 +40,25 @@ interface OptionSelect<F extends OptionField> {
   readonly labels: Readonly<Record<CsvJanitorFormValues[F], string>>;
 }
 
-const COLUMN_LISTS: readonly { field: ColumnListField; label: string; hint: string }[] = [
-  { field: "trim_columns", label: T.trimColumns, hint: T.trimColumnsHint },
-  { field: "collapse_whitespace_columns", label: T.collapseColumns, hint: T.collapseColumnsHint },
-  { field: "deduplicate_by", label: T.deduplicateBy, hint: T.deduplicateByHint },
-  { field: "output_columns", label: T.outputColumns, hint: T.outputColumnsHint },
-];
+function columnListsBeforeDedup(): readonly {
+  field: Extract<
+    ColumnListField,
+    "trim_columns" | "collapse_whitespace_columns" | "deduplicate_by"
+  >;
+  label: string;
+  hint: string;
+}[] {
+  return [
+    { field: "trim_columns", label: T.trimColumns, hint: T.trimColumnsHint },
+    { field: "collapse_whitespace_columns", label: T.collapseColumns, hint: T.collapseColumnsHint },
+    { field: "deduplicate_by", label: T.deduplicateBy, hint: T.deduplicateByHint },
+  ];
+}
 
 /**
- * Formulário da CSV Janitor v2, escrito à mão (2.2), com defaults e limites do catálogo. Guarda os próprios valores e entrega à Bancada,
- * a cada mudança, o comando validado ou os erros. Adicionar uma linha leva o foco a ela; remover
- * devolve o foco ao botão de adicionar.
+ * Formulário da CSV Janitor v3, escrito à mão (2.2; ADR 077), com defaults e limites do catálogo.
+ * Guarda os próprios valores e entrega à Bancada, a cada mudança, o comando validado ou os erros.
+ * Adicionar uma linha leva o foco a ela; remover devolve o foco ao botão de adicionar.
  */
 export function CsvJanitorFields({
   settings,
@@ -55,6 +68,10 @@ export function CsvJanitorFields({
   const [values, setValues] = useState(settings.defaults);
   const { limits } = settings;
   const pendingFocus = useRef<string | null>(null);
+  const dedupEnabled = hasDeduplicateColumns(values);
+  useDraftLocaleSync(() => {
+    onDraftChange(parseCsvJanitor(values, limits));
+  });
 
   useEffect(() => {
     if (pendingFocus.current !== null) {
@@ -144,7 +161,7 @@ export function CsvJanitorFields({
           />
         )}
       </Field>
-      {COLUMN_LISTS.map(({ field, label, hint }) => (
+      {columnListsBeforeDedup().map(({ field, label, hint }) => (
         <Field
           key={field}
           id={singleFieldId(field)}
@@ -163,6 +180,81 @@ export function CsvJanitorFields({
           )}
         </Field>
       ))}
+      <Field
+        layout="inline"
+        id={singleFieldId("deduplicate_normalized")}
+        label={T.deduplicateNormalized}
+        description={
+          dedupEnabled
+            ? T.deduplicateNormalizedHint
+            : `${T.deduplicateNormalizedHint} ${T.deduplicateNormalizedDisabledHint}`
+        }
+        error={errorOf(singleFieldId("deduplicate_normalized"))}
+      >
+        {(control) => (
+          <input
+            {...control}
+            type="checkbox"
+            disabled={!dedupEnabled}
+            checked={dedupEnabled ? values.deduplicate_normalized : false}
+            onChange={(event) => {
+              update({ ...values, deduplicate_normalized: event.currentTarget.checked });
+            }}
+          />
+        )}
+      </Field>
+      <Field
+        id={singleFieldId("output_columns")}
+        label={T.outputColumns}
+        description={`${T.outputColumnsHint} ${T.columnListHint}`}
+        error={errorOf(singleFieldId("output_columns"))}
+      >
+        {(control) => (
+          <textarea
+            {...control}
+            value={values.output_columns}
+            onChange={(event) => {
+              update({ ...values, output_columns: event.currentTarget.value });
+            }}
+          />
+        )}
+      </Field>
+      <Field
+        layout="inline"
+        id={singleFieldId("drop_empty_columns")}
+        label={T.dropEmptyColumns}
+        description={T.dropEmptyColumnsHint}
+        error={errorOf(singleFieldId("drop_empty_columns"))}
+      >
+        {(control) => (
+          <input
+            {...control}
+            type="checkbox"
+            checked={values.drop_empty_columns}
+            onChange={(event) => {
+              update({ ...values, drop_empty_columns: event.currentTarget.checked });
+            }}
+          />
+        )}
+      </Field>
+      <Field
+        layout="inline"
+        id={singleFieldId("fill_short_rows")}
+        label={T.fillShortRows}
+        description={T.fillShortRowsHint}
+        error={errorOf(singleFieldId("fill_short_rows"))}
+      >
+        {(control) => (
+          <input
+            {...control}
+            type="checkbox"
+            checked={values.fill_short_rows}
+            onChange={(event) => {
+              update({ ...values, fill_short_rows: event.currentTarget.checked });
+            }}
+          />
+        )}
+      </Field>
       <CaseRules
         rows={values.case_rules}
         max={limits.maxColumns}
@@ -177,6 +269,22 @@ export function CsvJanitorFields({
         errorOf={errorOf}
         onChange={(filters, focusId) => {
           update({ ...values, filters }, focusId);
+        }}
+      />
+      <SortKeys
+        rows={values.sort_by}
+        max={limits.maxSortKeys}
+        errorOf={errorOf}
+        onChange={(sort_by, focusId) => {
+          update({ ...values, sort_by }, focusId);
+        }}
+      />
+      <RenameColumns
+        rows={values.rename_columns}
+        max={limits.maxColumns}
+        errorOf={errorOf}
+        onChange={(rename_columns, focusId) => {
+          update({ ...values, rename_columns }, focusId);
         }}
       />
       {optionSelect({
@@ -239,6 +347,7 @@ function CaseRules({ rows, max, errorOf, onChange }: RowsProps<CaseRuleRow>): Re
               )}
             </Field>
             <RemoveRowButton
+              groupLabel={T.caseRules}
               row={index + 1}
               onRemove={() => {
                 list.remove(index);
@@ -249,6 +358,7 @@ function CaseRules({ rows, max, errorOf, onChange }: RowsProps<CaseRuleRow>): Re
       </ol>
       <AddRowButton
         id={addButtonId("case_rules")}
+        groupId="csv-janitor-case_rules"
         full={list.full}
         onAdd={() => {
           list.add({ key: crypto.randomUUID(), column: "", mode: "lower" }, "column");
@@ -320,6 +430,7 @@ function Filters({ rows, max, errorOf, onChange }: RowsProps<FilterRow>): ReactE
               </Field>
             )}
             <RemoveRowButton
+              groupLabel={T.filters}
               row={index + 1}
               onRemove={() => {
                 list.remove(index);
@@ -330,12 +441,168 @@ function Filters({ rows, max, errorOf, onChange }: RowsProps<FilterRow>): ReactE
       </ol>
       <AddRowButton
         id={addButtonId("filters")}
+        groupId="csv-janitor-filters"
         full={list.full}
         onAdd={() => {
           list.add({ key: crypto.randomUUID(), column: "", op: "eq", value: "" }, "column");
         }}
       >
         {T.addFilter}
+      </AddRowButton>
+    </FieldGroup>
+  );
+}
+
+function SortKeys({ rows, max, errorOf, onChange }: RowsProps<SortKeyRow>): ReactElement {
+  const list = useRowList("sort_by", { rows, onChange, max });
+  return (
+    <FieldGroup
+      id="csv-janitor-sort_by"
+      legend={T.sortBy}
+      description={T.sortByHint(max)}
+      error={errorOf(addButtonId("sort_by"))}
+    >
+      <ol className={ROW_LIST}>
+        {rows.map((row, index) => (
+          <li key={row.key} className={ROW_ITEM}>
+            <ColumnInput
+              id={rowFieldId("sort_by", index, "column")}
+              row={index + 1}
+              value={row.column}
+              error={errorOf(rowFieldId("sort_by", index, "column"))}
+              onChange={(column) => {
+                list.replace(index, { ...row, column });
+              }}
+            />
+            <Field
+              id={rowFieldId("sort_by", index, "direction")}
+              label={T.sortDirection(index + 1)}
+              error={errorOf(rowFieldId("sort_by", index, "direction"))}
+            >
+              {(control) => (
+                <select
+                  {...control}
+                  value={row.direction}
+                  onChange={(event) => {
+                    list.replace(index, {
+                      ...row,
+                      direction: directionFrom(event.currentTarget.value),
+                    });
+                  }}
+                >
+                  {SORT_DIRECTIONS.map((direction) => (
+                    <option key={direction} value={direction}>
+                      {T.sortDirections[direction]}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field
+              layout="inline"
+              id={rowFieldId("sort_by", index, "numeric")}
+              label={T.sortNumeric(index + 1)}
+              error={errorOf(rowFieldId("sort_by", index, "numeric"))}
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  type="checkbox"
+                  checked={row.numeric}
+                  onChange={(event) => {
+                    list.replace(index, { ...row, numeric: event.currentTarget.checked });
+                  }}
+                />
+              )}
+            </Field>
+            <RemoveRowButton
+              groupLabel={T.sortBy}
+              row={index + 1}
+              onRemove={() => {
+                list.remove(index);
+              }}
+            />
+          </li>
+        ))}
+      </ol>
+      <AddRowButton
+        id={addButtonId("sort_by")}
+        groupId="csv-janitor-sort_by"
+        full={list.full}
+        onAdd={() => {
+          list.add(
+            { key: crypto.randomUUID(), column: "", direction: "asc", numeric: false },
+            "column",
+          );
+        }}
+      >
+        {T.addSortKey}
+      </AddRowButton>
+    </FieldGroup>
+  );
+}
+
+function RenameColumns({ rows, max, errorOf, onChange }: RowsProps<RenameColumnRow>): ReactElement {
+  const list = useRowList("rename_columns", { rows, onChange, max });
+  return (
+    <FieldGroup
+      id="csv-janitor-rename_columns"
+      legend={T.renameColumns}
+      description={T.renameColumnsHint(max)}
+      error={errorOf(addButtonId("rename_columns"))}
+    >
+      <ol className={ROW_LIST}>
+        {rows.map((row, index) => (
+          <li key={row.key} className={ROW_ITEM}>
+            <Field
+              id={rowFieldId("rename_columns", index, "from")}
+              label={T.renameFrom(index + 1)}
+              error={errorOf(rowFieldId("rename_columns", index, "from"))}
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  value={row.from}
+                  onChange={(event) => {
+                    list.replace(index, { ...row, from: event.currentTarget.value });
+                  }}
+                />
+              )}
+            </Field>
+            <Field
+              id={rowFieldId("rename_columns", index, "to")}
+              label={T.renameTo(index + 1)}
+              error={errorOf(rowFieldId("rename_columns", index, "to"))}
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  value={row.to}
+                  onChange={(event) => {
+                    list.replace(index, { ...row, to: event.currentTarget.value });
+                  }}
+                />
+              )}
+            </Field>
+            <RemoveRowButton
+              groupLabel={T.renameColumns}
+              row={index + 1}
+              onRemove={() => {
+                list.remove(index);
+              }}
+            />
+          </li>
+        ))}
+      </ol>
+      <AddRowButton
+        id={addButtonId("rename_columns")}
+        groupId="csv-janitor-rename_columns"
+        full={list.full}
+        onAdd={() => {
+          list.add({ key: crypto.randomUUID(), from: "", to: "" }, "from");
+        }}
+      >
+        {T.addRenameColumn}
       </AddRowButton>
     </FieldGroup>
   );
@@ -396,26 +663,47 @@ function ColumnInput({ id, row, value, error, onChange }: ColumnInputProps): Rea
 
 interface AddRowButtonProps {
   readonly id: string;
+  readonly groupId: string;
   readonly full: boolean;
   readonly onAdd: () => void;
   readonly children: string;
 }
 
 // aria-disabled em vez de disabled: o botão continua focável e anunciado quando a lista enche.
-function AddRowButton({ id, full, onAdd, children }: AddRowButtonProps): ReactElement {
+function AddRowButton({ id, groupId, full, onAdd, children }: AddRowButtonProps): ReactElement {
   return (
     <div>
-      <Button id={id} type="button" variant="secondary" aria-disabled={full} onClick={onAdd}>
+      <Button
+        id={id}
+        type="button"
+        variant="secondary"
+        aria-disabled={full}
+        {...(full ? { "aria-describedby": fieldGroupDescriptionId(groupId) } : {})}
+        onClick={onAdd}
+      >
         {children}
       </Button>
     </div>
   );
 }
 
-function RemoveRowButton({ row, onRemove }: { row: number; onRemove: () => void }): ReactElement {
+function RemoveRowButton({
+  groupLabel,
+  row,
+  onRemove,
+}: {
+  groupLabel: string;
+  row: number;
+  onRemove: () => void;
+}): ReactElement {
   return (
     <div>
-      <Button type="button" variant="tertiary" onClick={onRemove}>
+      <Button
+        type="button"
+        variant="tertiary"
+        aria-label={`${T.removeRow(row)} (${groupLabel})`}
+        onClick={onRemove}
+      >
         {T.removeRow(row)}
       </Button>
     </div>
@@ -432,4 +720,8 @@ function modeFrom(value: string): CaseRuleRow["mode"] {
 
 function opFrom(value: string): FilterRow["op"] {
   return FILTER_OPS.find((op) => op === value) ?? "eq";
+}
+
+function directionFrom(value: string): SortKeyRow["direction"] {
+  return SORT_DIRECTIONS.find((direction) => direction === value) ?? "asc";
 }

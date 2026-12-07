@@ -1,20 +1,23 @@
-"""Receita image-forge, versões 1 e 2 (docs/GoblinShiftPlan.md, 1.2), sobre o contrato de 3.2.
+"""Receita image-forge, versões 1, 2 e 3 (docs/GoblinShiftPlan.md, 1.2; ADR 077).
 
 Por arquivo: preparar (validar, decodificar, orientar, modo, cor) → ajustar (recorte,
 redimensionamento e margem) → gravar → miniatura. Um arquivo recusado vira `ItemRejected` e o lote
 continua (1.1). A gravação fica fora da tradução de erros do decodificador: um `ENOSPC` ou
 `OUTPUT_LIMIT_EXCEEDED` derruba a execução em vez de virar rejeição.
 
-As duas versões rodam o mesmo pipeline, `forge`, sobre um `ForgePlan` (`plan.py`): um conserto de
-segurança vale para as duas de uma vez. `ImageForgeV1` e `ImageForgeV2` só montam o plano.
+As três versões rodam o mesmo pipeline, `forge`, sobre um `ForgePlan` (`plan.py`): um conserto de
+segurança vale para todas de uma vez. `ImageForgeV1`, `ImageForgeV2` e `ImageForgeV3` só montam o
+plano.
 
-O relatório registra fatos, não avisos (ambiguidade A2): perfil assumido ou convertido e quadros
-MPO descartados ficam em `details`, sem mudar o estado para `succeeded_with_warnings`.
+O relatório registra fatos em `details` (sem mudar o estado para `succeeded_with_warnings`), e
+emite `ItemWarningCode.IMAGE_TARGET_SIZE_UNMET` apenas na v3 quando `target_max_bytes` não é
+atingido nem na qualidade mínima permitida.
 """
 
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import BinaryIO, assert_never
 
 from PIL import Image
 
@@ -22,9 +25,27 @@ from goblinshift.processing.image_forge.color import ColorProfile
 from goblinshift.processing.image_forge.encoding import SaveFormat, encode
 from goblinshift.processing.image_forge.geometry import FitMode, Layout, fit_size, layout
 from goblinshift.processing.image_forge.limits import MAX_INPUTS, Limits
-from goblinshift.processing.image_forge.params import WHITE, Params
-from goblinshift.processing.image_forge.params_v2 import OutputFormatV2, ParamsV2
-from goblinshift.processing.image_forge.plan import ForgePlan, plan_from_v1, plan_from_v2
+from goblinshift.processing.image_forge.params import (
+    MIN_JPEG_QUALITY,
+    WHITE,
+    Params,
+)
+from goblinshift.processing.image_forge.params_v2 import (
+    MIN_WEBP_QUALITY,
+    OutputFormatV2,
+    ParamsV2,
+)
+from goblinshift.processing.image_forge.params_v3 import (
+    MIN_AVIF_QUALITY,
+    OutputFormatV3,
+    ParamsV3,
+)
+from goblinshift.processing.image_forge.plan import (
+    ForgePlan,
+    plan_from_v1,
+    plan_from_v2,
+    plan_from_v3,
+)
 from goblinshift.processing.image_forge.preparation import Prepared, prepare
 from goblinshift.processing.image_forge.rejection import ImageRejected
 from goblinshift.processing.names import safe_stem
@@ -35,11 +56,13 @@ from goblinshift.processing.recipe import (
     ItemNoticeCode,
     ItemOk,
     ItemRejected,
+    ItemWarningCode,
     OutputDir,
     OutputGroup,
     OutputRole,
     Progress,
     Report,
+    ReportWarning,
     require_max_inputs,
 )
 
@@ -50,6 +73,7 @@ RESAMPLING_NAME = "lanczos"
 PREVIEW_BOX = 512
 PREVIEW_JPEG_QUALITY = 80
 PREVIEW_EXTENSION = ".jpg"
+MAX_TARGET_SEARCH_ITERATIONS = 8
 # Margem do `pad`: transparente; no JPEG, o `jpeg_background` a cobre ao compor o alfa.
 _WITH_ALPHA = {"RGB": "RGBA", "L": "LA", "RGBA": "RGBA", "LA": "LA"}
 
@@ -90,6 +114,24 @@ class ImageForgeV2:
         )
 
 
+class ImageForgeV3:
+    def __init__(self, limits: Limits | None = None, max_inputs: int = MAX_INPUTS) -> None:
+        self._limits = limits or Limits()
+        self._max_inputs = max_inputs
+
+    def run(
+        self, params: ParamsV3, inputs: Sequence[InputFile], out: OutputDir, progress: Progress
+    ) -> Report:
+        return forge(
+            plan_from_v3(params),
+            inputs,
+            out,
+            progress,
+            limits=self._limits,
+            max_inputs=self._max_inputs,
+        )
+
+
 def forge(
     plan: ForgePlan,
     inputs: Sequence[InputFile],
@@ -99,7 +141,7 @@ def forge(
     limits: Limits,
     max_inputs: int,
 ) -> Report:
-    """O pipeline das duas versões sobre o plano."""
+    """O pipeline das versões sobre o plano."""
     require_max_inputs(inputs, max_inputs, "imagens")
     processed = process_each(
         inputs, lambda source, pending: _forge_one(source, plan, limits, out, pending), progress
@@ -137,7 +179,8 @@ def _forge_one(
         scale_percent=plan.scale_percent,
     )
     resized = _apply(prepared.image, plan_layout)
-    outputs = [writer.write(resized, OutputGroup.IMAGES)]
+    main_output, target_outcome = writer.write_main(resized)
+    outputs = [main_output]
     # Guardado em memória (no máximo 512 x 512) e gravado depois de todo o conteúdo.
     pending.append(
         PendingPreview(
@@ -159,12 +202,42 @@ def _forge_one(
     details = _details(source, prepared, resized, writer.save_format)
     if plan.fit_details:
         details |= _fit_details(plan, plan_layout)
+    warnings: tuple[ReportWarning, ...] = ()
+    if target_outcome is not None:
+        details |= target_outcome.details()
+        if not target_outcome.met:
+            warnings = (target_outcome.unmet_warning(),)
     return ItemOk(
         position=source.position,
         outputs=tuple(outputs),
+        warnings=warnings,
         details=details,
         notices=_notices(prepared),
     )
+
+
+@dataclass(frozen=True)
+class _TargetOutcome:
+    target_max_bytes: int
+    met: bool
+    iterations: int
+    effective_quality: int
+    written_bytes: int
+
+    def details(self) -> dict[str, DetailValue]:
+        return {
+            "target_max_bytes": self.target_max_bytes,
+            "target_max_bytes_met": self.met,
+            "target_search_iterations": self.iterations,
+            "effective_quality": self.effective_quality,
+        }
+
+    def unmet_warning(self) -> ReportWarning:
+        return ReportWarning(
+            ItemWarningCode.IMAGE_TARGET_SIZE_UNMET,
+            f"tamanho-alvo de {self.target_max_bytes} bytes não atingido; "
+            f"gravado em {self.written_bytes} bytes com qualidade {self.effective_quality}",
+        )
 
 
 @dataclass(frozen=True)
@@ -177,21 +250,139 @@ class _Writer:
     save_format: SaveFormat
     plan: ForgePlan
 
+    def write_main(self, image: Image.Image) -> tuple[str, _TargetOutcome | None]:
+        if self.plan.target_max_bytes is None:
+            return self.write(image, OutputGroup.IMAGES), None
+        chosen, outcome = _search_target_bytes(
+            image, self.save_format, self.plan, self.plan.target_max_bytes
+        )
+        output = self.out.create(
+            self.stem + self.save_format.extension,
+            OutputRole.CONTENT,
+            self.position,
+            OutputGroup.IMAGES,
+        )
+        with output.stream as stream:
+            stream.write(chosen)
+        return output.name, outcome
+
     def write(self, image: Image.Image, group: OutputGroup) -> str:
         output = self.out.create(
             self.stem + self.save_format.extension, OutputRole.CONTENT, self.position, group
         )
         with output.stream as stream:
-            encode(
-                image,
-                self.save_format,
-                stream,
-                jpeg_quality=self.plan.jpeg_quality,
-                jpeg_background=self.plan.jpeg_background,
-                webp_quality=self.plan.webp_quality,
-                webp_lossless=self.plan.webp_lossless,
-            )
+            _encode_with_plan(image, self.save_format, stream, self.plan)
         return output.name
+
+
+def _encode_with_plan(
+    image: Image.Image,
+    save_format: SaveFormat,
+    stream: BinaryIO,
+    plan: ForgePlan,
+    quality_override: int | None = None,
+) -> None:
+    jpeg_quality = (
+        quality_override
+        if quality_override is not None and save_format is SaveFormat.JPEG
+        else plan.jpeg_quality
+    )
+    webp_quality = (
+        quality_override
+        if quality_override is not None and save_format is SaveFormat.WEBP
+        else plan.webp_quality
+    )
+    avif_quality = (
+        quality_override
+        if quality_override is not None and save_format is SaveFormat.AVIF
+        else plan.avif_quality
+    )
+    encode(
+        image,
+        save_format,
+        stream,
+        jpeg_quality=jpeg_quality,
+        jpeg_background=plan.jpeg_background,
+        webp_quality=webp_quality,
+        webp_lossless=plan.webp_lossless,
+        avif_quality=avif_quality,
+        png_optimize=plan.png_optimize,
+        png_quantize_colors=plan.png_quantize_colors,
+    )
+
+
+def _encode_bytes(
+    image: Image.Image,
+    save_format: SaveFormat,
+    plan: ForgePlan,
+    quality: int,
+) -> bytes:
+    buffer = io.BytesIO()
+    _encode_with_plan(image, save_format, buffer, plan, quality_override=quality)
+    return buffer.getvalue()
+
+
+def _quality_bounds(save_format: SaveFormat, plan: ForgePlan) -> tuple[int, int]:
+    match save_format:
+        case SaveFormat.JPEG:
+            return MIN_JPEG_QUALITY, plan.jpeg_quality
+        case SaveFormat.WEBP:
+            return MIN_WEBP_QUALITY, plan.webp_quality
+        case SaveFormat.AVIF:
+            return MIN_AVIF_QUALITY, plan.avif_quality
+        case SaveFormat.PNG:
+            raise AssertionError("target_max_bytes não se aplica a PNG")
+        case unreachable:
+            assert_never(unreachable)
+
+
+def _search_target_bytes(
+    image: Image.Image,
+    save_format: SaveFormat,
+    plan: ForgePlan,
+    target_max_bytes: int,
+) -> tuple[bytes, _TargetOutcome]:
+    min_quality, configured_quality = _quality_bounds(save_format, plan)
+    initial = _encode_bytes(image, save_format, plan, configured_quality)
+    if len(initial) <= target_max_bytes:
+        return initial, _TargetOutcome(
+            target_max_bytes=target_max_bytes,
+            met=True,
+            iterations=0,
+            effective_quality=configured_quality,
+            written_bytes=len(initial),
+        )
+    best_fitting: tuple[int, bytes] | None = None
+    smallest: tuple[int, bytes] = (configured_quality, initial)
+    low = min_quality
+    high = configured_quality - 1
+    iterations = 0
+    while low <= high and iterations < MAX_TARGET_SEARCH_ITERATIONS:
+        iterations += 1
+        mid = (low + high) // 2
+        candidate = _encode_bytes(image, save_format, plan, mid)
+        if len(candidate) < len(smallest[1]) or (
+            len(candidate) == len(smallest[1]) and mid > smallest[0]
+        ):
+            smallest = (mid, candidate)
+        if len(candidate) <= target_max_bytes:
+            best_fitting = (mid, candidate)
+            low = mid + 1
+        else:
+            high = mid - 1
+    if best_fitting is not None:
+        quality, chosen = best_fitting
+        met = True
+    else:
+        quality, chosen = smallest
+        met = False
+    return chosen, _TargetOutcome(
+        target_max_bytes=target_max_bytes,
+        met=met,
+        iterations=iterations,
+        effective_quality=quality,
+        written_bytes=len(chosen),
+    )
 
 
 def _preview(image: Image.Image) -> bytes:
@@ -212,17 +403,21 @@ def _notices(prepared: Prepared) -> tuple[ItemNoticeCode, ...]:
     return ()
 
 
-def _save_format(requested: OutputFormatV2, source_format: str) -> SaveFormat:
+def _save_format(requested: OutputFormatV2 | OutputFormatV3, source_format: str) -> SaveFormat:
     """`preserve`: PNG e GIF saem PNG; WebP continua WebP; JPEG e MPO saem JPEG (A3)."""
-    match requested:
-        case OutputFormatV2.JPEG:
+    match OutputFormatV3(requested.value):
+        case OutputFormatV3.JPEG:
             return SaveFormat.JPEG
-        case OutputFormatV2.PNG:
+        case OutputFormatV3.PNG:
             return SaveFormat.PNG
-        case OutputFormatV2.WEBP:
+        case OutputFormatV3.WEBP:
             return SaveFormat.WEBP
-        case OutputFormatV2.PRESERVE:
+        case OutputFormatV3.AVIF:
+            return SaveFormat.AVIF
+        case OutputFormatV3.PRESERVE:
             return _PRESERVED.get(source_format, SaveFormat.JPEG)
+        case unreachable:
+            assert_never(unreachable)
 
 
 _PRESERVED = {"png": SaveFormat.PNG, "gif": SaveFormat.PNG, "webp": SaveFormat.WEBP}
@@ -249,7 +444,7 @@ def _apply(image: Image.Image, plan_layout: Layout) -> Image.Image:
 
 
 def _fit_details(plan: ForgePlan, plan_layout: Layout) -> dict[str, DetailValue]:
-    """O ajuste da v2: o modo e, conforme ele, a escala, o recorte ou o tamanho do conteúdo."""
+    """O ajuste da v2/v3: o modo e, conforme ele, a escala, o recorte ou o tamanho do conteúdo."""
     details: dict[str, DetailValue] = {"fit": plan.fit.value}
     match plan.fit:
         case FitMode.CONTAIN:

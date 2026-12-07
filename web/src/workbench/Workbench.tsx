@@ -70,7 +70,10 @@ import { usePasteFiles } from "./usePasteFiles";
 
 const FILES_FIELD_ID = "bancada-arquivos";
 // O resumo de erros cita o campo de arquivos pelo título da seção, não pelo botão de escolher.
-const FILES_FIELD: FormField = { fieldId: FILES_FIELD_ID, label: TEXT.workbench.filesHeading };
+const filesField = (): FormField => ({
+  fieldId: FILES_FIELD_ID,
+  label: TEXT.workbench.filesHeading,
+});
 
 /** Resultado de uma colagem ou pasta: o que entrou e ficou de fora, ou a recusa no campo. */
 type PickNotice =
@@ -705,7 +708,7 @@ function commandFrom(draft: RecipeDraft<RecipeId>, inputs: RunInputs): RunComman
 
 function clientIssues(inputs: RunInputs, draft: RecipeDraft<RecipeId>): FormIssue[] {
   return [
-    ...(inputs.ok ? [] : [formIssue(FILES_FIELD, inputs.message)]),
+    ...(inputs.ok ? [] : [formIssue(filesField(), inputs.message)]),
     ...(draft.ok ? [] : draft.issues),
   ];
 }
@@ -776,7 +779,7 @@ function fieldForServerPath(field: string, recipe: RecipeModule): FormField | nu
   if (root === "parameters") {
     return recipe.fieldFor(rest);
   }
-  return root === "input_upload_ids" ? FILES_FIELD : null;
+  return root === "input_upload_ids" ? filesField() : null;
 }
 
 /**

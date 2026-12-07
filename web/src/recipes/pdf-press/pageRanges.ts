@@ -18,6 +18,22 @@ const T = TEXT.pdfPress.ranges;
 // 6 dígitos: o que passa disso não é página, e a mensagem nunca mostra um número como 1e+20.
 const PART = /^(\d{1,6})(?:\s*(-)\s*(\d{1,6})?)?$/;
 
+/** Converte intervalos estruturados da API de volta para o texto do formulário (`1-3, 7, 10-`). */
+export function formatPageRanges(
+  ranges: readonly { readonly first_page: number; readonly last_page: number | null }[],
+): string {
+  return ranges
+    .map(({ first_page, last_page }) => {
+      if (last_page === null) {
+        return `${String(first_page)}-`;
+      }
+      return first_page === last_page
+        ? String(first_page)
+        : `${String(first_page)}-${String(last_page)}`;
+    })
+    .join(", ");
+}
+
 /** Lê o texto do campo, na ordem e com repetições, ou devolve a mensagem da primeira parte ruim. */
 export function parsePageRanges(text: string, maxPage: number): PageRangesResult {
   if (text.trim() === "") {

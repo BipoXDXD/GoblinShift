@@ -1062,7 +1062,7 @@ export interface components {
          * ImageFormat
          * @enum {string}
          */
-        ImageFormat: "jpeg" | "png" | "mpo" | "webp" | "gif";
+        ImageFormat: "jpeg" | "png" | "mpo" | "webp" | "gif" | "avif";
         /**
          * ItemNoticeCode
          * @description Fatos sobre o item que a interface mostra, mas que não são aviso (A2: não mudam o estado
@@ -1094,7 +1094,7 @@ export interface components {
          *     (1.3; ADR 039). Receita que avisa algo novo acrescenta o código aqui.
          * @enum {string}
          */
-        ItemWarningCode: "CSV_ALL_RECORDS_FILTERED" | "CSV_FORMULA_CELLS" | "CSV_FORMULA_HEADER" | "INPUT_NOT_SELECTED" | "THUMBNAIL_BEFORE_TARGET";
+        ItemWarningCode: "CSV_ALL_RECORDS_FILTERED" | "CSV_FORMULA_CELLS" | "CSV_FORMULA_HEADER" | "INPUT_NOT_SELECTED" | "THUMBNAIL_BEFORE_TARGET" | "IMAGE_TARGET_SIZE_UNMET" | "CSV_SHORT_ROWS_FILLED" | "DETOX_EMPTY_FILE";
         /** Limits */
         Limits: {
             /** Runs Per 24H */
@@ -4643,6 +4643,107 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "csv-janitor";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** CsvJanitorV3Parameters */
+                    parameters: {
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        input_delimiter?: "," | ";" | "\t";
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        output_delimiter?: "," | ";" | "\t";
+                        /** Trim Columns */
+                        trim_columns?: string[];
+                        /** Case Rules */
+                        case_rules?: {
+                            column: string;
+                            /**
+                             * CaseMode
+                             * @enum {string}
+                             */
+                            mode: "lower" | "upper";
+                        }[];
+                        /** Filters */
+                        filters?: {
+                            column: string;
+                            /**
+                             * FilterOp
+                             * @enum {string}
+                             */
+                            op: "eq" | "ne" | "contains" | "is_empty";
+                            /** Value */
+                            value?: string | null;
+                        }[];
+                        /** Deduplicate By */
+                        deduplicate_by?: string[];
+                        /** Output Columns */
+                        output_columns?: string[] | null;
+                        /**
+                         * FormulaGuard
+                         * @default none
+                         * @enum {string}
+                         */
+                        formula_guard?: "none" | "tab_prefix";
+                        /**
+                         * InputEncoding
+                         * @description Codificação declarada dos arquivos de entrada; a saída é sempre UTF-8.
+                         * @default utf-8
+                         * @enum {string}
+                         */
+                        input_encoding?: "utf-8" | "windows-1252" | "latin-1";
+                        /**
+                         * Output Bom
+                         * @default false
+                         */
+                        output_bom?: boolean;
+                        /** Collapse Whitespace Columns */
+                        collapse_whitespace_columns?: string[];
+                        /** Sort By */
+                        sort_by?: {
+                            column: string;
+                            /**
+                             * SortDirection
+                             * @description Direção de ordenação explícita por coluna na v3.
+                             * @default asc
+                             * @enum {string}
+                             */
+                            direction?: "asc" | "desc";
+                            /**
+                             * Numeric
+                             * @default false
+                             */
+                            numeric?: boolean;
+                        }[];
+                        /** Rename Columns */
+                        rename_columns?: {
+                            [key: string]: string;
+                        };
+                        /**
+                         * Drop Empty Columns
+                         * @default false
+                         */
+                        drop_empty_columns?: boolean;
+                        /**
+                         * Fill Short Rows
+                         * @default false
+                         */
+                        fill_short_rows?: boolean;
+                        /**
+                         * Deduplicate Normalized
+                         * @default false
+                         */
+                        deduplicate_normalized?: boolean;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "image-forge";
                     /** @constant */
                     recipe_version: 1;
@@ -4730,6 +4831,74 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "image-forge";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** ImageForgeV3Parameters */
+                    parameters: {
+                        /** @default 1600 */
+                        max_width?: number;
+                        /** @default 1600 */
+                        max_height?: number;
+                        /**
+                         * OutputFormatV3
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        output_format?: "preserve" | "jpeg" | "png" | "webp" | "avif";
+                        /**
+                         * Jpeg Quality
+                         * @default 85
+                         */
+                        jpeg_quality?: number;
+                        /**
+                         * Jpeg Background
+                         * @default #FFFFFF
+                         */
+                        jpeg_background?: string;
+                        /**
+                         * Make Thumbnails
+                         * @default false
+                         */
+                        make_thumbnails?: boolean;
+                        /**
+                         * FitMode
+                         * @default contain
+                         * @enum {string}
+                         */
+                        fit?: "contain" | "cover" | "pad" | "scale";
+                        /**
+                         * Scale Percent
+                         * @default 100
+                         */
+                        scale_percent?: number;
+                        /**
+                         * Webp Quality
+                         * @default 80
+                         */
+                        webp_quality?: number;
+                        /**
+                         * Webp Lossless
+                         * @default false
+                         */
+                        webp_lossless?: boolean;
+                        /**
+                         * Avif Quality
+                         * @default 65
+                         */
+                        avif_quality?: number;
+                        /**
+                         * Png Optimize
+                         * @default false
+                         */
+                        png_optimize?: boolean;
+                        /** Png Quantize Colors */
+                        png_quantize_colors?: number | null;
+                        /** Target Max Bytes */
+                        target_max_bytes?: number | null;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "downloads-detox";
                     /** @constant */
                     recipe_version: 1;
@@ -4790,6 +4959,44 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "downloads-detox";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** DownloadsDetoxV3Parameters */
+                    parameters: {
+                        /**
+                         * Deduplicate
+                         * @default true
+                         */
+                        deduplicate?: boolean;
+                        /**
+                         * GroupBy
+                         * @default kind
+                         * @enum {string}
+                         */
+                        group_by?: "kind" | "none";
+                        /**
+                         * NameMode
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_mode?: "preserve" | "indexed";
+                        /**
+                         * Name Prefix
+                         * @default file
+                         */
+                        name_prefix?: string;
+                        /**
+                         * NameCase
+                         * @description Normalização de caixa/slug do nome de saída na v3.
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_case?: "preserve" | "slug";
+                        name_template?: string | null;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "pdf-press";
                     /** @constant */
                     recipe_version: 1;
@@ -4842,6 +5049,58 @@ export interface operations {
                              * @enum {integer}
                              */
                             rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** PdfPressV3Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /** Split Ranges */
+                        split_ranges?: {
+                            first_page: number;
+                            last_page: number | null;
                         }[] | null;
                         /**
                          * @default 0
@@ -5262,6 +5521,107 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "csv-janitor";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** CsvJanitorV3Parameters */
+                    parameters: {
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        input_delimiter?: "," | ";" | "\t";
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        output_delimiter?: "," | ";" | "\t";
+                        /** Trim Columns */
+                        trim_columns?: string[];
+                        /** Case Rules */
+                        case_rules?: {
+                            column: string;
+                            /**
+                             * CaseMode
+                             * @enum {string}
+                             */
+                            mode: "lower" | "upper";
+                        }[];
+                        /** Filters */
+                        filters?: {
+                            column: string;
+                            /**
+                             * FilterOp
+                             * @enum {string}
+                             */
+                            op: "eq" | "ne" | "contains" | "is_empty";
+                            /** Value */
+                            value?: string | null;
+                        }[];
+                        /** Deduplicate By */
+                        deduplicate_by?: string[];
+                        /** Output Columns */
+                        output_columns?: string[] | null;
+                        /**
+                         * FormulaGuard
+                         * @default none
+                         * @enum {string}
+                         */
+                        formula_guard?: "none" | "tab_prefix";
+                        /**
+                         * InputEncoding
+                         * @description Codificação declarada dos arquivos de entrada; a saída é sempre UTF-8.
+                         * @default utf-8
+                         * @enum {string}
+                         */
+                        input_encoding?: "utf-8" | "windows-1252" | "latin-1";
+                        /**
+                         * Output Bom
+                         * @default false
+                         */
+                        output_bom?: boolean;
+                        /** Collapse Whitespace Columns */
+                        collapse_whitespace_columns?: string[];
+                        /** Sort By */
+                        sort_by?: {
+                            column: string;
+                            /**
+                             * SortDirection
+                             * @description Direção de ordenação explícita por coluna na v3.
+                             * @default asc
+                             * @enum {string}
+                             */
+                            direction?: "asc" | "desc";
+                            /**
+                             * Numeric
+                             * @default false
+                             */
+                            numeric?: boolean;
+                        }[];
+                        /** Rename Columns */
+                        rename_columns?: {
+                            [key: string]: string;
+                        };
+                        /**
+                         * Drop Empty Columns
+                         * @default false
+                         */
+                        drop_empty_columns?: boolean;
+                        /**
+                         * Fill Short Rows
+                         * @default false
+                         */
+                        fill_short_rows?: boolean;
+                        /**
+                         * Deduplicate Normalized
+                         * @default false
+                         */
+                        deduplicate_normalized?: boolean;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "image-forge";
                     /** @constant */
                     recipe_version: 1;
@@ -5349,6 +5709,74 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "image-forge";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** ImageForgeV3Parameters */
+                    parameters: {
+                        /** @default 1600 */
+                        max_width?: number;
+                        /** @default 1600 */
+                        max_height?: number;
+                        /**
+                         * OutputFormatV3
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        output_format?: "preserve" | "jpeg" | "png" | "webp" | "avif";
+                        /**
+                         * Jpeg Quality
+                         * @default 85
+                         */
+                        jpeg_quality?: number;
+                        /**
+                         * Jpeg Background
+                         * @default #FFFFFF
+                         */
+                        jpeg_background?: string;
+                        /**
+                         * Make Thumbnails
+                         * @default false
+                         */
+                        make_thumbnails?: boolean;
+                        /**
+                         * FitMode
+                         * @default contain
+                         * @enum {string}
+                         */
+                        fit?: "contain" | "cover" | "pad" | "scale";
+                        /**
+                         * Scale Percent
+                         * @default 100
+                         */
+                        scale_percent?: number;
+                        /**
+                         * Webp Quality
+                         * @default 80
+                         */
+                        webp_quality?: number;
+                        /**
+                         * Webp Lossless
+                         * @default false
+                         */
+                        webp_lossless?: boolean;
+                        /**
+                         * Avif Quality
+                         * @default 65
+                         */
+                        avif_quality?: number;
+                        /**
+                         * Png Optimize
+                         * @default false
+                         */
+                        png_optimize?: boolean;
+                        /** Png Quantize Colors */
+                        png_quantize_colors?: number | null;
+                        /** Target Max Bytes */
+                        target_max_bytes?: number | null;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "downloads-detox";
                     /** @constant */
                     recipe_version: 1;
@@ -5409,6 +5837,44 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "downloads-detox";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** DownloadsDetoxV3Parameters */
+                    parameters: {
+                        /**
+                         * Deduplicate
+                         * @default true
+                         */
+                        deduplicate?: boolean;
+                        /**
+                         * GroupBy
+                         * @default kind
+                         * @enum {string}
+                         */
+                        group_by?: "kind" | "none";
+                        /**
+                         * NameMode
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_mode?: "preserve" | "indexed";
+                        /**
+                         * Name Prefix
+                         * @default file
+                         */
+                        name_prefix?: string;
+                        /**
+                         * NameCase
+                         * @description Normalização de caixa/slug do nome de saída na v3.
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_case?: "preserve" | "slug";
+                        name_template?: string | null;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "pdf-press";
                     /** @constant */
                     recipe_version: 1;
@@ -5461,6 +5927,58 @@ export interface operations {
                              * @enum {integer}
                              */
                             rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** PdfPressV3Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /** Split Ranges */
+                        split_ranges?: {
+                            first_page: number;
+                            last_page: number | null;
                         }[] | null;
                         /**
                          * @default 0
@@ -6029,6 +6547,107 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "csv-janitor";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** CsvJanitorV3Parameters */
+                    parameters: {
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        input_delimiter?: "," | ";" | "\t";
+                        /**
+                         * Delimiter
+                         * @default ,
+                         * @enum {string}
+                         */
+                        output_delimiter?: "," | ";" | "\t";
+                        /** Trim Columns */
+                        trim_columns?: string[];
+                        /** Case Rules */
+                        case_rules?: {
+                            column: string;
+                            /**
+                             * CaseMode
+                             * @enum {string}
+                             */
+                            mode: "lower" | "upper";
+                        }[];
+                        /** Filters */
+                        filters?: {
+                            column: string;
+                            /**
+                             * FilterOp
+                             * @enum {string}
+                             */
+                            op: "eq" | "ne" | "contains" | "is_empty";
+                            /** Value */
+                            value?: string | null;
+                        }[];
+                        /** Deduplicate By */
+                        deduplicate_by?: string[];
+                        /** Output Columns */
+                        output_columns?: string[] | null;
+                        /**
+                         * FormulaGuard
+                         * @default none
+                         * @enum {string}
+                         */
+                        formula_guard?: "none" | "tab_prefix";
+                        /**
+                         * InputEncoding
+                         * @description Codificação declarada dos arquivos de entrada; a saída é sempre UTF-8.
+                         * @default utf-8
+                         * @enum {string}
+                         */
+                        input_encoding?: "utf-8" | "windows-1252" | "latin-1";
+                        /**
+                         * Output Bom
+                         * @default false
+                         */
+                        output_bom?: boolean;
+                        /** Collapse Whitespace Columns */
+                        collapse_whitespace_columns?: string[];
+                        /** Sort By */
+                        sort_by?: {
+                            column: string;
+                            /**
+                             * SortDirection
+                             * @description Direção de ordenação explícita por coluna na v3.
+                             * @default asc
+                             * @enum {string}
+                             */
+                            direction?: "asc" | "desc";
+                            /**
+                             * Numeric
+                             * @default false
+                             */
+                            numeric?: boolean;
+                        }[];
+                        /** Rename Columns */
+                        rename_columns?: {
+                            [key: string]: string;
+                        };
+                        /**
+                         * Drop Empty Columns
+                         * @default false
+                         */
+                        drop_empty_columns?: boolean;
+                        /**
+                         * Fill Short Rows
+                         * @default false
+                         */
+                        fill_short_rows?: boolean;
+                        /**
+                         * Deduplicate Normalized
+                         * @default false
+                         */
+                        deduplicate_normalized?: boolean;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "image-forge";
                     /** @constant */
                     recipe_version: 1;
@@ -6116,6 +6735,74 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "image-forge";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** ImageForgeV3Parameters */
+                    parameters: {
+                        /** @default 1600 */
+                        max_width?: number;
+                        /** @default 1600 */
+                        max_height?: number;
+                        /**
+                         * OutputFormatV3
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        output_format?: "preserve" | "jpeg" | "png" | "webp" | "avif";
+                        /**
+                         * Jpeg Quality
+                         * @default 85
+                         */
+                        jpeg_quality?: number;
+                        /**
+                         * Jpeg Background
+                         * @default #FFFFFF
+                         */
+                        jpeg_background?: string;
+                        /**
+                         * Make Thumbnails
+                         * @default false
+                         */
+                        make_thumbnails?: boolean;
+                        /**
+                         * FitMode
+                         * @default contain
+                         * @enum {string}
+                         */
+                        fit?: "contain" | "cover" | "pad" | "scale";
+                        /**
+                         * Scale Percent
+                         * @default 100
+                         */
+                        scale_percent?: number;
+                        /**
+                         * Webp Quality
+                         * @default 80
+                         */
+                        webp_quality?: number;
+                        /**
+                         * Webp Lossless
+                         * @default false
+                         */
+                        webp_lossless?: boolean;
+                        /**
+                         * Avif Quality
+                         * @default 65
+                         */
+                        avif_quality?: number;
+                        /**
+                         * Png Optimize
+                         * @default false
+                         */
+                        png_optimize?: boolean;
+                        /** Png Quantize Colors */
+                        png_quantize_colors?: number | null;
+                        /** Target Max Bytes */
+                        target_max_bytes?: number | null;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "downloads-detox";
                     /** @constant */
                     recipe_version: 1;
@@ -6176,6 +6863,44 @@ export interface operations {
                     };
                 } | {
                     /** @constant */
+                    recipe_id: "downloads-detox";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** DownloadsDetoxV3Parameters */
+                    parameters: {
+                        /**
+                         * Deduplicate
+                         * @default true
+                         */
+                        deduplicate?: boolean;
+                        /**
+                         * GroupBy
+                         * @default kind
+                         * @enum {string}
+                         */
+                        group_by?: "kind" | "none";
+                        /**
+                         * NameMode
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_mode?: "preserve" | "indexed";
+                        /**
+                         * Name Prefix
+                         * @default file
+                         */
+                        name_prefix?: string;
+                        /**
+                         * NameCase
+                         * @description Normalização de caixa/slug do nome de saída na v3.
+                         * @default preserve
+                         * @enum {string}
+                         */
+                        name_case?: "preserve" | "slug";
+                        name_template?: string | null;
+                    };
+                } | {
+                    /** @constant */
                     recipe_id: "pdf-press";
                     /** @constant */
                     recipe_version: 1;
@@ -6228,6 +6953,58 @@ export interface operations {
                              * @enum {integer}
                              */
                             rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /**
+                         * @default 0
+                         * @enum {integer}
+                         */
+                        rotation?: 0 | 90 | 180 | 270;
+                        /**
+                         * Compression
+                         * @default none
+                         * @enum {string}
+                         */
+                        compression?: "none" | "lossless";
+                        /**
+                         * Strip Metadata
+                         * @default true
+                         */
+                        strip_metadata?: boolean;
+                    };
+                } | {
+                    /** @constant */
+                    recipe_id: "pdf-press";
+                    /** @constant */
+                    recipe_version: 3;
+                    /** PdfPressV3Parameters */
+                    parameters: {
+                        /**
+                         * Operation
+                         * @default merge
+                         * @enum {string}
+                         */
+                        operation?: "merge" | "split" | "select";
+                        /** @default 1 */
+                        pages_per_document?: number;
+                        /** Select */
+                        select?: {
+                            /**
+                             * Upload Id
+                             * Format: uuid
+                             */
+                            upload_id: string;
+                            first_page: number;
+                            last_page: number | null;
+                            /**
+                             * @default 0
+                             * @enum {integer}
+                             */
+                            rotation?: 0 | 90 | 180 | 270;
+                        }[] | null;
+                        /** Split Ranges */
+                        split_ranges?: {
+                            first_page: number;
+                            last_page: number | null;
                         }[] | null;
                         /**
                          * @default 0

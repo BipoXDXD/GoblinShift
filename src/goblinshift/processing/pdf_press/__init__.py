@@ -15,6 +15,7 @@ from goblinshift.processing.pdf_press.limits import (
     RECIPE_ID,
     VERSION,
     VERSION_2,
+    VERSION_3,
     Limits,
 )
 from goblinshift.processing.pdf_press.params import (
@@ -25,8 +26,10 @@ from goblinshift.processing.pdf_press.params import (
     Operation,
     PageRange,
     Params,
+    SplitRange,
     params_from_mapping,
     params_v2_from_mapping,
+    params_v3_from_mapping,
 )
 
 __all__ = [
@@ -41,12 +44,15 @@ __all__ = [
     "ROTATIONS",
     "VERSION",
     "VERSION_2",
+    "VERSION_3",
     "Compression",
     "InvalidParametersError",
     "Limits",
     "Operation",
     "PageRange",
     "Params",
+    "SplitRange",
     "params_from_mapping",
     "params_v2_from_mapping",
+    "params_v3_from_mapping",
 ]

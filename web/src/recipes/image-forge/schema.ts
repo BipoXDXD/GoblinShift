@@ -4,7 +4,7 @@ import { formIssue, type FormField } from "../../components/a11y/ErrorSummary";
 import { TEXT } from "../../text";
 import type { RecipeDraft, RecipeParameters } from "../types";
 
-// Formulário da variante image-forge v2. Tipos e opções vêm do código gerado da spec; defaults e
+// Formulário da variante image-forge v3. Tipos e opções vêm do código gerado da spec; defaults e
 // limites, que o tipo não carrega, vêm de GET /catalog em tempo de execução (settings.ts).
 type Parameters = RecipeParameters<"image-forge">;
 type OutputFormat = NonNullable<Parameters["output_format"]>;
@@ -15,6 +15,7 @@ export const OUTPUT_FORMATS = [
   "jpeg",
   "png",
   "webp",
+  "avif",
 ] as const satisfies readonly OutputFormat[];
 
 export const FIT_MODES = ["contain", "cover", "pad", "scale"] as const satisfies readonly FitMode[];
@@ -31,6 +32,10 @@ export interface ImageForgeFormValues {
   readonly scale_percent: string;
   readonly webp_quality: string;
   readonly webp_lossless: boolean;
+  readonly avif_quality: string;
+  readonly png_optimize: boolean;
+  readonly png_quantize_colors: string;
+  readonly target_max_bytes: string;
 }
 
 /** Controles que podem ficar desabilitados pela combinação, e o que cada um envia nesse caso. */
@@ -43,6 +48,10 @@ export type ImageForgeDisabledValues = Pick<
   | "scale_percent"
   | "webp_quality"
   | "webp_lossless"
+  | "avif_quality"
+  | "png_optimize"
+  | "png_quantize_colors"
+  | "target_max_bytes"
 >;
 
 /** Faixa fechada de um parâmetro inteiro. */
@@ -57,6 +66,9 @@ export interface ImageForgeLimits {
   readonly quality: IntegerRange;
   readonly scale: IntegerRange;
   readonly webpQuality: IntegerRange;
+  readonly avifQuality: IntegerRange;
+  readonly pngQuantizeColors: IntegerRange;
+  readonly targetMaxBytes: IntegerRange;
   /** Lado máximo da miniatura, em pixels. */
   readonly thumbnailBox: number;
 }
@@ -73,11 +85,17 @@ export interface ImageForgeSettings {
 }
 
 /** Saídas sem nenhuma imagem em JPEG: as opções de JPEG somem. */
-const WITHOUT_JPEG: ReadonlySet<OutputFormat> = new Set(["png", "webp"]);
+const WITHOUT_JPEG: ReadonlySet<OutputFormat> = new Set(["png", "webp", "avif"]);
 /** Saídas sem nenhuma imagem em WebP: as opções de WebP ficam desabilitadas. */
-const WITHOUT_WEBP: ReadonlySet<OutputFormat> = new Set(["jpeg", "png"]);
+const WITHOUT_WEBP: ReadonlySet<OutputFormat> = new Set(["jpeg", "png", "avif"]);
+/** Saídas sem nenhuma imagem em AVIF: a qualidade AVIF fica desabilitada. */
+const WITHOUT_AVIF: ReadonlySet<OutputFormat> = new Set(["jpeg", "png", "webp"]);
+/** Saídas sem nenhuma imagem em PNG: as opções de PNG ficam desabilitadas. */
+const WITHOUT_PNG: ReadonlySet<OutputFormat> = new Set(["jpeg", "webp", "avif"]);
+/** Saídas sem tamanho-alvo (sem perdas ou mistas). */
+const WITHOUT_TARGET_BYTES: ReadonlySet<OutputFormat> = new Set(["preserve", "png"]);
 
-/** Quais controles a combinação atual desabilita (1.2: a API recusa o que não tem efeito). */
+/** Quais controles a combinação atual desabilita (1.2 / ADR 077: a API recusa o que não tem efeito). */
 export function disabledControls(
   values: Pick<ImageForgeFormValues, "fit" | "output_format" | "webp_lossless">,
 ): {
@@ -86,6 +104,9 @@ export function disabledControls(
   readonly jpeg: boolean;
   readonly webp: boolean;
   readonly webpQuality: boolean;
+  readonly avif: boolean;
+  readonly png: boolean;
+  readonly targetMaxBytes: boolean;
 } {
   const webp = WITHOUT_WEBP.has(values.output_format);
   return {
@@ -94,30 +115,55 @@ export function disabledControls(
     jpeg: WITHOUT_JPEG.has(values.output_format),
     webp,
     webpQuality: webp || values.webp_lossless,
+    avif: WITHOUT_AVIF.has(values.output_format),
+    png: WITHOUT_PNG.has(values.output_format),
+    targetMaxBytes:
+      WITHOUT_TARGET_BYTES.has(values.output_format) ||
+      (values.output_format === "webp" && values.webp_lossless),
   };
 }
 
-const ERRORS = TEXT.imageForge.errors;
 const INTEGER = /^-?\d+$/;
 const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
 
-const integerIn = ({ min, max }: IntegerRange) =>
-  z
+const integerIn = ({ min, max }: IntegerRange) => {
+  const message = TEXT.imageForge.errors.integerBetween(min, max);
+  return z
     .string()
     .trim()
-    .regex(INTEGER, { error: ERRORS.integerBetween(min, max) })
+    .regex(INTEGER, { error: message })
     .transform(Number)
-    .pipe(
-      z
-        .int()
-        .min(min, { error: ERRORS.integerBetween(min, max) })
-        .max(max, { error: ERRORS.integerBetween(min, max) }),
-    );
+    .pipe(z.int().min(min, { error: message }).max(max, { error: message }));
+};
 
-const hexColor = z
-  .string()
-  .regex(HEX_COLOR, { error: ERRORS.hexColor })
-  .transform((color) => color.toUpperCase());
+const optionalIntegerIn = (range: IntegerRange) => {
+  const required = integerIn(range);
+  return z
+    .string()
+    .trim()
+    .transform((text, context): number | null => {
+      if (text === "") {
+        return null;
+      }
+      const parsed = required.safeParse(text);
+      if (!parsed.success) {
+        context.addIssue({
+          code: "custom",
+          message:
+            parsed.error.issues[0]?.message ??
+            TEXT.imageForge.errors.integerBetween(range.min, range.max),
+        });
+        return z.NEVER;
+      }
+      return parsed.data;
+    });
+};
+
+const hexColor = () =>
+  z
+    .string()
+    .regex(HEX_COLOR, { error: TEXT.imageForge.errors.hexColor })
+    .transform((color) => color.toUpperCase());
 
 function parametersSchema({
   width,
@@ -125,18 +171,25 @@ function parametersSchema({
   quality,
   scale,
   webpQuality,
+  avifQuality,
+  pngQuantizeColors,
+  targetMaxBytes,
 }: ImageForgeLimits): z.ZodType<Required<Parameters>> {
   return z.object({
     max_width: integerIn(width),
     max_height: integerIn(height),
     output_format: z.enum(OUTPUT_FORMATS, { error: TEXT.recipeFields.invalidOption }),
     jpeg_quality: integerIn(quality),
-    jpeg_background: hexColor,
+    jpeg_background: hexColor(),
     make_thumbnails: z.boolean(),
     fit: z.enum(FIT_MODES, { error: TEXT.recipeFields.invalidOption }),
     scale_percent: integerIn(scale),
     webp_quality: integerIn(webpQuality),
     webp_lossless: z.boolean(),
+    avif_quality: integerIn(avifQuality),
+    png_optimize: z.boolean(),
+    png_quantize_colors: optionalIntegerIn(pngQuantizeColors),
+    target_max_bytes: optionalIntegerIn(targetMaxBytes),
   });
 }
 
@@ -155,6 +208,14 @@ function effectiveValues(
       : {}),
     ...(disabled.webp ? { webp_lossless: fallback.webp_lossless } : {}),
     ...(disabled.webpQuality ? { webp_quality: fallback.webp_quality } : {}),
+    ...(disabled.avif ? { avif_quality: fallback.avif_quality } : {}),
+    ...(disabled.png
+      ? {
+          png_optimize: fallback.png_optimize,
+          png_quantize_colors: fallback.png_quantize_colors,
+        }
+      : {}),
+    ...(disabled.targetMaxBytes ? { target_max_bytes: fallback.target_max_bytes } : {}),
   };
 }
 
@@ -178,35 +239,46 @@ export function parseImageForge(
   }
   return {
     ok: true,
-    command: { recipe_id: "image-forge", recipe_version: 2, parameters: result.data },
+    command: { recipe_id: "image-forge", recipe_version: 3, parameters: result.data },
   };
 }
 
 const ID_PREFIX = "image-forge";
-// Os mesmos rótulos do formulário (ImageForgeFields): o resumo de erros cita o campo por eles.
-const LABELS: Readonly<Record<keyof ImageForgeFormValues, string>> = {
-  max_width: TEXT.imageForge.maxWidth,
-  max_height: TEXT.imageForge.maxHeight,
-  output_format: TEXT.imageForge.outputFormat,
-  jpeg_quality: TEXT.imageForge.jpegQuality,
-  jpeg_background: TEXT.imageForge.jpegBackground,
-  make_thumbnails: TEXT.imageForge.makeThumbnails,
-  fit: TEXT.imageForge.fit,
-  scale_percent: TEXT.imageForge.scalePercent,
-  webp_quality: TEXT.imageForge.webpQuality,
-  webp_lossless: TEXT.imageForge.webpLossless,
-};
+// Os mesmos rótulos do formulário (ImageForgeFields): resolvidos em tempo de chamada para seguir troca de idioma.
+function labels(): Readonly<Record<keyof ImageForgeFormValues, string>> {
+  const t = TEXT.imageForge;
+  return {
+    max_width: t.maxWidth,
+    max_height: t.maxHeight,
+    output_format: t.outputFormat,
+    jpeg_quality: t.jpegQuality,
+    jpeg_background: t.jpegBackground,
+    make_thumbnails: t.makeThumbnails,
+    fit: t.fit,
+    scale_percent: t.scalePercent,
+    webp_quality: t.webpQuality,
+    webp_lossless: t.webpLossless,
+    avif_quality: t.avifQuality,
+    png_optimize: t.pngOptimize,
+    png_quantize_colors: t.pngQuantizeColors,
+    target_max_bytes: t.targetMaxBytes,
+  };
+}
 
 /** Controle para um caminho de erro relativo a `parameters`; `null` fora do formulário. */
 export function imageForgeField(path: readonly (string | number)[]): FormField | null {
   const [field] = path.map(String);
-  return field !== undefined && isFormField(field)
-    ? { fieldId: fieldId(field), label: LABELS[field] }
+  const current = labels();
+  return field !== undefined && isFormField(field, current)
+    ? { fieldId: fieldId(field), label: current[field] }
     : null;
 }
 
-function isFormField(field: string): field is keyof ImageForgeFormValues {
-  return Object.hasOwn(LABELS, field);
+function isFormField(
+  field: string,
+  current: Readonly<Record<keyof ImageForgeFormValues, string>>,
+): field is keyof ImageForgeFormValues {
+  return Object.hasOwn(current, field);
 }
 
 export function fieldId(field: string): string {

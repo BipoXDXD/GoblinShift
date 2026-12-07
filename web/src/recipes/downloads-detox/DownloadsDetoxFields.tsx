@@ -3,9 +3,11 @@ import { useState, type ReactElement } from "react";
 import { Field } from "../../components/a11y/Field";
 import { TEXT } from "../../text";
 import type { RecipeFieldsProps } from "../types";
+import { useDraftLocaleSync } from "../useDraftLocaleSync";
 import {
   fieldId,
   GROUP_BY_OPTIONS,
+  NAME_CASES,
   NAME_MODES,
   parseDownloadsDetox,
   type DownloadsDetoxFormValues,
@@ -15,8 +17,9 @@ import {
 const T = TEXT.downloadsDetox;
 
 /**
- * Formulário do Downloads Detox v2, escrito à mão (2.2), com defaults e limites do catálogo. O
- * prefixo só aparece com a numeração, o único modo em que ele vale.
+ * Formulário do Downloads Detox v3, escrito à mão (2.2; ADR 077), com defaults e limites do
+ * catálogo. O prefixo só aparece com a numeração, o único modo em que ele vale; o modelo
+ * personalizado fica desabilitado com numeração (mutuamente exclusivo com `indexed`).
  */
 export function DownloadsDetoxFields({
   settings,
@@ -24,6 +27,9 @@ export function DownloadsDetoxFields({
   onDraftChange,
 }: RecipeFieldsProps<"downloads-detox", DownloadsDetoxSettings>): ReactElement {
   const [values, setValues] = useState(settings.defaults);
+  useDraftLocaleSync(() => {
+    onDraftChange(parseDownloadsDetox(values, settings));
+  });
 
   const update = (next: DownloadsDetoxFormValues): void => {
     setValues(next);
@@ -32,6 +38,11 @@ export function DownloadsDetoxFields({
 
   const errorOf = (field: keyof DownloadsDetoxFormValues): string | null =>
     errors.get(fieldId(field)) ?? null;
+
+  const indexed = values.name_mode === "indexed";
+  const templateHint = indexed
+    ? `${T.nameTemplateHint(settings.limits.maxTemplateChars)} ${T.nameTemplateDisabledHint}`
+    : T.nameTemplateHint(settings.limits.maxTemplateChars);
 
   return (
     <>
@@ -100,7 +111,7 @@ export function DownloadsDetoxFields({
           </select>
         )}
       </Field>
-      {values.name_mode === "indexed" && (
+      {indexed && (
         <Field
           id={fieldId("name_prefix")}
           label={T.namePrefix}
@@ -118,6 +129,50 @@ export function DownloadsDetoxFields({
           )}
         </Field>
       )}
+      <Field
+        id={fieldId("name_case")}
+        label={T.nameCase}
+        description={T.nameCaseHint}
+        error={errorOf("name_case")}
+      >
+        {(control) => (
+          <select
+            {...control}
+            value={values.name_case}
+            onChange={(event) => {
+              const chosen = NAME_CASES.find((item) => item === event.currentTarget.value);
+              if (chosen !== undefined) {
+                update({ ...values, name_case: chosen });
+              }
+            }}
+          >
+            {NAME_CASES.map((item) => (
+              <option key={item} value={item}>
+                {T.nameCases[item]}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Field
+        id={fieldId("name_template")}
+        label={T.nameTemplate}
+        description={templateHint}
+        error={errorOf("name_template")}
+      >
+        {(control) => (
+          <input
+            {...control}
+            disabled={indexed}
+            value={indexed ? "" : values.name_template}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => {
+              update({ ...values, name_template: event.currentTarget.value });
+            }}
+          />
+        )}
+      </Field>
     </>
   );
 }

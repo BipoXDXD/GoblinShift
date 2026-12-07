@@ -36,6 +36,7 @@ class Table:
     header: tuple[str, ...]
     records: tuple[tuple[str, ...], ...]
     blank_lines_ignored: int
+    filled_short_rows_count: int = 0
 
 
 def read_table(
@@ -43,6 +44,8 @@ def read_table(
     delimiter: Delimiter,
     limits: Limits,
     encoding: InputEncoding = InputEncoding.UTF_8,
+    *,
+    fill_short_rows: bool = False,
 ) -> Table:
     """Lê cabeçalho e registros, ou rejeita a tabela inteira com o primeiro problema encontrado.
 
@@ -56,6 +59,7 @@ def read_table(
     header: tuple[str, ...] | None = None
     records: list[tuple[str, ...]] = []
     blank_lines = 0
+    filled_short_rows = 0
     try:
         for row in csv.reader(lines, delimiter=delimiter, strict=True):
             lines.start_next_record()
@@ -71,7 +75,10 @@ def read_table(
             if header is None:
                 header = _parse_header(row, limits)
                 continue
-            if len(row) != len(header):
+            if len(row) < len(header) and fill_short_rows:
+                row = [*row, *([""] * (len(header) - len(row)))]
+                filled_short_rows += 1
+            elif len(row) != len(header):
                 raise _structure_invalid(
                     f"{position} tem {len(row)} campo(s); o cabeçalho tem {len(header)}"
                 )
@@ -89,7 +96,7 @@ def read_table(
         ) from None
     if header is None:
         raise _structure_invalid("a tabela não tem cabeçalho")
-    return Table(header, tuple(records), blank_lines)
+    return Table(header, tuple(records), blank_lines, filled_short_rows)
 
 
 def _let_record_limit_govern(limits: Limits) -> None:

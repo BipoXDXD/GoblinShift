@@ -2,8 +2,10 @@ import { useState, type ReactElement } from "react";
 
 import { Field } from "../../components/a11y/Field";
 import { FieldGroup } from "../../components/a11y/FieldGroup";
+import { formatBytes, formatCount } from "../../format";
 import { TEXT } from "../../text";
 import type { RecipeFieldsProps } from "../types";
+import { useDraftLocaleSync } from "../useDraftLocaleSync";
 import {
   disabledControls,
   fieldId,
@@ -23,7 +25,10 @@ interface TextFieldSpec {
     | "jpeg_quality"
     | "jpeg_background"
     | "scale_percent"
-    | "webp_quality";
+    | "webp_quality"
+    | "avif_quality"
+    | "png_quantize_colors"
+    | "target_max_bytes";
   readonly label: string;
   readonly description?: string;
   readonly numeric: boolean;
@@ -32,7 +37,7 @@ interface TextFieldSpec {
 }
 
 interface CheckboxSpec {
-  readonly field: "webp_lossless" | "make_thumbnails";
+  readonly field: "webp_lossless" | "png_optimize" | "make_thumbnails";
   readonly label: string;
   readonly description?: string;
   readonly disabledHint?: string | null;
@@ -48,11 +53,11 @@ function withReason(
 }
 
 /**
- * Formulário do Image Forge v2, escrito à mão (2.2), com defaults e faixas do catálogo. Os
- * controles sem efeito na combinação ficam desabilitados, mas visíveis, como no Media Mill: a caixa
- * em escala, a escala fora dela e as opções de WebP sem saída WebP. Cada um diz o motivo e mostra o
- * valor que vai no envio; o digitado volta quando ele habilita. As de JPEG somem, como na v1,
- * quando nenhuma saída é JPEG.
+ * Formulário do Image Forge v3, escrito à mão (2.2; ADR 077), com defaults e faixas do catálogo.
+ * Os controles sem efeito na combinação ficam desabilitados, mas visíveis, como no Media Mill: a
+ * caixa em escala, a escala fora dela, as opções de WebP/AVIF/PNG fora do formato e o tamanho-alvo
+ * fora de saída com perda. Cada um diz o motivo e mostra o valor que vai no envio; o digitado
+ * volta quando ele habilita. As de JPEG somem, como na v1, quando nenhuma saída é JPEG.
  */
 export function ImageForgeFields({
   settings,
@@ -62,6 +67,9 @@ export function ImageForgeFields({
   const [values, setValues] = useState(settings.defaults);
   const { limits, disabledValues } = settings;
   const disabled = disabledControls(values);
+  useDraftLocaleSync(() => {
+    onDraftChange(parseImageForge(values, settings));
+  });
 
   const update = (next: ImageForgeFormValues): void => {
     setValues(next);
@@ -109,7 +117,7 @@ export function ImageForgeFields({
   }: CheckboxSpec): ReactElement => {
     const off = disabledHint !== null;
     const shown = withReason(description, disabledHint);
-    const checked = off && field === "webp_lossless" ? disabledValues.webp_lossless : values[field];
+    const checked = off && field !== "make_thumbnails" ? disabledValues[field] : values[field];
     return (
       <Field
         layout="inline"
@@ -138,6 +146,11 @@ export function ImageForgeFields({
     : disabled.webpQuality
       ? T.disabledHints.lossless
       : null;
+  const targetMaxBytesHint = disabled.targetMaxBytes
+    ? values.output_format === "webp" && values.webp_lossless
+      ? T.disabledHints.lossless
+      : T.disabledHints.targetLossyOnly
+    : null;
 
   return (
     <>
@@ -233,6 +246,39 @@ export function ImageForgeFields({
         field: "webp_lossless",
         label: T.webpLossless,
         disabledHint: disabled.webp ? T.disabledHints.webpOnly : null,
+      })}
+      {textField({
+        field: "avif_quality",
+        label: T.avifQuality,
+        description: T.avifQualityHint(limits.avifQuality.min, limits.avifQuality.max),
+        numeric: true,
+        disabledHint: disabled.avif ? T.disabledHints.avifOnly : null,
+      })}
+      {checkbox({
+        field: "png_optimize",
+        label: T.pngOptimize,
+        description: T.pngOptimizeHint,
+        disabledHint: disabled.png ? T.disabledHints.pngOnly : null,
+      })}
+      {textField({
+        field: "png_quantize_colors",
+        label: T.pngQuantizeColors,
+        description: T.pngQuantizeColorsHint(
+          limits.pngQuantizeColors.min,
+          limits.pngQuantizeColors.max,
+        ),
+        numeric: true,
+        disabledHint: disabled.png ? T.disabledHints.pngOnly : null,
+      })}
+      {textField({
+        field: "target_max_bytes",
+        label: T.targetMaxBytes,
+        description: T.targetMaxBytesHint(
+          `${formatBytes(limits.targetMaxBytes.min)} (${formatCount(limits.targetMaxBytes.min)} bytes)`,
+          `${formatBytes(limits.targetMaxBytes.max)} (${formatCount(limits.targetMaxBytes.max)} bytes)`,
+        ),
+        numeric: true,
+        disabledHint: targetMaxBytesHint,
       })}
       {checkbox({
         field: "make_thumbnails",

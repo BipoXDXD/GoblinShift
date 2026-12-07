@@ -121,8 +121,8 @@ def test_criar_responde_201_com_location_etag_e_o_corpo_do_contrato(
 ) -> None:
     account = Account(factory)
 
-    # A versão atual: a v1 do csv-janitor está deprecated e traria o `Sunset`.
-    payload = {**preset_body("Mensal", trim_columns=["a"]), "recipe_version": 2}
+    # A versão atual: v1 e v2 do csv-janitor estão deprecated e trariam o `Sunset`.
+    payload = {**preset_body("Mensal", trim_columns=["a"]), "recipe_version": 3}
 
     response = client.post(PRESETS, json=payload, headers=account.headers)
 

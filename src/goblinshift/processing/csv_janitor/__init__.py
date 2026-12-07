@@ -6,6 +6,8 @@ Biblioteca pura, só com a biblioteca padrão (docs/GoblinShiftPlan.md, 1.3 e fa
 from goblinshift.processing.csv_janitor.janitor import clean_table
 from goblinshift.processing.csv_janitor.limits import Limits
 from goblinshift.processing.csv_janitor.params import (
+    MAX_COLUMN_CHARS,
+    MAX_SORT_KEYS,
     CaseMode,
     CaseRule,
     Delimiter,
@@ -15,10 +17,15 @@ from goblinshift.processing.csv_janitor.params import (
     InputEncoding,
     InvalidParametersError,
     Params,
+    SortDirection,
+    SortKey,
     params_from_mapping,
     params_v2_from_mapping,
+    params_v3_from_mapping,
 )
 from goblinshift.processing.csv_janitor.results import (
+    ColumnStats,
+    ColumnTopValue,
     Counts,
     RejectionCode,
     TableCleaned,
@@ -28,8 +35,12 @@ from goblinshift.processing.csv_janitor.results import (
 )
 
 __all__ = [
+    "MAX_COLUMN_CHARS",
+    "MAX_SORT_KEYS",
     "CaseMode",
     "CaseRule",
+    "ColumnStats",
+    "ColumnTopValue",
     "Counts",
     "Delimiter",
     "Filter",
@@ -40,6 +51,8 @@ __all__ = [
     "Limits",
     "Params",
     "RejectionCode",
+    "SortDirection",
+    "SortKey",
     "TableCleaned",
     "TableRejected",
     "TableWarning",
@@ -47,4 +60,5 @@ __all__ = [
     "clean_table",
     "params_from_mapping",
     "params_v2_from_mapping",
+    "params_v3_from_mapping",
 ]

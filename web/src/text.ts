@@ -425,6 +425,11 @@ const PT_BR_DATA = {
         INPUT_NOT_SELECTED: "Nenhuma página deste PDF foi escolhida; ele não entrou no resultado.",
         THUMBNAIL_BEFORE_TARGET:
           "Não havia quadro no ponto pedido do vídeo; a miniatura usa o último quadro anterior.",
+        IMAGE_TARGET_SIZE_UNMET:
+          "O tamanho-alvo pedido não pôde ser atingido nem na qualidade mínima; o menor arquivo encontrado foi gravado.",
+        CSV_SHORT_ROWS_FILLED:
+          "Havia linhas com menos colunas que o cabeçalho; os campos faltantes foram preenchidos como vazios.",
+        DETOX_EMPTY_FILE: "O arquivo de texto estava vazio (0 bytes) e foi mantido assim.",
       },
       formulaCells: {
         columnsLabel: "Células que parecem fórmulas, por coluna",
@@ -454,7 +459,7 @@ const PT_BR_DATA = {
         records: "Registros",
         pages: "Páginas",
         audio: "Áudio",
-        formats: { jpeg: "JPEG", png: "PNG", mpo: "MPO", webp: "WebP", gif: "GIF" },
+        formats: { jpeg: "JPEG", png: "PNG", mpo: "MPO", webp: "WebP", gif: "GIF", avif: "AVIF" },
         codecs: {
           aac: "AAC",
           pcm_s16le: "PCM 16 bits",
@@ -677,6 +682,15 @@ const PT_BR_DATA = {
       "Troca sequências de espaços e tabulações dentro do valor por um espaço só; quebras de linha ficam.",
     deduplicateBy: "Remover duplicatas pelas colunas",
     deduplicateByHint: "Mantém a primeira ocorrência. Deixe vazio para não remover.",
+    deduplicateNormalized: "Comparar duplicatas ignorando maiúsculas e espaços nas pontas",
+    deduplicateNormalizedHint: "Trata “ Ana ” e “ana” como iguais ao remover duplicatas.",
+    deduplicateNormalizedDisabledHint:
+      "Informe ao menos uma coluna em Remover duplicatas pelas colunas para usar esta opção.",
+    dropEmptyColumns: "Remover colunas inteiramente vazias",
+    dropEmptyColumnsHint: "Exclui colunas em que todas as linhas ficaram vazias após os filtros.",
+    fillShortRows: "Preencher linhas com menos colunas que o cabeçalho",
+    fillShortRowsHint:
+      "Completa células faltantes com vazio em vez de rejeitar a tabela (linhas maiores continuam recusadas).",
     outputColumns: "Colunas finais, na ordem",
     outputColumnsHint: "Deixe vazio para manter todas as colunas na ordem original.",
     formulaGuard: "Células que parecem fórmulas de planilha",
@@ -697,6 +711,22 @@ const PT_BR_DATA = {
       is_empty: "está vazio",
     },
     addFilter: "Adicionar filtro",
+    sortBy: "Ordenar linhas por",
+    sortByHint: (max: number) =>
+      `Até ${String(max)} colunas, em ordem de prioridade. Colunas vazias vão para o fim.`,
+    sortDirections: {
+      asc: "Crescente (A–Z / menor–maior)",
+      desc: "Decrescente (Z–A / maior–menor)",
+    },
+    addSortKey: "Adicionar ordenação",
+    sortDirection: (row: number) => `Ordem (linha ${String(row)})`,
+    sortNumeric: (row: number) => `Ordenar como número (linha ${String(row)})`,
+    renameColumns: "Renomear colunas",
+    renameColumnsHint: (max: number) =>
+      `Troca o nome de até ${String(max)} colunas no cabeçalho final, sem repetir nomes.`,
+    addRenameColumn: "Adicionar renomeação",
+    renameFrom: (row: number) => `Nome atual (linha ${String(row)})`,
+    renameTo: (row: number) => `Novo nome (linha ${String(row)})`,
     column: (row: number) => `Coluna (linha ${String(row)})`,
     mode: (row: number) => `Modo (linha ${String(row)})`,
     op: (row: number) => `Condição (linha ${String(row)})`,
@@ -705,8 +735,13 @@ const PT_BR_DATA = {
     inRow: (list: string, field: string) => `${list}, ${field.toLocaleLowerCase(TEXT.locale)}`,
     errors: {
       columnRequired: "Informe a coluna.",
+      newColumnRequired: "Informe o novo nome da coluna.",
       tooManyColumns: (max: number) => `Informe no máximo ${String(max)} colunas.`,
       tooManyRows: (max: number) => `Use no máximo ${String(max)} linhas.`,
+      duplicateSortColumn: "Esta coluna já está na lista de ordenação.",
+      duplicateRenameSource: "Esta coluna de origem já foi renomeada.",
+      duplicateRenameTarget: "Já existe outra coluna com este novo nome.",
+      renameOutputCollision: "A renomeação gera nomes repetidos nas colunas finais.",
     },
   },
   imageForge: {
@@ -721,6 +756,7 @@ const PT_BR_DATA = {
       jpeg: "JPEG",
       png: "PNG",
       webp: "WebP",
+      avif: "AVIF",
     },
     fit: "Ajuste",
     fitModes: {
@@ -731,18 +767,31 @@ const PT_BR_DATA = {
     },
     fitHints: {
       cover: "Corta o que sobra nas bordas para preencher a caixa; nunca amplia.",
-      pad: "A margem fica transparente em PNG e WebP, e na cor de fundo em JPEG.",
+      pad: "A margem fica transparente em PNG, WebP e AVIF, e na cor de fundo em JPEG.",
     },
     scalePercent: "Escala, em %",
     scaleHint: (min: number, max: number) => `De ${String(min)} a ${String(max)}.`,
     webpQuality: "Qualidade do WebP",
     webpQualityHint: (min: number, max: number) => `De ${String(min)} a ${String(max)}.`,
     webpLossless: "WebP sem perdas",
+    avifQuality: "Qualidade do AVIF",
+    avifQualityHint: (min: number, max: number) => `De ${String(min)} a ${String(max)}.`,
+    pngOptimize: "Otimizar compressão do PNG",
+    pngOptimizeHint: "Reduz o tamanho do PNG sem perda de qualidade.",
+    pngQuantizeColors: "Reduzir cores do PNG (quantização)",
+    pngQuantizeColorsHint: (min: number, max: number) =>
+      `Opcional, de ${String(min)} a ${String(max)} cores. Deixe vazio para manter todas as cores.`,
+    targetMaxBytes: "Tamanho máximo por imagem, em bytes",
+    targetMaxBytesHint: (min: string, max: string) =>
+      `Opcional, de ${min} a ${max}. Deixe vazio para usar só a qualidade.`,
     // Motivo de cada controle desabilitado (D4); o campo mostra o valor que vai no envio.
     disabledHints: {
       box: "Escolha outro ajuste para usar este campo.",
       mode: (mode: string) => `Escolha ${mode} para usar este campo.`,
       webpOnly: "Vale só com saída WebP ou Manter.",
+      avifOnly: "Vale só com saída AVIF ou Manter.",
+      pngOnly: "Vale só com saída PNG ou Manter.",
+      targetLossyOnly: "Vale só com saída JPEG, WebP ou AVIF.",
       lossless: "Desmarque WebP sem perdas para usar este campo.",
     },
     jpegQuality: "Qualidade do JPEG",
@@ -773,6 +822,17 @@ const PT_BR_DATA = {
       preserve: "Manter os nomes originais",
       indexed: "Numerar na ordem de entrada",
     },
+    nameCase: "Padronização dos nomes",
+    nameCases: {
+      preserve: "Manter maiúsculas, minúsculas e espaços",
+      slug: "Minúsculas com hífens (slug)",
+    },
+    nameCaseHint: "No modo slug, nomes como “Relatório Final” viram “relatorio-final”.",
+    nameTemplate: "Modelo de nome personalizado",
+    nameTemplateHint: (max: number) =>
+      `Opcional, até ${String(max)} caracteres. Placeholders aceitos: {index}, {name} e {kind}. Deixe vazio para usar o padrão.`,
+    nameTemplateDisabledHint:
+      "Disponível apenas quando Nomes dos arquivos está em Manter os nomes originais.",
     namePrefix: "Prefixo da numeração",
     namePrefixHint: (max: number) =>
       `Até ${String(max)} caracteres. Com o prefixo arquivo, os nomes ficam arquivo-001, arquivo-002 e assim por diante.`,
@@ -782,6 +842,13 @@ const PT_BR_DATA = {
       prefixSeparator: "O prefixo não pode ter / nem \\.",
       prefixInvisible: "O prefixo não pode ter caracteres invisíveis ou de controle.",
       prefixDot: "O prefixo não pode começar com ponto.",
+      templateTooLong: (max: number) => `Use no máximo ${String(max)} caracteres no modelo.`,
+      templateSeparator: "O modelo não pode ter / nem \\.",
+      templateParentRef: "O modelo não pode conter “..”.",
+      templateInvisible: "O modelo não pode ter caracteres invisíveis ou de controle.",
+      templateDot: "O modelo não pode começar com ponto.",
+      templateUnknownPlaceholder: "Use apenas os placeholders {index}, {name} e {kind}.",
+      templateInvalidBraces: "Feche todas as chaves no modelo de nome.",
     },
   },
   pdfPress: {
@@ -794,9 +861,17 @@ const PT_BR_DATA = {
     },
     mergeHint:
       "A ordem dos arquivos na lista é a ordem no PDF final. Use os botões Mover para cima e Mover para baixo para mudar.",
+    splitMode: "Como separar as páginas",
+    splitModes: {
+      pages: "Por quantidade fixa de páginas",
+      ranges: "Por intervalos livres de páginas",
+    },
     pagesPerDocument: "Páginas por parte",
     pagesPerDocumentHint: (max: number) =>
       `De 1 a ${String(max)}. Com 1, cada página vira um PDF; com 3, as partes têm 3 páginas, e a última pode ter menos.`,
+    splitRanges: "Intervalos de páginas",
+    splitRangesHint: (max: number) =>
+      `Como 1-3, 5, 8- (do 8 até o fim). Cada intervalo gera um PDF por arquivo enviado, até ${String(max)} intervalos.`,
     rotation: "Girar as páginas",
     rotations: {
       0: "Não girar",

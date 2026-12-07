@@ -1,33 +1,35 @@
-"""Gravação explícita de JPEG, PNG e WebP sem metadados (docs/GoblinShiftPlan.md, 1.2 e 2.3).
+"""Gravação explícita de JPEG, PNG, WebP e AVIF sem metadados (docs/GoblinShiftPlan.md, 1.2 e 2.3).
 
 O padrão do `save` do Pillow copia metadados de `Image.info` conforme o formato (comentário no
 JPEG; perfil ICC e transparência no PNG). A imagem gravada é uma cópia com `info` vazio, e o
 `save` recebe tudo de forma explícita: sem EXIF, ICC, XMP nem texto. Com os parâmetros fixos, a
 saída é determinística para a mesma versão do Pillow. Sem ICC, a saída é sRGB por convenção.
 
-O WebP só sai pela v2: a v1 nunca pede `SaveFormat.WEBP`.
+O WebP só sai pela v2+; o AVIF e a otimização/quantização nativa de PNG entram na v3.
 """
 
 from enum import StrEnum
 from typing import BinaryIO
 
-from PIL import Image
+from PIL import Image, features
 
 from goblinshift.processing.image_forge.params import HexColor
 from goblinshift.processing.image_forge.params_v2 import DEFAULT_WEBP_QUALITY
+from goblinshift.processing.image_forge.params_v3 import DEFAULT_AVIF_QUALITY
 
 PNG_COMPRESS_LEVEL = 6
 # Esforço do libwebp (0 a 6): 4 é o default dele, equilíbrio entre tamanho e tempo.
 WEBP_METHOD = 4
 _OPAQUE = 255
-# O WebP só tem RGB e RGBA: o cinza vira cor, com e sem alfa.
-_WEBP_MODES = {"L": "RGB", "LA": "RGBA"}
+# WebP e AVIF aceitam RGB e RGBA: o cinza vira cor, com e sem alfa.
+_COLOR_OR_RGBA_MODES = {"L": "RGB", "LA": "RGBA"}
 
 
 class SaveFormat(StrEnum):
     JPEG = "jpeg"
     PNG = "png"
     WEBP = "webp"
+    AVIF = "avif"
 
     @property
     def extension(self) -> str:
@@ -38,6 +40,8 @@ class SaveFormat(StrEnum):
                 return ".png"
             case SaveFormat.WEBP:
                 return ".webp"
+            case SaveFormat.AVIF:
+                return ".avif"
 
 
 def encode(
@@ -49,6 +53,9 @@ def encode(
     jpeg_background: HexColor,
     webp_quality: int = DEFAULT_WEBP_QUALITY,
     webp_lossless: bool = False,
+    avif_quality: int = DEFAULT_AVIF_QUALITY,
+    png_optimize: bool = False,
+    png_quantize_colors: int | None = None,
 ) -> None:
     """Grava `image` (RGB, RGBA, L ou LA) no formato pedido."""
     match save_format:
@@ -63,11 +70,13 @@ def encode(
                 exif=b"",
             )
         case SaveFormat.PNG:
-            _without_metadata(image).save(
+            target = _prepare_png(image, png_quantize_colors)
+            optimize = png_optimize or png_quantize_colors is not None
+            _without_metadata(target).save(
                 stream,
                 "PNG",
                 compress_level=PNG_COMPRESS_LEVEL,
-                optimize=False,
+                optimize=optimize,
                 exif=b"",
                 icc_profile=None,
                 pnginfo=None,
@@ -75,7 +84,7 @@ def encode(
         case SaveFormat.WEBP:
             # `exact=False`: o libwebp pode trocar a cor de pixels 100% transparentes, que não
             # aparecem; com isso o arquivo fica menor e os pixels visíveis não mudam.
-            _without_metadata(_webp_mode(image)).save(
+            _without_metadata(_color_or_rgba(image)).save(
                 stream,
                 "WEBP",
                 quality=webp_quality,
@@ -86,10 +95,31 @@ def encode(
                 icc_profile=None,
                 xmp=b"",
             )
+        case SaveFormat.AVIF:
+            if not features.check("avif"):
+                raise RuntimeError("Pillow compilado sem suporte a AVIF")
+            _without_metadata(_color_or_rgba(image)).save(
+                stream,
+                "AVIF",
+                quality=avif_quality,
+                exif=b"",
+                icc_profile=None,
+                xmp=b"",
+            )
 
 
-def _webp_mode(image: Image.Image) -> Image.Image:
-    mode = _WEBP_MODES.get(image.mode)
+def _prepare_png(image: Image.Image, quantize_colors: int | None) -> Image.Image:
+    """Quantiza nativamente sem GPL quando pedido; `LA` vira `RGBA` antes de `FASTOCTREE`."""
+    if quantize_colors is None:
+        return image
+    has_alpha = "A" in image.getbands()
+    source = image.convert("RGBA") if image.mode == "LA" else image
+    method = Image.Quantize.FASTOCTREE if has_alpha else Image.Quantize.MEDIANCUT
+    return source.quantize(colors=quantize_colors, method=method)
+
+
+def _color_or_rgba(image: Image.Image) -> Image.Image:
+    mode = _COLOR_OR_RGBA_MODES.get(image.mode)
     return image if mode is None else image.convert(mode)
 
 
