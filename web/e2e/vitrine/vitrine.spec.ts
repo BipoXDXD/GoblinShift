@@ -85,8 +85,10 @@ const RECIPES: readonly Recipe[] = [
     recipeId: "media-mill",
     files: MP4_FILES,
     fillParameters: async (bancada) => {
-      await bancada.pick("FLAC (compressão sem perdas)");
-      await bancada.pick("Três, em 10%, 50% e 90% da duração");
+      await bancada.press("Grade 3x3 WebP");
+      await bancada.check("Extrair o áudio");
+      await bancada.pick("MP3 (com perda, toca em qualquer lugar)");
+      await bancada.check("Normalizar volume (EBU R128)");
     },
   },
 ];
