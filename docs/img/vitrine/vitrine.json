@@ -1,6 +1,6 @@
 {
   "pilha": "build local + API falsa (web/e2e/support/fakeApi.ts)",
-  "commit": "c65ae5acc85a6db0561d62ae01a60771732b8f26",
+  "commit": "8f3e36775a997e2485a94b648c263888b7a913bd",
   "imagens": [
     {
       "arquivo": "bancada-celular.png",

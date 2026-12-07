@@ -31,10 +31,13 @@ export interface Section {
 export function LegalDocument({
   blocks,
   sections,
+  lang,
 }: {
   readonly blocks: readonly Block[];
   /** As seções de `blocks`, de `sectionsOf`: a tela também as usa para achar a âncora da URL. */
   readonly sections: readonly Section[];
+  /** Idioma do texto legal quando o documento diverge do `<html lang>` (WCAG 3.1.2). */
+  readonly lang?: string;
 }): ReactElement {
   const anchors = new Map(sections.map((section) => [section.blockIndex, section.anchor]));
   const captions = tableCaptions(blocks);
@@ -44,7 +47,7 @@ export function LegalDocument({
   return (
     // wrap-anywhere: URL e e-mail longos sem espaço quebram na coluna, sem rolagem horizontal no
     // celular (WCAG 1.4.10). A tabela volta ao wrap-normal: ela rola dentro da própria caixa.
-    <div className="flex max-w-prose flex-col gap-4 leading-relaxed wrap-anywhere">
+    <div lang={lang} className="flex max-w-prose flex-col gap-4 leading-relaxed wrap-anywhere">
       {blocks.map((block, index) => (
         <Fragment key={index}>
           {index === outlineAt && <Outline sections={sections} />}

@@ -33,9 +33,12 @@ export function LegalPage({ fallbackTitle, markdown }: LegalPageProps): ReactEle
       document.getElementById(target)?.focus();
     }
   }, [target]);
+  const ptAttr = locale === "en" ? { lang: "pt-BR" as const } : {};
   return (
     <article className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <FocusHeading takesFocus={target === undefined}>{title ?? fallbackTitle}</FocusHeading>
+      <FocusHeading {...ptAttr} takesFocus={target === undefined}>
+        {title ?? fallbackTitle}
+      </FocusHeading>
       {locale === "en" && (
         <div
           role="note"
@@ -45,7 +48,7 @@ export function LegalPage({ fallbackTitle, markdown }: LegalPageProps): ReactEle
           <p className="max-w-prose text-sm">{TEXT.legal.portugueseBindingNotice}</p>
         </div>
       )}
-      <LegalDocument blocks={blocks} sections={sections} />
+      <LegalDocument {...ptAttr} blocks={blocks} sections={sections} />
     </article>
   );
 }
