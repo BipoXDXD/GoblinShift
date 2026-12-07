@@ -29,7 +29,13 @@ from goblinshift.identity import request_account_deletion
 from goblinshift.identity.tables import app_user
 from goblinshift.platform.db import unit_of_work
 from goblinshift.platform.settings import Settings
-from goblinshift.platform.telemetry import FORBIDDEN_SPAN_FIELDS, LOGGED_FIELDS, WIDE_EVENT_FIELDS
+from goblinshift.platform.telemetry import (
+    FORBIDDEN_SPAN_FIELDS,
+    LOGGED_FIELDS,
+    WIDE_EVENT_FIELDS,
+    ServiceRole,
+    WideEventKind,
+)
 from goblinshift.runs.maintenance import Maintenance
 from goblinshift.webhooks.crypto import sign_payload
 from goblinshift.webhooks.dispatcher import WebhookDispatcher
@@ -159,10 +165,14 @@ def test_dispatcher_entrega_2xx_assina_hmac_e_suporta_rotacao_de_chave(
     attrs = dict(span.attributes or {})
     assert set(attrs) <= WIDE_EVENT_FIELDS
     assert set(attrs).isdisjoint(FORBIDDEN_SPAN_FIELDS)
+    assert attrs["main"] is True
+    assert attrs["event.kind"] == WideEventKind.WEBHOOK_DELIVERY.value
+    assert attrs["service.role"] == ServiceRole.MAINTENANCE.value
     assert attrs["webhook.outcome"] == "delivered"
     assert attrs["webhook.http_status"] == 204
     assert attrs["webhook.attempt"] == 1
     assert attrs["webhook.duration_ms"] == 17
+    assert "hooks.example.com" not in str(attrs)
 
     log_output = stream.getvalue()
     assert secret not in log_output
@@ -319,7 +329,12 @@ def test_dispatcher_falha_permanente_imediata_sem_vazar_excecao_crua(
     assert row.next_attempt_at is None
     assert "CANARY_RAW" not in stream.getvalue()
     [span] = exporter.get_finished_spans()
-    assert "CANARY_RAW" not in str(span.attributes)
+    span_attrs = dict(span.attributes or {})
+    assert span_attrs["main"] is True
+    assert span_attrs["event.kind"] == WideEventKind.WEBHOOK_DELIVERY.value
+    assert span_attrs["service.role"] == ServiceRole.MAINTENANCE.value
+    assert "CANARY_RAW" not in str(span_attrs)
+    assert "hooks.example.com" not in str(span_attrs)
 
 
 def test_dispatcher_chave_invalida_falha_sem_retentativa(factory: sessionmaker[Session]) -> None:

@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
@@ -48,6 +49,7 @@ from goblinshift.platform.telemetry import (
 )
 from goblinshift.runs.finished import FinishedRun
 from goblinshift.runs.lifecycle import Status
+from goblinshift.webhooks.dispatcher import WebhookDispatcher, _OutcomeKind
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "goblinshift"
@@ -580,3 +582,24 @@ def test_produtores_puros_de_wide_events_respeitam_contrato() -> None:
     run_cycles(maint_prov.get_tracer("test"), (("execuções", lambda: {"runs_deleted": 1}),))
     [maint_span] = maint_exp.get_finished_spans()
     _assert_contract_attributes(dict(maint_span.attributes or {}), WideEventKind.MAINTENANCE_CYCLE)
+
+    # 5. Webhook delivery
+    wh_exp = InMemorySpanExporter()
+    wh_prov = TracerProvider()
+    wh_prov.add_span_processor(SimpleSpanProcessor(wh_exp))
+    wh_dispatcher = WebhookDispatcher(
+        Mock(),
+        (b"0" * 32,),
+        tracer=wh_prov.get_tracer("test"),
+    )
+    wh_dispatcher._emit_telemetry(
+        event_type="run.succeeded",
+        outcome=_OutcomeKind.DELIVERED,
+        attempt=1,
+        http_status=204,
+        error_code=None,
+        duration_ms=17,
+    )
+    [wh_span] = wh_exp.get_finished_spans()
+    _assert_contract_attributes(dict(wh_span.attributes or {}), WideEventKind.WEBHOOK_DELIVERY)
+    assert (wh_span.attributes or {})["service.role"] == ServiceRole.MAINTENANCE.value

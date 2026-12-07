@@ -25,6 +25,7 @@ from goblinshift.webhooks.tables import webhook_delivery, webhook_endpoint
 MAX_ACTIVE_ENDPOINTS = 5
 MAX_STORED_ENDPOINTS = 20
 WEBHOOK_RETENTION = timedelta(days=30)
+WEBHOOK_OVERDUE_AFTER = timedelta(minutes=5)
 MAX_DELIVERY_ATTEMPTS = 5
 RETRY_BACKOFFS: tuple[timedelta, ...] = (
     timedelta(seconds=30),
@@ -634,6 +635,20 @@ def purge_owner_batch(session: Session, owner_id: UUID, *, limit: int = 100) -> 
         .returning(webhook_endpoint.c.id)
     ).all()
     return len(deleted_deliveries) + len(deleted_endpoints)
+
+
+def count_delivery_backlog(session: Session, now: datetime) -> tuple[int, int]:
+    """Conta entregas `pending` e atrasadas (`next_attempt_at <= now - WEBHOOK_OVERDUE_AFTER`)."""
+    cutoff = now - WEBHOOK_OVERDUE_AFTER
+    pending, overdue = session.execute(
+        select(
+            func.count(),
+            func.count().filter(webhook_delivery.c.next_attempt_at <= cutoff),
+        )
+        .select_from(webhook_delivery)
+        .where(webhook_delivery.c.status == WebhookDeliveryStatus.PENDING)
+    ).one()
+    return int(pending), int(overdue)
 
 
 def owner_has_webhooks(session: Session, owner_id: UUID) -> bool:
