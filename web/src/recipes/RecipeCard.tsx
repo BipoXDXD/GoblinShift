@@ -34,6 +34,8 @@ export function RecipeCard({
           <ChevronRight aria-hidden="true" className="size-4" />
         </Link>
         {sampleTo !== undefined && (
+          /* `relative` + ordem no DOM após `.card-link` o mantém clicável acima de `.card-link::after`
+             sem precisar de `z-*` (proibido por `classScale.test.ts`). */
           <Link
             to={sampleTo}
             className="relative inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-link"

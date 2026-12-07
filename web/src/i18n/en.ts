@@ -134,7 +134,7 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
         {
           title: "Apply v3 quick presets",
           description:
-            "Use built-in presets like Web AVIF, 3x3 WebP storyboard, or Mono MP3 podcast without starting from scratch.",
+            "Use quick presets like AVIF 1600, 3x3 WebP storyboard, or Mono MP3 podcast without starting from scratch.",
         },
         {
           title: "Download or reuse",
@@ -249,7 +249,7 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
       withPresets:
         "Sample file loaded. Pick a quick preset below (optional) or adjust the parameters and click Run.",
       withoutPresets: "Sample file loaded. Review the parameters below and click Run.",
-      dismiss: "Dismiss",
+      dismiss: { visible: "Dismiss", screenReaderOnly: "notice" },
     },
     chooseFolder: "Choose folder",
     folderAdded: (count) =>

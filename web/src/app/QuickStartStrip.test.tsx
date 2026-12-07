@@ -76,15 +76,38 @@ describe("QuickStartStrip", () => {
     expect(screen.queryByRole("region", { name: "Como começar em 3 passos" })).toBeNull();
   });
 
-  it("atualiza os textos ao vivo quando o idioma alterna entre PT-BR e EN", async () => {
+  it("atualiza os textos ao vivo quando o idioma alterna entre PT-BR e EN sem remontar os itens", async () => {
     renderStrip();
-    expect(screen.getByRole("region", { name: "Como começar em 3 passos" })).toBeVisible();
+    const ptRegion = screen.getByRole("region", { name: "Como começar em 3 passos" });
+    expect(ptRegion).toBeVisible();
+    const ptItems = within(ptRegion).getAllByRole("listitem");
 
     await setLocale("en");
 
     const enRegion = await screen.findByRole("region", { name: "Get started in 3 steps" });
     expect(enRegion).toBeVisible();
     expect(within(enRegion).getByRole("button", { name: "Dismiss guide" })).toBeVisible();
-    expect(within(enRegion).getAllByRole("listitem")).toHaveLength(3);
+    const enItems = within(enRegion).getAllByRole("listitem");
+    expect(enItems).toHaveLength(3);
+    expect(enItems[0]).toBe(ptItems[0]);
+    expect(enItems[1]).toBe(ptItems[1]);
+    expect(enItems[2]).toBe(ptItems[2]);
+  });
+
+  it("chama onDismissed uma vez ao ocultar a faixa", async () => {
+    const user = userEvent.setup();
+    const onDismissed = vi.fn();
+    render(
+      <I18nProvider>
+        <main>
+          <h1>Oficina</h1>
+          <QuickStartStrip onDismissed={onDismissed} />
+        </main>
+      </I18nProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Ocultar guia" }));
+
+    expect(onDismissed).toHaveBeenCalledTimes(1);
   });
 });

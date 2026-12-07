@@ -158,6 +158,7 @@ export function Workbench({
   const focusFilesAfterRemoval = useRef(false);
   const filesHeadingId = useId();
   const parametersHeadingId = useId();
+  const parametersHeadingRef = useRef<HTMLHeadingElement>(null);
 
   if (sampleGuideVisible && batch.entries.length === 0) {
     setSampleGuideVisible(false);
@@ -506,6 +507,8 @@ export function Workbench({
               <div className="flex flex-col gap-6">
                 <h2
                   id={parametersHeadingId}
+                  ref={parametersHeadingRef}
+                  tabIndex={-1}
                   className={`border-b border-line-soft pb-3 ${SECTION_HEADING}`}
                 >
                   {TEXT.workbench.parametersHeading}
@@ -515,6 +518,7 @@ export function Workbench({
                     hasSystemPresets={systemPresets.length > 0}
                     onDismiss={() => {
                       setSampleGuideVisible(false);
+                      parametersHeadingRef.current?.focus();
                     }}
                   />
                 )}
@@ -603,13 +607,11 @@ function SampleGuideNotice({
       <p className="min-w-0 flex-1 leading-relaxed">
         {hasSystemPresets ? withPresets : withoutPresets}
       </p>
-      <button
-        type="button"
-        onClick={onDismiss}
-        className="inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-lg px-2 text-sm font-semibold text-link underline underline-offset-4 hover:decoration-2"
-      >
-        {dismiss}
-      </button>
+      <Button type="button" variant="tertiary" onClick={onDismiss}>
+        {dismiss.visible}
+        {/* O espaço fica fora do span: quem calcula o nome junta os pedaços já aparados. */}{" "}
+        <span className="sr-only">{dismiss.screenReaderOnly}</span>
+      </Button>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { Terminal } from "lucide-react";
-import { useEffect, useId, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { FocusHeading } from "../components/a11y/FocusHeading";
@@ -34,6 +34,7 @@ export function HomePage(): ReactElement {
   useLocale();
   const home = TEXT.home;
   const recipesHeadingId = useId();
+  const recipesHeadingRef = useRef<HTMLHeadingElement>(null);
   const shareUnavailable = useShareUnavailable();
   return (
     <div className="flex flex-col gap-12 md:gap-16">
@@ -72,14 +73,23 @@ export function HomePage(): ReactElement {
         </div>
         <OficinaHero />
       </section>
-      <QuickStartStrip />
+      <QuickStartStrip
+        onDismissed={() => {
+          recipesHeadingRef.current?.focus();
+        }}
+      />
       <section
         id={RECIPES_ANCHOR}
         aria-labelledby={recipesHeadingId}
         className="flex scroll-mt-4 flex-col gap-6"
       >
         <div className="border-b border-line-soft pb-3">
-          <h2 id={recipesHeadingId} className="font-display text-xl font-semibold text-fg">
+          <h2
+            id={recipesHeadingId}
+            ref={recipesHeadingRef}
+            tabIndex={-1}
+            className="font-display text-xl font-semibold text-fg"
+          >
             {home.recipesHeading}
           </h2>
         </div>

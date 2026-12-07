@@ -154,12 +154,12 @@ const PT_BR_DATA = {
         {
           title: "Aplique ajustes prontos v3",
           description:
-            "Use presets do sistema como AVIF Web, Grade 3×3 WebP ou Podcast MP3 mono sem configurar do zero.",
+            "Use ajustes prontos como AVIF 1600, Grade 3x3 WebP ou Podcast MP3 mono sem configurar do zero.",
         },
         {
           title: "Baixe ou reutilize",
           description:
-            "Saídas privadas por 24 h, reuso zero-copy entre receitas, CLI gs e Webhooks HMAC.",
+            "Saídas privadas por 24 h, reuso zero-copy entre receitas, CLI gs e webhooks HMAC.",
         },
       ],
     },
@@ -273,7 +273,7 @@ const PT_BR_DATA = {
         "Arquivo de exemplo carregado. Escolha um ajuste pronto abaixo (opcional) ou ajuste os parâmetros e clique em Executar.",
       withoutPresets:
         "Arquivo de exemplo carregado. Revise os parâmetros abaixo e clique em Executar.",
-      dismiss: "Ocultar",
+      dismiss: { visible: "Ocultar", screenReaderOnly: "aviso" },
     },
     chooseFolder: "Escolher pasta",
     folderAdded: (count: number) =>

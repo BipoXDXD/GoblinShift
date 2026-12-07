@@ -34,6 +34,7 @@ for (const theme of THEMES) {
 
     await dismissButton.click();
     await expect(enHeading).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 2, name: "Recipes" })).toBeFocused();
     expect(
       await page.evaluate((key) => window.localStorage.getItem(key), DISMISSED_STORAGE_KEY),
     ).toBe("1");
@@ -76,12 +77,13 @@ for (const theme of THEMES) {
     );
     await expectNoWcagViolations(page, `sample-guide-en-${theme}-${testInfo.project.name}`);
 
-    await statusNotice.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await statusNotice.getByRole("button", { name: "Dismiss notice", exact: true }).click();
     await expect(statusNotice).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 2, name: "Parameters" })).toBeFocused();
   });
 }
 
-test("Testar exemplo em receita sem ajustes prontos: exibe aviso sem menção a presets e oculta ao clicar em Ocultar @fake-api", async ({
+test("Testar exemplo em receita sem ajustes prontos: exibe aviso sem menção a presets e oculta ao clicar em Ocultar aviso @fake-api", async ({
   page,
 }, testInfo) => {
   if (testInfo.project.name === "mobile") {
@@ -105,6 +107,7 @@ test("Testar exemplo em receita sem ajustes prontos: exibe aviso sem menção a 
   );
   await expectNoWcagViolations(page, `sample-guide-no-presets-${testInfo.project.name}`);
 
-  await statusNotice.getByRole("button", { name: "Ocultar", exact: true }).click();
+  await statusNotice.getByRole("button", { name: "Ocultar aviso", exact: true }).click();
   await expect(statusNotice).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 2, name: "Parâmetros" })).toBeFocused();
 });

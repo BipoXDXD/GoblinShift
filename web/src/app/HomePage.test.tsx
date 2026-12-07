@@ -157,6 +157,8 @@ describe("Oficina: primeiro uso", () => {
 
     await user.click(within(quickStart).getByRole("button", { name: "Ocultar guia" }));
     expect(screen.queryByRole("region", { name: "Como começar em 3 passos" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Receitas" })).toHaveFocus();
+    expect(document.body).not.toHaveFocus();
   });
 
   it("cada cartão tem link Abrir a Bancada e link irmão Testar exemplo sem links aninhados", async () => {

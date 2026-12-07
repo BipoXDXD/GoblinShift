@@ -1240,7 +1240,7 @@ describe("Bancada: testar com arquivo de exemplo", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("ao carregar amostra com ?exemplo=1 em receita com presets, exibe aviso contextual e oculta ao clicar em Ocultar", async () => {
+  it("ao carregar amostra com ?exemplo=1 em receita com presets, exibe aviso contextual e oculta ao clicar em Ocultar aviso", async () => {
     const { fetchSample } = fakeSampleFetch({ body: "imagem" });
     const { user } = await setup({ recipe: "image-forge", search: "?exemplo=1", fetchSample });
 
@@ -1255,8 +1255,20 @@ describe("Bancada: testar com arquivo de exemplo", () => {
     expect(notice).toHaveTextContent(/ajuste pronto/i);
     expect(notice).toHaveTextContent(/Executar/);
 
-    await user.click(within(notice).getByRole("button", { name: "Ocultar" }));
+    const dismissButton = within(notice).getByRole("button", { name: "Ocultar aviso" });
+    const hidden = Array.from(dismissButton.querySelectorAll(".sr-only"));
+    expect(hidden.map((node) => node.textContent)).toEqual(["aviso"]);
+    const visible = Array.from(dismissButton.childNodes)
+      .filter((node) => !(node instanceof Element && node.classList.contains("sr-only")))
+      .map((node) => node.textContent)
+      .join("")
+      .trim();
+    expect(visible).toBe("Ocultar");
+
+    await user.click(dismissButton);
     expect(screen.queryByText(/Arquivo de exemplo carregado\./)).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Parâmetros" })).toHaveFocus();
+    expect(document.body).not.toHaveFocus();
   });
 
   it("ao clicar em Testar com arquivo de exemplo em receita sem presets, exibe aviso contextual e fecha ao remover todos os arquivos", async () => {

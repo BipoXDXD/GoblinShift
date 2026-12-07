@@ -23,11 +23,19 @@ function writeDismissed(): void {
   }
 }
 
+interface QuickStartStripProps {
+  /**
+   * Leva o foco a um destino previsível depois de ocultar o guia: sem isto, desmontar o botão
+   * derrubaria o foco no `<body>` (WCAG 2.4.3).
+   */
+  readonly onDismissed?: () => void;
+}
+
 /**
  * Faixa horizontal compacta e dispensável de onboarding inicial na Oficina, inspirada em
  * WorkOS/Vercel sem modais nem bloqueio do palco 3D.
  */
-export function QuickStartStrip(): ReactElement | null {
+export function QuickStartStrip({ onDismissed }: QuickStartStripProps = {}): ReactElement | null {
   useLocale();
   const headingId = useId();
   const [dismissed, setDismissed] = useState<boolean>(readDismissed);
@@ -41,6 +49,7 @@ export function QuickStartStrip(): ReactElement | null {
   const handleDismiss = (): void => {
     writeDismissed();
     setDismissed(true);
+    onDismissed?.();
   };
 
   return (
@@ -59,7 +68,7 @@ export function QuickStartStrip(): ReactElement | null {
       <ol className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {steps.map((step, index) => (
           <li
-            key={step.title}
+            key={index}
             className="flex flex-col gap-2 rounded-lg border border-line-soft bg-surface-sunken p-4"
           >
             <div className="flex items-center gap-2">
