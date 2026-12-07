@@ -7,6 +7,8 @@ import io
 import json
 import logging
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
+from datetime import UTC, datetime
 
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
@@ -18,8 +20,14 @@ from goblinshift.entrypoints.maintenance import (
     ACCOUNT_STEPS_FAILED,
     CYCLE_SPAN,
     BacklogTrend,
+    WebhookDispatchMonitor,
+    _dispatch_until_next_cycle,
+    _safe_dispatch_tick,
     run_cycles,
+    webhooks_cycle,
 )
+from goblinshift.entrypoints.shutdown import ShutdownFlag
+from goblinshift.platform.settings import Settings
 from goblinshift.platform.telemetry import (
     AlertEventCounter,
     MaintenanceOutcome,
@@ -27,6 +35,7 @@ from goblinshift.platform.telemetry import (
     WideEventKind,
 )
 from goblinshift.runs.maintenance import STEPS_FAILED
+from goblinshift.webhooks import store as webhooks_store
 
 logger = logging.getLogger("tests.maintenance_cycle_event")
 
@@ -269,3 +278,121 @@ def test_janelas_do_limite_de_requisicoes_nao_contam_como_acumulo() -> None:
         result = trend.observe({"request_windows": value})
 
     assert result == 0
+
+
+def _fake_factory() -> object:
+    class _FakeSession:
+        def __enter__(self) -> _FakeSession:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def begin(self) -> object:
+            return nullcontext()
+
+    return lambda: _FakeSession()
+
+
+def test_webhook_dispatch_monitor_registra_drena_e_zera_falhas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monitor = WebhookDispatchMonitor()
+    assert monitor.drain_failures() == 0
+
+    class FailingOnceDispatcher:
+        def __init__(self) -> None:
+            self._calls = 0
+
+        def dispatch_due(self, **_kwargs: object) -> None:
+            self._calls += 1
+            if self._calls == 1:
+                raise RuntimeError("falha no sub-tick")
+
+    dispatcher = FailingOnceDispatcher()
+    _safe_dispatch_tick(dispatcher, should_stop=lambda: False, monitor=monitor)  # type: ignore[arg-type]
+    _safe_dispatch_tick(dispatcher, should_stop=lambda: False, monitor=monitor)  # type: ignore[arg-type]
+
+    assert monitor.drain_failures() == 1
+    assert monitor.drain_failures() == 0
+
+    shutdown = ShutdownFlag()
+    now_s = [0.0]
+    ticks = 0
+
+    def fake_wait(timeout_s: float) -> bool:
+        nonlocal ticks
+        now_s[0] += timeout_s
+        ticks += 1
+        if ticks >= 3:
+            shutdown.request()
+        return shutdown.is_set()
+
+    monkeypatch.setattr(shutdown, "wait", fake_wait)
+
+    class AlwaysFailingDispatcher:
+        def dispatch_due(self, **_kwargs: object) -> None:
+            raise OSError("sem rede")
+
+    _dispatch_until_next_cycle(
+        shutdown,
+        Settings(
+            environment="test",
+            maintenance_interval_s=10.0,
+            webhook_dispatch_interval_s=1.0,
+        ),
+        AlwaysFailingDispatcher(),  # type: ignore[arg-type]
+        monitor=monitor,
+        monotonic=lambda: now_s[0],
+    )
+    assert monitor.drain_failures() == 2
+    assert monitor.drain_failures() == 0
+
+
+def test_ciclo_webhooks_grava_contagens_no_span_e_alerta_quando_atrasado(
+    provider: TracerProvider,
+    exporter: InMemorySpanExporter,
+    listen: Callable[[logging.Logger], io.StringIO],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backlog = iter([(7, 0), (9, 3)])
+    monkeypatch.setattr(
+        webhooks_store,
+        "count_delivery_backlog",
+        lambda _session, _now: next(backlog),
+    )
+
+    monitor = WebhookDispatchMonitor()
+    monitor.record_failure()
+    monitor.record_failure()
+
+    stream = listen(logging.getLogger("goblinshift.maintenance"))
+    factory = _fake_factory()
+    fixed_now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+
+    run_cycles(
+        provider.get_tracer("t"),
+        (("webhooks", lambda: webhooks_cycle(factory, monitor, clock=lambda: fixed_now)),),  # type: ignore[arg-type]
+    )
+    run_cycles(
+        provider.get_tracer("t"),
+        (("webhooks", lambda: webhooks_cycle(factory, monitor, clock=lambda: fixed_now)),),  # type: ignore[arg-type]
+    )
+
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 2
+    first_attrs = dict(spans[0].attributes or {})
+    assert first_attrs["maintenance.webhooks_pending"] == 7
+    assert first_attrs["maintenance.webhooks_overdue"] == 0
+    assert first_attrs["maintenance.webhooks_dispatch_failed"] == 2
+
+    second_attrs = dict(spans[1].attributes or {})
+    assert second_attrs["maintenance.webhooks_pending"] == 9
+    assert second_attrs["maintenance.webhooks_overdue"] == 3
+    assert second_attrs["maintenance.webhooks_dispatch_failed"] == 0
+
+    lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+    overdue_logs = [line for line in lines if line.get("alert") == "webhooks_overdue"]
+    assert len(overdue_logs) == 1
+    assert overdue_logs[0]["events"] == 3
+    assert "dropped_fields" not in overdue_logs[0]
