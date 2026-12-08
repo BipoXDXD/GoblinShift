@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { parsePreference, readPreference, resolveTheme, writePreference } from "./theme";
+import {
+  THEME_COLORS,
+  applyThemeColor,
+  parsePreference,
+  readPreference,
+  resolveTheme,
+  writePreference,
+} from "./theme";
 
 describe("resolveTheme", () => {
   it.each([
@@ -66,3 +73,30 @@ function blockedStorage(): Pick<Storage, "getItem" | "setItem"> {
   };
   return { getItem: blocked, setItem: blocked };
 }
+
+describe("THEME_COLORS e applyThemeColor", () => {
+  it("alinha as cores aos tokens --surface claro e escuro", () => {
+    expect(THEME_COLORS).toEqual({ light: "#fbf8f3", dark: "#231813" });
+  });
+
+  it("atualiza o conteúdo da meta theme-color no documento", () => {
+    const doc = document.implementation.createHTMLDocument();
+    const meta = doc.createElement("meta");
+    meta.name = "theme-color";
+    meta.content = "#000000";
+    doc.head.append(meta);
+
+    applyThemeColor(doc, "light");
+    expect(meta.getAttribute("content")).toBe("#fbf8f3");
+
+    applyThemeColor(doc, "dark");
+    expect(meta.getAttribute("content")).toBe("#231813");
+  });
+
+  it("não falha quando a meta theme-color não existe no documento", () => {
+    const doc = document.implementation.createHTMLDocument();
+    expect(() => {
+      applyThemeColor(doc, "light");
+    }).not.toThrow();
+  });
+});

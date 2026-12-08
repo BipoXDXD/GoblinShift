@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import {
   DARK_QUERY,
+  applyThemeColor,
   readPreference,
   resolveTheme,
   writePreference,
@@ -23,7 +24,9 @@ export function useTheme(): ThemeControl {
   useEffect(() => {
     const system = window.matchMedia(DARK_QUERY);
     const apply = (): void => {
-      document.documentElement.dataset["theme"] = resolveTheme(preference, system.matches);
+      const resolved = resolveTheme(preference, system.matches);
+      document.documentElement.dataset["theme"] = resolved;
+      applyThemeColor(document, resolved);
     };
     apply();
     if (preference !== "system") {
