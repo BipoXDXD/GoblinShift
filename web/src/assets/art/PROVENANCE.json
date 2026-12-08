@@ -252,6 +252,11 @@
       "note": "Obra própria do projeto: formas geométricas simples em SVG, sem imagem de terceiros.",
       "source_record": "goblinshift-editorial-20261021"
     },
+    "vitrine-interface": {
+      "inputs": [],
+      "note": "Captura de tela própria da interface do GoblinShift (web/e2e/vitrine/vitrine.spec.ts), sem personagens.",
+      "source_record": "goblinshift-editorial-20261021"
+    },
     "lua-2d": {
       "upstream": "source-003",
       "task_id": "373b2218-8e57-4549-a91a-10b11b3a2748",
@@ -1615,12 +1620,36 @@
       ]
     },
     {
+      "file": "public/icon-maskable-512.png",
+      "sha256": "261ec0cf690272d04aea6f8ba950cfa9599c75bb9f4b3cc791fbb8b90dc5271d",
+      "derived_from": "logo-a1-escudo",
+      "human_edits": [
+        "emblema de public/icon-512.png reduzido proporcionalmente para 348 px (~68%, dentro da zona segura de 80% do W3C/Android) e centrado sobre madeira (wood-900, #231813), 512 px, paleta de 256 cores"
+      ]
+    },
+    {
       "file": "public/og-image.jpg",
       "sha256": "01f672ee3f76a9c7101a5d21ba98035b107e4da999bc797ed9ff6f8f27605e31",
       "derived_from": "logo-b1-selo",
       "human_edits": [
         "limpeza do alfa (platô 249-254 vira 255, pontos soltos e RGB escuro dos transparentes removidos) e recorte justo (scripts/arte/gerar-marca.sh)",
         "composição de 1200×630 com o selo sobre madeira, faixa de cobre e o título na Bricolage Grotesque (scripts/arte/render-marca.mjs)"
+      ]
+    },
+    {
+      "file": "public/pwa-narrow.png",
+      "sha256": "55818df70dbc685bae2748ccbbd3117b23ef4ddce1ee849bf4ae24a7e9b5baf5",
+      "derived_from": "vitrine-interface",
+      "human_edits": [
+        "recorte 400×800 do topo de docs/img/vitrine/bancada-celular.png (sem Jade nem Fagulha)"
+      ]
+    },
+    {
+      "file": "public/pwa-wide.png",
+      "sha256": "4d82ceb685498ef4fde11af08d4fe407cd2c2002f36af00b41422d26948491d4",
+      "derived_from": "rubia-3d-quality",
+      "human_edits": [
+        "derivado de docs/img/vitrine/oficina.png (Oficina com a Rúbia, sem Jade nem Fagulha) encaixado em 1280×800 sobre o fundo #150c08"
       ]
     }
   ],

@@ -287,12 +287,18 @@ describe("provenanceViolations", () => {
 // Os ícones e a imagem de compartilhamento ficam em public/ (URL fixa, sem hash): também são arte
 // e entram no registro, com o prefixo `public/`.
 describe("isPublicArt", () => {
-  it.each(["favicon.svg", "favicon.ico", "apple-touch-icon.png", "icon-512.png", "og-image.jpg"])(
-    "%s é arte",
-    (name) => {
-      expect(isPublicArt(name)).toBe(true);
-    },
-  );
+  it.each([
+    "favicon.svg",
+    "favicon.ico",
+    "apple-touch-icon.png",
+    "icon-512.png",
+    "icon-maskable-512.png",
+    "pwa-wide.png",
+    "pwa-narrow.png",
+    "og-image.jpg",
+  ])("%s é arte", (name) => {
+    expect(isPublicArt(name)).toBe(true);
+  });
 
   it.each(["theme-init.js", "manifest.webmanifest", ".well-known/security.txt", "robots.txt"])(
     "%s não é arte",
