@@ -107,6 +107,20 @@ const PT_BR_DATA = {
     creditsLink: "Créditos",
     footerNavLabel: "Rodapé",
   },
+  pwa: {
+    installAction: "Instalar app",
+    installing: "Instalando…",
+    iosDialog: {
+      title: "Instalar no iPhone ou iPad",
+      lead: "Adicione o GoblinShift à Tela de Início pelo Safari para abrir direto como app.",
+      steps: [
+        "Toque no botão Compartilhar na barra do Safari.",
+        "Escolha Adicionar à Tela de Início.",
+        "Toque em Adicionar para abrir o GoblinShift como app.",
+      ],
+      close: "Entendi",
+    },
+  },
   pageTitles: {
     acceptTerms: "Aceite dos termos",
   },

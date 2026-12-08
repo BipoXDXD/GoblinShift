@@ -95,6 +95,20 @@ export const EN_TEXT: typeof PT_BR_TEXT = {
     creditsLink: "Credits",
     footerNavLabel: "Footer",
   },
+  pwa: {
+    installAction: "Install app",
+    installing: "Installing…",
+    iosDialog: {
+      title: "Install on iPhone or iPad",
+      lead: "Add GoblinShift to your Home Screen from Safari to open it directly as an app.",
+      steps: [
+        "Tap the Share button in the Safari toolbar.",
+        "Choose Add to Home Screen.",
+        "Tap Add to open GoblinShift as an app.",
+      ],
+      close: "Got it",
+    },
+  },
   pageTitles: {
     acceptTerms: "Accept terms",
   },

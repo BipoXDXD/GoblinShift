@@ -14,6 +14,9 @@ import { useLocale } from "../i18n/context";
 import { LocaleSwitcher } from "../i18n/LocaleSwitcher";
 import type { SiteNotice } from "../notice/notice";
 import { SiteNoticeBanner } from "../notice/SiteNoticeBanner";
+import { InstallAppButton } from "../pwa/InstallAppButton";
+import { InstallIosDialog } from "../pwa/InstallIosDialog";
+import { useInstallPrompt } from "../pwa/useInstallPrompt";
 import { TEXT } from "../text";
 import { ThemeSwitcher } from "../theme/ThemeSwitcher";
 import { BrandLink } from "./BrandLink";
@@ -72,6 +75,23 @@ interface LayoutProps {
 export function Layout({ now, notice }: LayoutProps): ReactElement {
   useLocale();
   useDocumentTitle();
+  const headerInstallButtonRef = useRef<HTMLButtonElement>(null);
+  const footerInstallButtonRef = useRef<HTMLButtonElement>(null);
+  const { mode, installing, iosDialogOpen, triggerInstall, closeIosDialog } = useInstallPrompt({
+    onInstalled: () => {
+      const active = document.activeElement;
+      if (
+        active !== null &&
+        (active === headerInstallButtonRef.current || active === footerInstallButtonRef.current)
+      ) {
+        focusScreenTitle();
+      }
+    },
+  });
+  const installable = mode === "prompt" || mode === "ios";
+  const handleInstallClick = (): void => {
+    void triggerInstall();
+  };
   const links = footerLinks();
   return (
     <div className="flex min-h-svh flex-col">
@@ -94,7 +114,15 @@ export function Layout({ now, notice }: LayoutProps): ReactElement {
             </NavLink>
             <AccountLink />
           </nav>
-          <div className="flex items-center gap-x-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {installable && (
+              <InstallAppButton
+                buttonRef={headerInstallButtonRef}
+                placement="header"
+                installing={installing}
+                onClick={handleInstallClick}
+              />
+            )}
             <ThemeSwitcher />
             <LocaleSwitcher />
           </div>
@@ -128,8 +156,17 @@ export function Layout({ now, notice }: LayoutProps): ReactElement {
               </NavLink>
             ))}
           </nav>
+          {installable && (
+            <InstallAppButton
+              buttonRef={footerInstallButtonRef}
+              placement="footer"
+              installing={installing}
+              onClick={handleInstallClick}
+            />
+          )}
         </div>
       </footer>
+      {mode === "ios" && <InstallIosDialog open={iosDialogOpen} onClose={closeIosDialog} />}
     </div>
   );
 }

@@ -1,13 +1,15 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NavigationType } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ME_QUERY_KEY } from "../account/api";
+import { setLocale } from "../i18n/locale";
 import type { SiteNotice } from "../notice/notice";
 import { meBody, TERMS_PENDING } from "../test/account";
 import { appRoutes, preloadRoutes } from "../test/appRoutes";
 import { axeViolations } from "../test/axe";
+import { forceClose } from "../test/dialog";
 import { fakeApi, jsonResponse, problemResponse, TEST_CSRF_TOKEN } from "../test/fakeApi";
 import { installFakeMatchMedia } from "../test/fakeMatchMedia";
 import { expectHeadingFocused } from "../test/focus";
@@ -543,4 +545,140 @@ describe("Layout: armazenamento de tema bloqueado", () => {
       }
     },
   );
+});
+
+describe("Layout: instalação PWA", () => {
+  function dispatchInstallPrompt(outcome: "accepted" | "dismissed" = "accepted") {
+    const promptMock = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const event = new Event("beforeinstallprompt", { cancelable: true });
+    Object.defineProperties(event, {
+      platforms: { value: ["web"], enumerable: true },
+      userChoice: { value: Promise.resolve({ outcome }), enumerable: true },
+      prompt: { value: promptMock, enumerable: true },
+    });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+    return { promptMock };
+  }
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(window.navigator, "maxTouchPoints");
+    Reflect.deleteProperty(window.navigator, "standalone");
+    installFakeMatchMedia(false);
+    await setLocale("pt-BR");
+  });
+
+  it("sem beforeinstallprompt e fora do iOS Safari, não exibe botões de instalação", async () => {
+    setup(() => jsonResponse(meBody()), "/historico");
+    await nav();
+
+    expect(screen.queryByRole("button", { name: "Instalar app" })).toBeNull();
+  });
+
+  it("em modo já instalado (minimal-ui), oculta botões mesmo no iOS Safari", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    );
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      media: query,
+      matches: query === "(display-mode: minimal-ui)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+
+    setup(() => jsonResponse(meBody()), "/historico");
+    await nav();
+
+    expect(screen.queryByRole("button", { name: "Instalar app" })).toBeNull();
+  });
+
+  it("com beforeinstallprompt, exibe Instalar app no cabeçalho e rodapé, alterna PT-BR <-> EN e passa no axe", async () => {
+    const user = userEvent.setup();
+    const { container } = setup(() => jsonResponse(meBody()), "/historico");
+    await screen.findByRole("heading", { level: 1, name: "Histórico" });
+
+    dispatchInstallPrompt();
+
+    const header = screen.getByRole("banner");
+    const footer = screen.getByRole("contentinfo");
+    expect(within(header).getByRole("button", { name: "Instalar app" })).toBeVisible();
+    expect(within(footer).getByRole("button", { name: "Instalar app" })).toBeVisible();
+    expect(await axeViolations(container)).toEqual([]);
+
+    await user.click(within(header).getByRole("button", { name: /^EN/ }));
+    expect(await within(header).findByRole("button", { name: "Install app" })).toBeVisible();
+    expect(within(footer).getByRole("button", { name: "Install app" })).toBeVisible();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it.each(["header", "footer"] as const)(
+    "instalar pelo botão do %s move o foco para h1 sem cair em document.body (WCAG 2.4.3)",
+    async (placement) => {
+      const user = userEvent.setup();
+      setup(() => jsonResponse(meBody()), "/historico");
+      await expectHeadingFocused("Histórico");
+
+      const { promptMock } = dispatchInstallPrompt("accepted");
+      const region = screen.getByRole(placement === "header" ? "banner" : "contentinfo");
+      const installButton = within(region).getByRole("button", { name: "Instalar app" });
+
+      await user.click(installButton);
+
+      expect(promptMock).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "Instalar app" })).toBeNull();
+      });
+      expect(screen.getByRole("heading", { level: 1, name: "Histórico" })).toHaveFocus();
+      expect(document.body).not.toHaveFocus();
+    },
+  );
+
+  it("se appinstalled ocorrer com foco em outro controle, remove os botões sem roubar o foco", async () => {
+    setup(() => jsonResponse(meBody()), "/historico");
+    await expectHeadingFocused("Histórico");
+    dispatchInstallPrompt("accepted");
+
+    const historyLink = within(await nav()).getByRole("link", { name: "Histórico" });
+    historyLink.focus();
+    expect(historyLink).toHaveFocus();
+
+    act(() => {
+      window.dispatchEvent(new Event("appinstalled"));
+    });
+
+    expect(screen.queryByRole("button", { name: "Instalar app" })).toBeNull();
+    expect(historyLink).toHaveFocus();
+  });
+
+  it("no iOS Safari, clicar em Instalar app abre o diálogo acessível e fechar devolve o foco", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    );
+    const user = userEvent.setup();
+    const { container } = setup(() => jsonResponse(meBody()), "/historico");
+    await expectHeadingFocused("Histórico");
+
+    const headerButton = within(screen.getByRole("banner")).getByRole("button", {
+      name: "Instalar app",
+    });
+    await user.click(headerButton);
+
+    const dialog = screen.getByRole("dialog", { name: "Instalar no iPhone ou iPad" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(dialog).getByRole("button", { name: "Entendi" })).toHaveFocus();
+    expect(await axeViolations(container)).toEqual([]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Entendi" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(headerButton).toHaveFocus();
+
+    await user.click(headerButton);
+    act(() => {
+      forceClose(screen.getByRole("dialog"));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(headerButton).toHaveFocus();
+  });
 });
