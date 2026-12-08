@@ -34,7 +34,31 @@ function metaContent(property: string): string | undefined {
 const manifestSchema = z.object({
   name: z.string(),
   short_name: z.string(),
-  icons: z.array(z.object({ src: z.string(), sizes: z.string(), type: z.string() })),
+  icons: z.array(
+    z.object({
+      src: z.string(),
+      sizes: z.string(),
+      type: z.string(),
+      purpose: z.string().optional(),
+    }),
+  ),
+  screenshots: z.array(
+    z.object({
+      src: z.string(),
+      sizes: z.string(),
+      type: z.string(),
+      form_factor: z.enum(["wide", "narrow"]),
+      label: z.string().min(1),
+    }),
+  ),
+  shortcuts: z.array(
+    z.object({
+      name: z.string().min(1),
+      short_name: z.string().min(1).optional(),
+      url: z.string().min(1),
+      icons: z.array(z.object({ src: z.string(), sizes: z.string(), type: z.string() })).min(1),
+    }),
+  ),
 });
 
 describe("index.html: ícones", () => {
@@ -63,12 +87,54 @@ describe("manifest.webmanifest", () => {
     expect(manifest.short_name).toBe("GoblinShift");
   });
 
-  it("declara os PNGs de 192 e 512 com o tamanho real de cada arquivo", () => {
+  it("declara os PNGs de 192, 512 (any) e 512 (maskable) com o tamanho real de cada arquivo", () => {
     const pngs = manifest.icons.filter((icon) => icon.type === "image/png");
 
-    expect(pngs.map((icon) => icon.sizes)).toEqual(["192x192", "512x512"]);
+    expect(
+      pngs.map((icon) => ({ src: icon.src, sizes: icon.sizes, purpose: icon.purpose })),
+    ).toEqual([
+      { src: "/icon-192.png", sizes: "192x192", purpose: "any" },
+      { src: "/icon-512.png", sizes: "512x512", purpose: "any" },
+      { src: "/icon-maskable-512.png", sizes: "512x512", purpose: "maskable" },
+    ]);
     for (const icon of pngs) {
-      expect(pngSize(web(`public${icon.src}`))).toBe(icon.sizes);
+      const path = web(`public${icon.src}`);
+      expect(existsSync(path)).toBe(true);
+      expect(pngSize(path)).toBe(icon.sizes);
+    }
+  });
+
+  it("declara screenshots wide (1280×800) e narrow (400×800) com as dimensões reais", () => {
+    expect(
+      manifest.screenshots.map((shot) => ({
+        src: shot.src,
+        sizes: shot.sizes,
+        form_factor: shot.form_factor,
+      })),
+    ).toEqual([
+      { src: "/pwa-wide.png", sizes: "1280x800", form_factor: "wide" },
+      { src: "/pwa-narrow.png", sizes: "400x800", form_factor: "narrow" },
+    ]);
+    for (const shot of manifest.screenshots) {
+      const path = web(`public${shot.src}`);
+      expect(existsSync(path)).toBe(true);
+      expect(pngSize(path)).toBe(shot.sizes);
+    }
+  });
+
+  it("declara atalhos (shortcuts) com ícones válidos em public/", () => {
+    expect(manifest.shortcuts.map((shortcut) => [shortcut.name, shortcut.url])).toEqual([
+      ["Image Forge", "/bancada/image-forge"],
+      ["PDF Press", "/bancada/pdf-press"],
+      ["Media Mill", "/bancada/media-mill"],
+      ["Histórico", "/historico"],
+    ]);
+    for (const shortcut of manifest.shortcuts) {
+      for (const icon of shortcut.icons) {
+        const path = web(`public${icon.src}`);
+        expect(existsSync(path)).toBe(true);
+        expect(pngSize(path)).toBe(icon.sizes);
+      }
     }
   });
 });

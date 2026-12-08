@@ -7,6 +7,16 @@ export type ResolvedTheme = "light" | "dark";
 
 export const THEME_PREFERENCES: readonly ThemePreference[] = ["system", "light", "dark"];
 
+/** Cores exatas de `--surface` (`tokens.css`) para sincronizar `<meta name="theme-color">`. */
+export const THEME_COLORS = {
+  light: "#fbf8f3",
+  dark: "#231813",
+} as const;
+
+export function applyThemeColor(doc: Document, resolved: ResolvedTheme): void {
+  doc.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLORS[resolved]);
+}
+
 /** Chave no `localStorage`; o `theme-init.js` lê a mesma. */
 const STORAGE_KEY = "gs-theme";
 export const DARK_QUERY = "(prefers-color-scheme: dark)";

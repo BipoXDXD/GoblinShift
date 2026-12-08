@@ -1,9 +1,10 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { axeViolations } from "../test/axe";
 import { installFakeMatchMedia } from "../test/fakeMatchMedia";
+import { THEME_COLORS } from "./theme";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
 function themeAttribute(): string | undefined {
@@ -202,6 +203,73 @@ describe("ThemeSwitcher", () => {
 
       expect(screen.getByRole("radio", { name: "Escuro" })).toBeChecked();
       expect(details().open).toBe(true);
+    });
+  });
+
+  describe('sincroniza <meta name="theme-color"> em tempo real', () => {
+    let meta: HTMLMetaElement;
+
+    beforeEach(() => {
+      meta = document.createElement("meta");
+      meta.name = "theme-color";
+      meta.content = THEME_COLORS.dark;
+      document.head.append(meta);
+    });
+
+    afterEach(() => {
+      meta.remove();
+    });
+
+    it("aplica a cor inicial de acordo com o sistema", () => {
+      installFakeMatchMedia(false);
+      render(<ThemeSwitcher />);
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.light);
+    });
+
+    it("atualiza theme-color ao escolher Claro num SO escuro, depois Escuro e Sistema", async () => {
+      const system = installFakeMatchMedia(true);
+      render(<ThemeSwitcher />);
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.dark);
+
+      await openSwitcher();
+      await userEvent.click(screen.getByRole("radio", { name: "Claro" }));
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.light);
+
+      await userEvent.click(screen.getByRole("radio", { name: "Escuro" }));
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.dark);
+
+      system.setSystemDark(false);
+      await userEvent.click(screen.getByRole("radio", { name: "Sistema" }));
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.light);
+    });
+
+    it("em Sistema, atualiza theme-color quando o SO muda de tema", () => {
+      const system = installFakeMatchMedia(false);
+      render(<ThemeSwitcher />);
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.light);
+
+      act(() => {
+        system.setSystemDark(true);
+      });
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.dark);
+
+      act(() => {
+        system.setSystemDark(false);
+      });
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.light);
+    });
+
+    it("com tema fixo, ignora mudança do SO para theme-color", async () => {
+      const system = installFakeMatchMedia(false);
+      render(<ThemeSwitcher />);
+      await openSwitcher();
+      await userEvent.click(screen.getByRole("radio", { name: "Claro" }));
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.light);
+
+      act(() => {
+        system.setSystemDark(true);
+      });
+      expect(meta.getAttribute("content")).toBe(THEME_COLORS.light);
     });
   });
 });
