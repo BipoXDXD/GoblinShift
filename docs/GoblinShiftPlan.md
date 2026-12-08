@@ -1074,12 +1074,11 @@ Como a aplicação só fala OTLP com o Collector, trocar de backend no futuro n�
 
 Cada fatia funciona de ponta a ponta, vai para a VPS pelo pipeline e só então a próxima começa. Os maiores riscos vêm primeiro: *Pragmatic Programmer*, Topic 12, manda priorizar "the areas where you have doubts, and where you see the biggest risks" ([B01](GoblinShiftReferencias.md#l-1)); *Code Complete*, cap. 29, alerta que "if none of it will work until all of it works, it can seem as though it will never be finished" ([B02](GoblinShiftReferencias.md#l-1)); Brikman recomenda adotar a entrega contínua aos poucos, com cada passo valendo por si ([B29](GoblinShiftReferencias.md#l-9)). O serviço só abre ao público na fatia 8; antes disso, o acesso é por chave de API emitida pelo administrador.
 
-**Estado em 2026-11-28:**
-- Fatias 0 a 7, 9 e 10 concluídas (ver os itens "Confirmado" de cada fatia, abaixo).
-- Fatia 8 em parte: backup com restauração testada, SLOs e alertas, limites e carga, roteiro de abuso e termos `v5` já valem; falta o que o item "*Pendente na fatia 8*" lista.
-- O cadastro segue fechado ([ADR 023](adr/023-cadastro-fechado-ate-a-abertura.md)): conta nova nasce bloqueada até o `gs-admin unblock`.
-- Sem tráfego de terceiros, os três SLOs ainda não foram calculados sobre tráfego real.
-- A abertura depende do checklist do dono em `docs/legal/notas-internas.md`, seção "Antes de abrir o cadastro".
+**Estado em 2026-12-07:**
+- Fatias 0 a 10 concluídas e validadas em produção (`https://goblinshift.dev/`).
+- Abertura pública ativa: `GS_SIGNUP_MODE=open` ([ADR 023](adr/023-cadastro-fechado-ate-a-abertura.md)), Google OAuth em status `Em produção` + GitHub OAuth ativos, e textos legais na versão `v6` sem marcações pendentes.
+- Observabilidade pós-abertura em produção no OpenObserve: 3 SLOs (aceitação, execução e download), 40 alertas `gs-*` (incluindo webhooks HMAC) e 3 dashboards IaC (`gs-slos-e-queima`, `gs-borda-e-pos-abertura`, `gs-webhooks-e-ci`).
+- Evolução pós-fatias entregue: 5 receitas em **v3** ([ADR 077](adr/077-receitas-v3-evolucao-aditiva.md), [ADR 078](adr/078-media-mill-v3-miniaturas-audio-e-video-vp9.md)), webhooks HMAC, onboarding guiado com arquivos de exemplo, vitrine PT-BR/EN e instalação como app PWA preservando o layout da Oficina ([ADR 064](adr/064-service-worker-so-para-compartilhar-e-avisar.md)).
 
 | Fatia | Entrega                                 | Risco que elimina                                                       |
 |-------|-----------------------------------------|-------------------------------------------------------------------------|
@@ -1159,8 +1158,9 @@ Cada fatia funciona de ponta a ponta, vai para a VPS pelo pipeline e só então 
   - **Ensaio do roteiro de abuso** (`docs/runbooks/abuso.md`): conta temporária `200` → bloqueada `401` → a chave seguiu `401` depois de liberar a conta, porque o bloqueio revoga as chaves (passos 3 e 6 do roteiro).
   - **Monitor de uptime externo de `/readyz`:** resolvido em 2026-11-05 com o Worker `goblinshift-uptime` da Cloudflare ([deploy/uptime](../deploy/uptime/README.md)), a cada 2 min, avisando direto no Discord, sem depender da VPS. O vigia do certificado TLS e os pings do healthchecks.io cobrem outros riscos.
   - **IP do cliente nos registros** ([ADR 041](adr/041-ip-do-cliente-atras-da-cloudflare.md)): publicado no gateway em 2026-11-05. O Nginx passou a registrar a rede do cliente, não a borda da Cloudflare, e o `stillon.tech` seguiu respondendo sem mudança. A mesma regra para o `stillon.tech` está no repositório e aguarda a janela de publicação.
-- *Pendente na fatia 8:* o serviço continua fechado ([ADR 023](adr/023-cadastro-fechado-ate-a-abertura.md)), e estes critérios ainda não foram cumpridos:
-  - **Três SLOs sobre tráfego real.** Com o cadastro fechado (`GS_SIGNUP_MODE=closed`) não há tráfego de terceiros; abrir é decisão do usuário.
+- *Concluído na fatia 8 (abertura pública, 2026-12-05 a 2026-12-07):*
+  - **Cadastro público aberto ([ADR 023](adr/023-cadastro-fechado-ate-a-abertura.md)):** `GS_SIGNUP_MODE=open` ativo em produção, Termos de Uso e Aviso de Privacidade na versão `v6` (`CURRENT_TERMS_VERSION = "v6"`), e Google Auth Platform publicado em status `Em produção` (`Externo`, escopo `openid`) junto ao login GitHub.
+  - **Três SLOs e observabilidade pós-abertura:** os três SLOs (aceitação, execução e download), 40 alertas `gs-*` e 3 dashboards IaC (`gs-slos-e-queima`, `gs-borda-e-pos-abertura`, `gs-webhooks-e-ci`) estão provisionados e ativos no OpenObserve em produção.
 
 **Fatia 9. PDF Press.** Receita do produto desde 2026-10-16 (escopo completo; antes, "extensão"), com [ADR 035](adr/035-pdf-press-com-pikepdf.md).
 - *Entra:* as regras de PDF de [1.5](#s1-5): `merge`, `split` e `select` com pikepdf/qpdf só no executor, a execução inteira falha diante de PDF danificado ou com recurso não suportado, e o mapa de páginas. Na interface, a seleção em cartões numerados, reordenáveis por botões.
