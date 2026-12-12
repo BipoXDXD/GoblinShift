@@ -17,12 +17,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
 
 FROM python:3.14.10-slim-trixie@sha256:930e1abba7c4e8f96ed93e8012c35d174d7732752731bbd5e8e757d7ec6f3966
-# Sobe apt, zlib e libzstd até a base oficial trazer as correções da CVE-2026-109518 (apt 3.0.4),
-# das CVE-2026-76844 e CVE-2026-85091 (zlib1g deb13u1) e da CVE-2026-124851 (libzstd1 deb13u1),
-# que barram a release no Trivy.
+# Sobe apt, zlib, libzstd, openssl e glibc até a base oficial trazer as correções da CVE-2026-109518
+# (apt 3.0.4), das CVE-2026-76844 e CVE-2026-85091 (zlib1g deb13u1), da CVE-2026-124851 (libzstd1
+# deb13u1) e da CVE-2026-136270 (glibc 2.41-12+deb13u6), que barram a release no Trivy.
 RUN apt-get update -qq \
- && apt-get install -yq --no-install-recommends --only-upgrade apt libapt-pkg7.0 zlib1g libzstd1 \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends --only-upgrade \
+      apt libapt-pkg7.0 zlib1g libzstd1 \
       libssl3t64=3.5.10-1~deb13u1 openssl=3.5.10-1~deb13u1 openssl-provider-legacy=3.5.10-1~deb13u1 \
+      libc6=2.41-12+deb13u6 libc-bin=2.41-12+deb13u6 \
  && rm -rf /var/lib/apt/lists/*
 # Packaging tools are build-only. Remove their bundled dependency copies from runtime.
 RUN rm -rf /usr/local/lib/python3.14/site-packages/pip \

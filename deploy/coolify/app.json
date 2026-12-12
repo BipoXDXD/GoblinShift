@@ -673,6 +673,45 @@
           }
         }
       }
+    },
+    "executor-pin": {
+      "image": "${GS_EXECUTOR_IMAGE:?exportada pelo deploy/release.sh (imagem do executor por digest)}",
+      "pull_policy": "never",
+      "entrypoint": [
+        "python",
+        "-c",
+        "pass"
+      ],
+      "user": "61000:61001",
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
+      "network_mode": "none",
+      "restart": "no",
+      "container_name": "goblinshift-executor-pin-1",
+      "labels": [
+        "traefik.enable=false"
+      ],
+      "logging": {
+        "driver": "local",
+        "options": {
+          "max-file": "2",
+          "max-size": "1m"
+        }
+      },
+      "deploy": {
+        "resources": {
+          "limits": {
+            "memory": "64M",
+            "cpus": "0.10",
+            "pids": 32
+          }
+        }
+      }
     }
   },
   "networks": {

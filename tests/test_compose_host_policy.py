@@ -606,13 +606,25 @@ def coolify_document(name: str) -> dict[str, Any]:
     return document
 
 
+EXECUTOR_IMAGE_REQUIRED = re.compile(r"\$\{GS_EXECUTOR_IMAGE:\?[^}]+\}")
+
+
 def rendered(document: dict[str, Any]) -> dict[str, Any]:
     """O JSON como o Compose o entende, lido da memória: nenhum arquivo real é alterado."""
     text = json.dumps(document)
+    required = dict.fromkeys(REQUIRED_VARIABLE.findall(text), "placeholder")
+    image_refs = [
+        str(service.get("image") or "") for service in (document.get("services") or {}).values()
+    ]
+    if "GS_EXECUTOR_IMAGE" in required and all(
+        "GS_EXECUTOR_IMAGE" not in image or EXECUTOR_IMAGE_REQUIRED.fullmatch(image) is not None
+        for image in image_refs
+    ):
+        required["GS_EXECUTOR_IMAGE"] = f"ghcr.io/bipoxdxd/goblinshift-executor@sha256:{DIGEST}"
     environment = {
         "PATH": os.environ["PATH"],
         "HOME": os.environ.get("HOME", "/"),
-        **dict.fromkeys(REQUIRED_VARIABLE.findall(text), "placeholder"),
+        **required,
     }
     return preserve_explicit_ci_bind(compose_config(["-"], environment, stdin=text), document)
 
@@ -631,7 +643,7 @@ def sabotaged(document: dict[str, Any], service: str, changes: dict[str, Any]) -
     target = result["services"][service]
     if "network_mode" in changes:
         # O Compose recusa `network_mode` junto de `networks`.
-        del target["networks"]
+        target.pop("networks", None)
     target.update(changes)
     return result
 
@@ -890,6 +902,26 @@ def test_sabotagem_em_opcao_do_json_e_reprovada(
     problems = problems_of(sabotaged(document, service, changes))
 
     assert problems == [f"{service}: {problem}"]
+
+
+@pytest.mark.parametrize("service", ["api", "executor-pin"])
+@pytest.mark.parametrize(
+    "image",
+    [
+        "${GS_EXECUTOR_IMAGE:-ghcr.io/x/y:latest}",
+        "${GS_EXECUTOR_IMAGE}",
+        "${GS_EXECUTOR_IMAGE:?obrigatoria}:latest",
+    ],
+)
+def test_sabotagem_de_fallback_na_variavel_do_executor_e_reprovada(
+    service: str, image: str
+) -> None:
+    document = coolify_document("app.json")
+
+    problems = problems_of(sabotaged(document, service, {"image": image}))
+
+    prefix = f"{service}: image sem digest:"
+    assert any(problem.startswith(prefix) for problem in problems), problems
 
 
 @pytest.mark.parametrize("name", COOLIFY_NAMES)
